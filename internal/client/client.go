@@ -72,25 +72,49 @@ func (c *Client) do(method, path string, body any, out any) error {
 // Health checks the daemon answers.
 func (c *Client) Health() error { return c.do("GET", "/health", nil, nil) }
 
-// List returns the node's spaces.
-func (c *Client) List() ([]api.Space, error) {
-	var spaces []api.Space
-	return spaces, c.do("GET", "/spaces", nil, &spaces)
+// List returns the node's works.
+func (c *Client) List() ([]api.Work, error) {
+	var works []api.Work
+	return works, c.do("GET", "/works", nil, &works)
 }
 
-// Create starts a space.
-func (c *Client) Create(req api.CreateSpace) (api.Space, error) {
-	var sp api.Space
-	return sp, c.do("POST", "/spaces", req, &sp)
+// Get returns one work.
+func (c *Client) Get(id string) (api.Work, error) {
+	var w api.Work
+	return w, c.do("GET", "/works/"+url.PathEscape(id), nil, &w)
 }
 
-// Delete ends a space. Its worktree stays unless removeWorktree.
-func (c *Client) Delete(name string, removeWorktree bool) error {
+// Create starts a new piece of work.
+func (c *Client) Create(req api.CreateWork) (api.Work, error) {
+	var w api.Work
+	return w, c.do("POST", "/works", req, &w)
+}
+
+// SetSummary changes a work's summary.
+func (c *Client) SetSummary(id, summary string) (api.Work, error) {
+	var w api.Work
+	return w, c.do("PATCH", "/works/"+url.PathEscape(id), api.Patch{Summary: summary}, &w)
+}
+
+// AddRepo makes a worktree of a repo inside the work.
+func (c *Client) AddRepo(id, repo string) (api.Work, error) {
+	var w api.Work
+	return w, c.do("POST", "/works/"+url.PathEscape(id)+"/repos", api.AddRepo{Repo: repo}, &w)
+}
+
+// LinkTicket links a ticket to the work.
+func (c *Client) LinkTicket(id, key string) (api.Work, error) {
+	var w api.Work
+	return w, c.do("POST", "/works/"+url.PathEscape(id)+"/tickets", api.LinkTicket{Key: key}, &w)
+}
+
+// Delete ends a work. Its folder and worktrees stay unless remove.
+func (c *Client) Delete(id string, remove bool) error {
 	q := ""
-	if removeWorktree {
-		q = "?remove_worktree=1"
+	if remove {
+		q = "?remove=1"
 	}
-	return c.do("DELETE", "/spaces/"+url.PathEscape(name)+q, nil, nil)
+	return c.do("DELETE", "/works/"+url.PathEscape(id)+q, nil, nil)
 }
 
 func (c *Client) wsURL(path string) string {
@@ -124,7 +148,7 @@ func (c *Client) Events(ctx context.Context, fn func(api.Event)) error {
 	}
 }
 
-// Attach opens a space's terminal stream.
-func (c *Client) Attach(ctx context.Context, name string) (*websocket.Conn, error) {
-	return c.dial(ctx, "/spaces/"+url.PathEscape(name)+"/attach")
+// Attach opens a work's terminal stream.
+func (c *Client) Attach(ctx context.Context, id string) (*websocket.Conn, error) {
+	return c.dial(ctx, "/works/"+url.PathEscape(id)+"/attach")
 }

@@ -1,8 +1,8 @@
 // Package api holds the types the daemon and its clients exchange.
 package api
 
-// Statuses a space can be in. They come from Claude Code hooks, not from
-// reading the terminal.
+// Statuses a work's agent can be in. They come from Claude Code hooks, not
+// from reading the terminal.
 const (
 	StatusStarting   = "starting"    // session started, no hook heard yet
 	StatusIdle       = "idle"        // waiting for a prompt, or finished a turn
@@ -12,37 +12,88 @@ const (
 	StatusRunning    = "running"     // not an agent Lasagna can hear from
 )
 
-// Space is one agent's workspace on a node: a tmux session, usually in its
-// own git worktree.
-type Space struct {
-	ID       int64  `json:"id"`
-	Name     string `json:"name"`
-	Repo     string `json:"repo,omitempty"`     // main checkout the worktree came from
-	Worktree string `json:"worktree,omitempty"` // empty for a space in a plain dir
-	Branch   string `json:"branch,omitempty"`
-	Session  string `json:"session"`
-	Dir      string `json:"dir"`
-	Status   string `json:"status"`
-	Created  int64  `json:"created"`
+// Work is one piece of work on a node: a summary, the tickets and repos it
+// is linked to, and one lead agent running in its folder.
+type Work struct {
+	ID      string     `json:"id"`
+	Summary string     `json:"summary"`
+	Folder  string     `json:"folder"`
+	Session string     `json:"session"`
+	Status  string     `json:"status"`
+	Created int64      `json:"created"`
+	Tickets []Ticket   `json:"tickets"`
+	Repos   []WorkRepo `json:"repos"`
+	// Error is the last problem refreshing the work's tickets or PRs.
+	Error string `json:"error,omitempty"`
 }
 
-// CreateSpace is the body of POST /spaces. With Repo and Key the daemon
-// makes a worktree; with only Dir it starts the command in that dir.
-type CreateSpace struct {
-	Repo    string `json:"repo,omitempty"`
-	Key     string `json:"key,omitempty"`
-	Name    string `json:"name,omitempty"`
-	Dir     string `json:"dir,omitempty"`
+// Ticket is an issue linked to a work.
+type Ticket struct {
+	Key    string `json:"key"`
+	How    string `json:"how"` // created or linked
+	Title  string `json:"title,omitempty"`
+	Status string `json:"status,omitempty"`
+	URL    string `json:"url,omitempty"`
+}
+
+// How a ticket came to be linked.
+const (
+	TicketCreated = "created"
+	TicketLinked  = "linked"
+)
+
+// WorkRepo is a repo a work touches: a worktree of it inside the work's
+// folder, on the work's branch.
+type WorkRepo struct {
+	Name     string `json:"name"`
+	Path     string `json:"path"` // the repo's main checkout
+	Worktree string `json:"worktree"`
+	Branch   string `json:"branch"`
+	PRs      []PR   `json:"prs,omitempty"`
+}
+
+// PR is a pull request from a work's branch.
+type PR struct {
+	Number int    `json:"number"`
+	Title  string `json:"title"`
+	State  string `json:"state"` // OPEN, MERGED, CLOSED
+	Draft  bool   `json:"draft,omitempty"`
+	URL    string `json:"url"`
+	CI     string `json:"ci,omitempty"`     // passing, failing, pending, or empty
+	Review string `json:"review,omitempty"` // APPROVED, CHANGES_REQUESTED, REVIEW_REQUIRED
+}
+
+// CreateWork is the body of POST /works. Keys in the summary are linked; with
+// none, JiraSpace (a Jira project key) gets a new ticket.
+type CreateWork struct {
+	Summary   string `json:"summary"`
+	JiraSpace string `json:"jira_space,omitempty"`
+	// Command runs in the work's folder; empty means claude.
 	Command string `json:"command,omitempty"`
+}
+
+// Patch is the body of PATCH /works/{id}.
+type Patch struct {
+	Summary string `json:"summary"`
+}
+
+// AddRepo is the body of POST /works/{id}/repos.
+type AddRepo struct {
+	Repo string `json:"repo"`
+}
+
+// LinkTicket is the body of POST /works/{id}/tickets.
+type LinkTicket struct {
+	Key string `json:"key"`
 }
 
 // Event is one message on GET /events. The first message is a snapshot.
 type Event struct {
-	Type   string  `json:"type"` // snapshot, created, removed, status
-	Spaces []Space `json:"spaces,omitempty"`
-	Space  *Space  `json:"space,omitempty"`
-	Name   string  `json:"name,omitempty"`
-	Status string  `json:"status,omitempty"`
+	Type   string `json:"type"` // snapshot, created, updated, removed, status
+	Works  []Work `json:"works,omitempty"`
+	Work   *Work  `json:"work,omitempty"`
+	ID     string `json:"id,omitempty"`
+	Status string `json:"status,omitempty"`
 }
 
 // Resize is the text message a client sends on an attach stream.
@@ -54,7 +105,7 @@ type Resize struct {
 
 // Hook is what `lasagna hook` posts for one Claude Code hook event.
 type Hook struct {
-	Space   string         `json:"space"`
+	Work    string         `json:"work"`
 	Event   string         `json:"event"`
 	Payload map[string]any `json:"payload,omitempty"`
 }

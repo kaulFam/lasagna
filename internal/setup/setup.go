@@ -79,6 +79,9 @@ func Run(o Options) (Config, error) {
 	}
 
 	cfg := Config{Workdir: dir, Repos: repos}
+	if prev, err := Load(o.Home); err == nil {
+		cfg.Jira = prev.Jira // what setup doesn't learn survives a rerun
+	}
 	if err := Save(o.Home, cfg); err != nil {
 		return cfg, err
 	}

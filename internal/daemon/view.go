@@ -5,8 +5,8 @@ import (
 	"net/http"
 )
 
-// The view page is a bare xterm.js terminal attached to one space's stream.
-// It proves a remote UI can show a space; it is not the UI.
+// The view page is a bare xterm.js terminal attached to one work's stream.
+// It proves a remote UI can show a work; it is not the UI.
 var viewPage = template.Must(template.New("view").Parse(`<!doctype html>
 <html>
 <head>
@@ -26,7 +26,7 @@ term.loadAddon(fit);
 term.open(document.getElementById('t'));
 fit.fit();
 const proto = location.protocol === 'https:' ? 'wss:' : 'ws:';
-const ws = new WebSocket(proto + '//' + location.host + '/spaces/{{.Name}}/attach?token=' + encodeURIComponent({{.Token}}));
+const ws = new WebSocket(proto + '//' + location.host + '/works/{{.Name}}/attach?token=' + encodeURIComponent({{.Token}}));
 ws.binaryType = 'arraybuffer';
 const resize = () => ws.readyState === 1 && ws.send(JSON.stringify({type: 'resize', cols: term.cols, rows: term.rows}));
 ws.onopen = () => { resize(); term.focus(); };
@@ -41,9 +41,9 @@ window.addEventListener('resize', () => { fit.fit(); resize(); });
 `))
 
 func (s *Server) viewHandler(w http.ResponseWriter, r *http.Request) {
-	name := r.PathValue("name")
-	if !validName.MatchString(name) {
-		http.Error(w, "invalid space name", http.StatusBadRequest)
+	name := r.PathValue("id")
+	if !validID.MatchString(name) {
+		http.Error(w, "invalid work id", http.StatusBadRequest)
 		return
 	}
 	w.Header().Set("Content-Type", "text/html; charset=utf-8")

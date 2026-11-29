@@ -1,6 +1,6 @@
-// Package daemon is the node daemon: it owns the spaces (a git worktree and
-// a tmux session each) on one machine and serves them over HTTP and
-// WebSockets.
+// Package daemon is the node daemon: it owns the works on one machine (a
+// folder with a worktree per repo, and a tmux session for the lead agent)
+// and serves them over HTTP and WebSockets.
 package daemon
 
 import (
@@ -12,8 +12,8 @@ import (
 	"io"
 	"net/http"
 	"os"
+	"os/exec"
 	"path/filepath"
-	"regexp"
 	"strings"
 	"sync"
 	"time"
@@ -23,8 +23,11 @@ import (
 	"github.com/creack/pty"
 
 	"github.com/vaibhavkaul/lasagna/internal/api"
+	"github.com/vaibhavkaul/lasagna/internal/links"
+	"github.com/vaibhavkaul/lasagna/internal/setup"
 	"github.com/vaibhavkaul/lasagna/internal/store"
 	"github.com/vaibhavkaul/lasagna/internal/tmux"
+	"github.com/vaibhavkaul/lasagna/internal/work"
 	"github.com/vaibhavkaul/lasagna/internal/worktree"
 )
 
@@ -33,26 +36,31 @@ type Server struct {
 	Tmux  tmux.Tmux
 	Token string
 	Store *store.Store
-	// StateDir holds the worktrees and the generated Claude settings.
+	// StateDir holds the works, the config and the generated Claude settings.
 	StateDir string
 	// Exe is the lasagna binary Claude's hooks run (`<Exe> hook <event>`).
 	Exe string
 	// HookSocket is the unix socket hooks post to. Empty means agents are
 	// started without hooks.
 	HookSocket string
-	// RailCommand, when set, is the shell command for a narrow rail pane
-	// added to the left of every space. Empty means no rail (tests, remote-
-	// only nodes).
-	RailCommand string
+	// RailCommand and WorkpaneCommand, when set, are the shell commands of
+	// the narrow panes left and right of every work's agent. Empty means no
+	// pane (tests, remote-only nodes).
+	RailCommand     string
+	WorkpaneCommand string
 	// PaneEnv is extra NAME=value environment for every pane.
 	PaneEnv []string
+	// ClaudeConfig is Claude Code's ~/.claude.json, where work folders are
+	// pre-trusted. Empty means the real one.
+	ClaudeConfig string
 
 	mu    sync.Mutex
 	subs  map[chan api.Event]struct{}
 	setup sync.Once
+	kick  chan struct{}
+	// changing serializes changes to works, so two add-repos can't race.
+	changing sync.Mutex
 }
-
-var validName = regexp.MustCompile(`^[A-Za-z0-9_-]{1,64}$`)
 
 // Handler returns the daemon's HTTP routes behind the bearer token.
 func (s *Server) Handler() http.Handler { return s.routes(s.auth) }
@@ -68,29 +76,18 @@ func (s *Server) routes(guard func(http.HandlerFunc) http.HandlerFunc) http.Hand
 	mux.HandleFunc("GET /health", func(w http.ResponseWriter, _ *http.Request) {
 		writeJSON(w, http.StatusOK, map[string]any{"ok": true, "socket": s.Tmux.Socket})
 	})
-	mux.HandleFunc("GET /spaces", guard(s.listHandler))
-	mux.HandleFunc("POST /spaces", guard(s.createHandler))
-	mux.HandleFunc("DELETE /spaces/{name}", guard(s.deleteHandler))
+	mux.HandleFunc("GET /works", guard(s.listHandler))
+	mux.HandleFunc("POST /works", guard(s.createHandler))
+	mux.HandleFunc("GET /works/{id}", guard(s.getHandler))
+	mux.HandleFunc("PATCH /works/{id}", guard(s.patchHandler))
+	mux.HandleFunc("DELETE /works/{id}", guard(s.deleteHandler))
+	mux.HandleFunc("POST /works/{id}/repos", guard(s.addRepoHandler))
+	mux.HandleFunc("POST /works/{id}/tickets", guard(s.linkTicketHandler))
 	mux.HandleFunc("POST /hooks", guard(s.hookHandler))
 	mux.HandleFunc("GET /events", guard(s.eventsHandler))
-	mux.HandleFunc("GET /spaces/{name}/attach", guard(s.attachHandler))
-	mux.HandleFunc("GET /view/{name}", guard(s.viewHandler))
+	mux.HandleFunc("GET /works/{id}/attach", guard(s.attachHandler))
+	mux.HandleFunc("GET /view/{id}", guard(s.viewHandler))
 	return mux
-}
-
-// Watch marks spaces whose tmux session has gone as ended, and runs until
-// ctx ends.
-func (s *Server) Watch(ctx context.Context) {
-	t := time.NewTicker(2 * time.Second)
-	defer t.Stop()
-	for {
-		s.reap()
-		select {
-		case <-ctx.Done():
-			return
-		case <-t.C:
-		}
-	}
 }
 
 func (s *Server) auth(next http.HandlerFunc) http.HandlerFunc {
@@ -107,98 +104,158 @@ func (s *Server) auth(next http.HandlerFunc) http.HandlerFunc {
 	}
 }
 
-// Spaces lists the node's spaces.
-func (s *Server) Spaces() ([]api.Space, error) { return s.Store.List() }
+// Watch marks works whose tmux session has gone as ended, and runs until
+// ctx ends.
+func (s *Server) Watch(ctx context.Context) {
+	t := time.NewTicker(2 * time.Second)
+	defer t.Stop()
+	for {
+		s.reap()
+		select {
+		case <-ctx.Done():
+			return
+		case <-t.C:
+		}
+	}
+}
+
+// Works lists the node's works.
+func (s *Server) Works() ([]api.Work, error) { return s.Store.List() }
+
+func (s *Server) config() setup.Config {
+	cfg, _ := setup.Load(s.StateDir)
+	return cfg
+}
 
 // isClaude reports whether command starts Claude Code, which then gets the
-// hooks that report its status.
+// hooks that report its status and a pre-trusted folder.
 func isClaude(command string) bool {
 	f := strings.Fields(command)
 	return len(f) > 0 && filepath.Base(f[0]) == "claude"
 }
 
-// sessionName turns repo and key into a tmux session name (no dots or
-// colons).
-func sessionName(repo, key string) string {
-	r := strings.NewReplacer(".", "_", ":", "_", " ", "_")
-	return r.Replace(repo + "-" + key)
-}
+// Create starts a new piece of work: it links the tickets named in the
+// summary (or creates one in req.JiraSpace when none is named), makes the
+// folder and its CLAUDE.md, and starts the lead agent there. A work starts
+// with no repos; the agent adds them as it needs them.
+func (s *Server) Create(req api.CreateWork) (api.Work, error) {
+	s.changing.Lock()
+	defer s.changing.Unlock()
+	summary := strings.TrimSpace(req.Summary)
+	if summary == "" {
+		return api.Work{}, errors.New("a work needs a summary")
+	}
+	cfg := s.config()
 
-// Create starts a space. With a repo and key it first makes the worktree.
-func (s *Server) Create(req api.CreateSpace) (api.Space, error) {
-	sp := api.Space{Name: req.Name}
-	var repo worktree.Repo
-	if req.Repo != "" {
-		var err error
-		if repo, err = worktree.Open(req.Repo); err != nil {
-			return api.Space{}, err
+	var tickets []api.Ticket
+	var refreshErr string
+	if keys := work.Keys(summary); len(keys) > 0 {
+		found, err := links.Tickets(keys)
+		switch {
+		case errors.Is(err, links.ErrNotFound):
+			return api.Work{}, err
+		case err != nil:
+			// Jira can't be asked right now: link the keys anyway and say why
+			// their details are missing.
+			refreshErr = err.Error()
 		}
-		if !worktree.ValidKey.MatchString(req.Key) {
-			return api.Space{}, fmt.Errorf("invalid key %q", req.Key)
+		for _, k := range keys {
+			t := found[k]
+			t.Key, t.How = k, api.TicketLinked
+			tickets = append(tickets, t)
 		}
-		if sp.Name == "" {
-			sp.Name = sessionName(repo.Name, req.Key)
+	} else if space := strings.ToUpper(strings.TrimSpace(req.JiraSpace)); space != "" {
+		issueType := cfg.Jira.IssueType
+		if issueType == "" {
+			issueType = "Task"
 		}
-		if err := repo.Check(); err != nil {
-			return api.Space{}, err
-		}
-	} else if req.Dir == "" {
-		req.Dir, _ = os.UserHomeDir()
-	}
-	if !validName.MatchString(sp.Name) {
-		return api.Space{}, fmt.Errorf("invalid space name %q", sp.Name)
-	}
-	if _, err := s.Store.Get(sp.Name); err == nil {
-		return api.Space{}, fmt.Errorf("space %q already exists", sp.Name)
-	}
-	sp.Session = sp.Name
-	sp.Dir = req.Dir
-	if req.Repo != "" {
-		path := filepath.Join(s.StateDir, "worktrees", repo.Name, req.Key)
-		branch, err := repo.Create(req.Key, path)
+		t, err := links.CreateTicket(space, issueType, summary)
 		if err != nil {
-			return api.Space{}, err
+			return api.Work{}, err
 		}
-		sp.Repo, sp.Worktree, sp.Branch, sp.Dir = repo.Root, path, branch, path
+		tickets = append(tickets, t)
 	}
-	if req.Command == "" {
-		req.Command = "claude"
+
+	id := work.NewID()
+	for {
+		if _, err := s.Store.Get(id); errors.Is(err, store.ErrNotFound) {
+			break
+		}
+		id = work.NewID()
 	}
-	sp.Status = api.StatusRunning
+	folder := filepath.Join(s.StateDir, "work", id)
+	if err := os.MkdirAll(folder, 0o755); err != nil {
+		return api.Work{}, err
+	}
 	command := req.Command
+	if command == "" {
+		command = "claude"
+	}
+	status := api.StatusRunning
 	if isClaude(command) && s.HookSocket != "" {
-		settings, err := s.claudeSettings()
-		if err != nil {
-			return api.Space{}, err
-		}
-		command += " --settings " + tmux.Quote(settings)
-		sp.Status = api.StatusStarting
+		status = api.StatusStarting
 	}
-	sp, err := s.Store.Insert(sp)
+	w, err := s.Store.Insert(api.Work{ID: id, Summary: summary, Folder: folder, Session: id, Status: status})
 	if err != nil {
-		return api.Space{}, err
+		return api.Work{}, err
 	}
-	if err := s.startSession(sp, command); err != nil {
-		_ = s.Store.Delete(sp.Name)
-		if sp.Worktree != "" {
-			_ = repo.Remove(sp.Worktree)
+	for _, t := range tickets {
+		if err := s.Store.AddTicket(id, t); err != nil {
+			return api.Work{}, err
 		}
-		return api.Space{}, err
 	}
-	s.mu.Lock()
-	created := sp
-	s.broadcast(api.Event{Type: "created", Space: &created})
-	s.mu.Unlock()
-	return sp, nil
+	if refreshErr != "" {
+		_, _ = s.Store.SetError(id, refreshErr)
+	}
+	if w, err = s.Store.Get(id); err != nil {
+		return api.Work{}, err
+	}
+	if err := work.WriteClaudeMD(w, repoRefs(cfg), cfg.Workdir); err != nil {
+		return api.Work{}, err
+	}
+	if err := s.start(w, command); err != nil {
+		_ = s.Store.Delete(id)
+		_ = os.RemoveAll(folder)
+		return api.Work{}, err
+	}
+	s.publish("created", w)
+	s.Refresh()
+	return w, nil
 }
 
-func (s *Server) startSession(sp api.Space, command string) error {
-	env := []string{"LASAGNA_SPACE=" + sp.Name}
+func repoRefs(cfg setup.Config) []work.RepoRef {
+	refs := make([]work.RepoRef, 0, len(cfg.Repos))
+	for _, r := range cfg.Repos {
+		refs = append(refs, work.RepoRef{Name: r.Name, Path: r.Path})
+	}
+	return refs
+}
+
+// start opens the work's tmux session with the lead agent, then the rail
+// and work panes beside it.
+func (s *Server) start(w api.Work, command string) error {
+	if isClaude(command) {
+		if s.HookSocket != "" {
+			settings, err := s.claudeSettings()
+			if err != nil {
+				return err
+			}
+			command += " --settings " + tmux.Quote(settings)
+		}
+		path := s.ClaudeConfig
+		if path == "" {
+			path = work.ClaudeConfigPath()
+		}
+		if err := work.PreTrust(path, w.Folder); err != nil {
+			return fmt.Errorf("pre-trusting %s for Claude: %w", w.Folder, err)
+		}
+	}
+	env := []string{"LASAGNA_WORK=" + w.ID}
 	if s.HookSocket != "" {
 		env = append(env, "LASAGNA_HOOK_SOCKET="+s.HookSocket)
 	}
 	env = append(env, s.PaneEnv...)
-	args := []string{"new-session", "-d", "-s", sp.Session, "-c", sp.Dir, "-x", "220", "-y", "60"}
+	args := []string{"new-session", "-d", "-s", w.Session, "-c", w.Folder, "-x", "220", "-y", "60"}
 	for _, kv := range env {
 		args = append(args, "-e", kv)
 	}
@@ -206,14 +263,27 @@ func (s *Server) startSession(sp api.Space, command string) error {
 		return err
 	}
 	s.setup.Do(s.serverOptions)
+	split := func(pane string, extra ...string) (string, error) {
+		a := []string{"split-window", "-h", "-t", "=" + w.Session + ":", "-c", w.Folder, "-P", "-F", "#{pane_id}"}
+		a = append(a, extra...)
+		for _, kv := range env {
+			a = append(a, "-e", kv)
+		}
+		return s.Tmux.Run(append(a, pane)...)
+	}
+	if s.WorkpaneCommand != "" {
+		if _, err := split(s.WorkpaneCommand, "-l", "46"); err != nil {
+			return err
+		}
+		// Back to the agent, so the rail splits off its left side.
+		if _, err := s.Tmux.Run("select-pane", "-t", "="+w.Session+":.0"); err != nil {
+			return err
+		}
+	}
 	if s.RailCommand == "" {
 		return nil
 	}
-	split := []string{"split-window", "-h", "-b", "-l", "34", "-t", "=" + sp.Session + ":", "-c", sp.Dir, "-P", "-F", "#{pane_id}"}
-	for _, kv := range env {
-		split = append(split, "-e", kv)
-	}
-	pane, err := s.Tmux.Run(append(split, s.RailCommand)...)
+	pane, err := split(s.RailCommand, "-b", "-l", "34")
 	if err != nil {
 		return err
 	}
@@ -221,9 +291,9 @@ func (s *Server) startSession(sp api.Space, command string) error {
 	return err
 }
 
-// claudeSettings writes (once) the settings file every Claude a space starts
-// is given with --settings: hooks that report status to this daemon. It is
-// loaded on top of the user's own settings and changes nothing of theirs.
+// claudeSettings writes the settings file every lead agent is given with
+// --settings: hooks that report status to this daemon. It is loaded on top
+// of the user's own settings and changes nothing of theirs.
 func (s *Server) claudeSettings() (string, error) {
 	path := filepath.Join(s.StateDir, "claude-settings.json")
 	hook := func(event string) []map[string]any {
@@ -251,7 +321,111 @@ func (s *Server) claudeSettings() (string, error) {
 	return path, os.WriteFile(path, b, 0o600)
 }
 
-// StatusFor maps a Claude Code hook event to a space status. Empty means the
+// Get returns one work.
+func (s *Server) Get(id string) (api.Work, error) { return s.Store.Get(id) }
+
+// SetSummary changes a work's summary and rewrites its CLAUDE.md. Branches
+// already made keep their names.
+func (s *Server) SetSummary(id, summary string) (api.Work, error) {
+	s.changing.Lock()
+	defer s.changing.Unlock()
+	summary = strings.TrimSpace(summary)
+	if summary == "" {
+		return api.Work{}, errors.New("a work needs a summary")
+	}
+	if err := s.Store.SetSummary(id, summary); err != nil {
+		return api.Work{}, err
+	}
+	return s.changed(id)
+}
+
+// AddRepo makes a worktree of one of the work dir's repos inside the work's
+// folder, on the work's branch.
+func (s *Server) AddRepo(id, name string) (api.Work, error) {
+	s.changing.Lock()
+	defer s.changing.Unlock()
+	w, err := s.Store.Get(id)
+	if err != nil {
+		return api.Work{}, err
+	}
+	for _, r := range w.Repos {
+		if r.Name == name {
+			return w, nil // already there
+		}
+	}
+	cfg := s.config()
+	ref, ok := cfg.Repo(name)
+	if !ok {
+		var names []string
+		for _, r := range cfg.Repos {
+			names = append(names, r.Name)
+		}
+		return api.Work{}, fmt.Errorf("%q is not a repo of the work dir (%s); run `lasagna setup` if it is new", name, strings.Join(names, ", "))
+	}
+	repo, err := worktree.Open(ref.Path)
+	if err != nil {
+		return api.Work{}, err
+	}
+	branch := work.Branch(w)
+	path := filepath.Join(w.Folder, name)
+	if _, err := repo.Create(branch, path); err != nil {
+		return api.Work{}, err
+	}
+	if err := s.Store.AddRepo(id, api.WorkRepo{Name: name, Path: repo.Root, Worktree: path, Branch: branch}); err != nil {
+		_ = repo.Remove(path)
+		return api.Work{}, err
+	}
+	return s.changed(id)
+}
+
+// LinkTicket links another ticket to a work, after checking Jira knows it.
+func (s *Server) LinkTicket(id, key string) (api.Work, error) {
+	s.changing.Lock()
+	defer s.changing.Unlock()
+	key = strings.ToUpper(strings.TrimSpace(key))
+	if !work.IsKey(key) {
+		return api.Work{}, fmt.Errorf("%q is not an issue key", key)
+	}
+	if _, err := s.Store.Get(id); err != nil {
+		return api.Work{}, err
+	}
+	t := api.Ticket{Key: key, How: api.TicketLinked}
+	found, err := links.Tickets([]string{key})
+	if errors.Is(err, links.ErrNotFound) {
+		return api.Work{}, err
+	}
+	if f, ok := found[key]; ok {
+		t.Title, t.Status, t.URL = f.Title, f.Status, f.URL
+	}
+	if err := s.Store.AddTicket(id, t); err != nil {
+		return api.Work{}, err
+	}
+	return s.changed(id)
+}
+
+// changed rewrites a work's CLAUDE.md, tells the clients, and refreshes its
+// links. The caller holds s.changing.
+func (s *Server) changed(id string) (api.Work, error) {
+	w, err := s.Store.Get(id)
+	if err != nil {
+		return api.Work{}, err
+	}
+	cfg := s.config()
+	if err := work.WriteClaudeMD(w, repoRefs(cfg), cfg.Workdir); err != nil {
+		return api.Work{}, err
+	}
+	s.publish("updated", w)
+	s.Refresh()
+	return w, nil
+}
+
+func (s *Server) publish(kind string, w api.Work) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.broadcast(api.Event{Type: kind, Work: &w})
+}
+
+// StatusFor maps a Claude Code hook event to a work status. Empty means the
 // event says nothing about status.
 func StatusFor(event string) string {
 	switch event {
@@ -273,56 +447,67 @@ func (s *Server) Hook(h api.Hook) error {
 	if status == "" {
 		return nil
 	}
-	return s.setStatus(h.Space, status)
+	return s.setStatus(h.Work, status)
 }
 
-func (s *Server) setStatus(name, status string) error {
-	changed, err := s.Store.SetStatus(name, status)
+func (s *Server) setStatus(id, status string) error {
+	changed, err := s.Store.SetStatus(id, status)
 	if err != nil || !changed {
 		return err
 	}
 	s.mu.Lock()
-	s.broadcast(api.Event{Type: "status", Name: name, Status: status})
+	s.broadcast(api.Event{Type: "status", ID: id, Status: status})
 	s.mu.Unlock()
 	return nil
 }
 
 // serverOptions sets what every UI on this socket relies on: no delay on
-// Escape, and no status line (the rail shows the spaces).
+// Escape, and no status line (the rail shows the works).
 func (s *Server) serverOptions() {
 	_, _ = s.Tmux.Run("set-option", "-s", "escape-time", "0")
 	_, _ = s.Tmux.Run("set-option", "-g", "status", "off")
 }
 
-// Delete ends a space's session and forgets it. The worktree stays unless
-// removeWorktree.
-func (s *Server) Delete(name string, removeWorktree bool) error {
-	sp, err := s.Store.Get(name)
+// Delete ends a work's session and forgets it. Its folder and worktrees
+// stay unless remove, which also deletes each branch git calls merged.
+func (s *Server) Delete(id string, remove bool) error {
+	s.changing.Lock()
+	defer s.changing.Unlock()
+	w, err := s.Store.Get(id)
 	if err != nil {
 		return err
 	}
-	if _, err := s.Tmux.Run("kill-session", "-t", "="+sp.Session); err != nil && !strings.Contains(err.Error(), "can't find") && !tmux.NoServer(err) {
+	if _, err := s.Tmux.Run("kill-session", "-t", "="+w.Session); err != nil && !strings.Contains(err.Error(), "can't find") && !tmux.NoServer(err) {
 		return err
 	}
-	if removeWorktree && sp.Worktree != "" {
-		if repo, err := worktree.Open(sp.Repo); err == nil {
-			if err := repo.Remove(sp.Worktree); err != nil {
+	if remove {
+		for _, r := range w.Repos {
+			repo, err := worktree.Open(r.Path)
+			if err != nil {
+				continue
+			}
+			if err := repo.Remove(r.Worktree); err != nil {
 				return err
 			}
+			// -d, not -D: a branch with commits nowhere else is kept.
+			_ = exec.Command("git", "-C", repo.Root, "branch", "-d", r.Branch).Run()
+		}
+		if err := os.RemoveAll(w.Folder); err != nil {
+			return err
 		}
 	}
-	if err := s.Store.Delete(name); err != nil {
+	if err := s.Store.Delete(id); err != nil {
 		return err
 	}
 	s.mu.Lock()
-	s.broadcast(api.Event{Type: "removed", Name: name})
+	s.broadcast(api.Event{Type: "removed", ID: id})
 	s.mu.Unlock()
 	return nil
 }
 
-// reap marks spaces whose session is gone as ended.
+// reap marks works whose session is gone as ended.
 func (s *Server) reap() {
-	spaces, err := s.Store.List()
+	works, err := s.Store.List()
 	if err != nil {
 		return
 	}
@@ -334,47 +519,86 @@ func (s *Server) reap() {
 	for _, n := range strings.Split(out, "\n") {
 		alive[n] = true
 	}
-	for _, sp := range spaces {
-		if !alive[sp.Session] && sp.Status != api.StatusEnded {
-			_ = s.setStatus(sp.Name, api.StatusEnded)
+	for _, w := range works {
+		if !alive[w.Session] && w.Status != api.StatusEnded {
+			_ = s.setStatus(w.ID, api.StatusEnded)
 		}
 	}
 }
 
 func (s *Server) listHandler(w http.ResponseWriter, _ *http.Request) {
-	spaces, err := s.Spaces()
+	works, err := s.Works()
 	if err != nil {
 		http.Error(w, err.Error(), http.StatusInternalServerError)
 		return
 	}
-	writeJSON(w, http.StatusOK, spaces)
+	writeJSON(w, http.StatusOK, works)
+}
+
+func (s *Server) getHandler(w http.ResponseWriter, r *http.Request) {
+	wk, err := s.Get(r.PathValue("id"))
+	reply(w, http.StatusOK, wk, err)
 }
 
 func (s *Server) createHandler(w http.ResponseWriter, r *http.Request) {
-	var req api.CreateSpace
+	var req api.CreateWork
 	if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
 		http.Error(w, err.Error(), http.StatusBadRequest)
 		return
 	}
-	space, err := s.Create(req)
-	if err != nil {
+	wk, err := s.Create(req)
+	reply(w, http.StatusCreated, wk, err)
+}
+
+func (s *Server) patchHandler(w http.ResponseWriter, r *http.Request) {
+	var req api.Patch
+	if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
 		http.Error(w, err.Error(), http.StatusBadRequest)
 		return
 	}
-	writeJSON(w, http.StatusCreated, space)
+	wk, err := s.SetSummary(r.PathValue("id"), req.Summary)
+	reply(w, http.StatusOK, wk, err)
+}
+
+func (s *Server) addRepoHandler(w http.ResponseWriter, r *http.Request) {
+	var req api.AddRepo
+	if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
+		http.Error(w, err.Error(), http.StatusBadRequest)
+		return
+	}
+	wk, err := s.AddRepo(r.PathValue("id"), req.Repo)
+	reply(w, http.StatusOK, wk, err)
+}
+
+func (s *Server) linkTicketHandler(w http.ResponseWriter, r *http.Request) {
+	var req api.LinkTicket
+	if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
+		http.Error(w, err.Error(), http.StatusBadRequest)
+		return
+	}
+	wk, err := s.LinkTicket(r.PathValue("id"), req.Key)
+	reply(w, http.StatusOK, wk, err)
 }
 
 func (s *Server) deleteHandler(w http.ResponseWriter, r *http.Request) {
-	err := s.Delete(r.PathValue("name"), r.URL.Query().Get("remove_worktree") == "1")
-	if errors.Is(err, store.ErrNotFound) {
-		http.Error(w, err.Error(), http.StatusNotFound)
-		return
-	}
+	err := s.Delete(r.PathValue("id"), r.URL.Query().Get("remove") == "1")
 	if err != nil {
-		http.Error(w, err.Error(), http.StatusInternalServerError)
+		reply(w, 0, nil, err)
 		return
 	}
 	w.WriteHeader(http.StatusNoContent)
+}
+
+// reply writes v, or err with 404 for an unknown work and 400 otherwise.
+func reply(w http.ResponseWriter, status int, v any, err error) {
+	switch {
+	case errors.Is(err, store.ErrNotFound):
+		http.Error(w, err.Error(), http.StatusNotFound)
+	case err != nil:
+		http.Error(w, err.Error(), http.StatusBadRequest)
+	default:
+		writeJSON(w, status, v)
+	}
 }
 
 func (s *Server) hookHandler(w http.ResponseWriter, r *http.Request) {
@@ -422,11 +646,11 @@ func (s *Server) eventsHandler(w http.ResponseWriter, r *http.Request) {
 		s.mu.Unlock()
 	}()
 
-	spaces, err := s.Spaces()
+	works, err := s.Works()
 	if err != nil {
 		return
 	}
-	if err := wsjson.Write(ctx, c, api.Event{Type: "snapshot", Spaces: spaces}); err != nil {
+	if err := wsjson.Write(ctx, c, api.Event{Type: "snapshot", Works: works}); err != nil {
 		return
 	}
 	for {
@@ -441,17 +665,17 @@ func (s *Server) eventsHandler(w http.ResponseWriter, r *http.Request) {
 	}
 }
 
-// attachHandler streams a space's terminal: a tmux client runs in a PTY
-// here, its output goes to the WebSocket as binary messages, binary messages
+// attachHandler streams a work's terminal: a tmux client runs in a PTY here,
+// its output goes to the WebSocket as binary messages, binary messages
 // coming back are typed into it, and a text message {"type":"resize"} sizes it.
 func (s *Server) attachHandler(w http.ResponseWriter, r *http.Request) {
-	sp, err := s.Store.Get(r.PathValue("name"))
+	wk, err := s.Store.Get(r.PathValue("id"))
 	if err != nil {
-		http.Error(w, "no such space", http.StatusNotFound)
+		http.Error(w, "no such work", http.StatusNotFound)
 		return
 	}
-	if _, err := s.Tmux.Run("has-session", "-t", "="+sp.Session); err != nil {
-		http.Error(w, "space has no session", http.StatusNotFound)
+	if _, err := s.Tmux.Run("has-session", "-t", "="+wk.Session); err != nil {
+		http.Error(w, "work has no session", http.StatusNotFound)
 		return
 	}
 	c, err := websocket.Accept(w, r, nil)
@@ -461,7 +685,7 @@ func (s *Server) attachHandler(w http.ResponseWriter, r *http.Request) {
 	defer c.CloseNow()
 	c.SetReadLimit(1 << 20)
 
-	cmd := s.Tmux.Command("attach-session", "-t", "="+sp.Session)
+	cmd := s.Tmux.Command("attach-session", "-t", "="+wk.Session)
 	cmd.Env = append(cmd.Env, "TERM=xterm-256color")
 	f, err := pty.StartWithSize(cmd, &pty.Winsize{Cols: 80, Rows: 24})
 	if err != nil {

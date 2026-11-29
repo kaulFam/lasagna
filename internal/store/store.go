@@ -1,8 +1,9 @@
-// Package store keeps a node's spaces in one SQLite file.
+// Package store keeps a node's works in one SQLite file.
 package store
 
 import (
 	"database/sql"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"time"
@@ -12,27 +13,49 @@ import (
 	"github.com/vaibhavkaul/lasagna/internal/api"
 )
 
-// ErrNotFound means no space has that name.
-var ErrNotFound = errors.New("no such space")
+// ErrNotFound means no work has that id.
+var ErrNotFound = errors.New("no such work")
 
 // Store is the node's database.
 type Store struct{ db *sql.DB }
 
-const schema = `CREATE TABLE IF NOT EXISTS spaces (
-	id         INTEGER PRIMARY KEY,
-	name       TEXT NOT NULL UNIQUE,
-	repo       TEXT NOT NULL DEFAULT '',
-	worktree   TEXT NOT NULL DEFAULT '',
-	branch     TEXT NOT NULL DEFAULT '',
+// The spike's spaces table is dropped: works replace spaces, and the spike
+// keeps no data worth moving.
+const schema = `
+DROP TABLE IF EXISTS spaces;
+CREATE TABLE IF NOT EXISTS works (
+	id         TEXT PRIMARY KEY,
+	summary    TEXT NOT NULL,
+	folder     TEXT NOT NULL,
 	session    TEXT NOT NULL,
-	dir        TEXT NOT NULL DEFAULT '',
 	status     TEXT NOT NULL DEFAULT 'starting',
+	error      TEXT NOT NULL DEFAULT '',
 	created_at INTEGER NOT NULL
-)`
+);
+CREATE TABLE IF NOT EXISTS work_tickets (
+	work_id TEXT NOT NULL REFERENCES works(id) ON DELETE CASCADE,
+	key     TEXT NOT NULL,
+	how     TEXT NOT NULL,
+	title   TEXT NOT NULL DEFAULT '',
+	status  TEXT NOT NULL DEFAULT '',
+	url     TEXT NOT NULL DEFAULT '',
+	seq     INTEGER NOT NULL,
+	PRIMARY KEY (work_id, key)
+);
+CREATE TABLE IF NOT EXISTS work_repos (
+	work_id  TEXT NOT NULL REFERENCES works(id) ON DELETE CASCADE,
+	name     TEXT NOT NULL,
+	path     TEXT NOT NULL,
+	worktree TEXT NOT NULL,
+	branch   TEXT NOT NULL,
+	prs      TEXT NOT NULL DEFAULT '[]',
+	seq      INTEGER NOT NULL,
+	PRIMARY KEY (work_id, name)
+);`
 
 // Open opens (and if needed creates) the database at path.
 func Open(path string) (*Store, error) {
-	db, err := sql.Open("sqlite", "file:"+path+"?_pragma=busy_timeout(5000)&_pragma=journal_mode(WAL)")
+	db, err := sql.Open("sqlite", "file:"+path+"?_pragma=busy_timeout(5000)&_pragma=journal_mode(WAL)&_pragma=foreign_keys(1)")
 	if err != nil {
 		return nil, err
 	}
@@ -48,71 +71,97 @@ func Open(path string) (*Store, error) {
 // Close closes the database.
 func (s *Store) Close() error { return s.db.Close() }
 
-// Insert records a new space and returns it with its id.
-func (s *Store) Insert(sp api.Space) (api.Space, error) {
-	if sp.Created == 0 {
-		sp.Created = time.Now().Unix()
+// Insert records a new work (without tickets or repos).
+func (s *Store) Insert(w api.Work) (api.Work, error) {
+	if w.Created == 0 {
+		w.Created = time.Now().Unix()
 	}
-	if sp.Status == "" {
-		sp.Status = api.StatusStarting
+	if w.Status == "" {
+		w.Status = api.StatusStarting
 	}
-	res, err := s.db.Exec(`INSERT INTO spaces (name, repo, worktree, branch, session, dir, status, created_at)
-		VALUES (?, ?, ?, ?, ?, ?, ?, ?)`, sp.Name, sp.Repo, sp.Worktree, sp.Branch, sp.Session, sp.Dir, sp.Status, sp.Created)
+	_, err := s.db.Exec(`INSERT INTO works (id, summary, folder, session, status, created_at) VALUES (?, ?, ?, ?, ?, ?)`,
+		w.ID, w.Summary, w.Folder, w.Session, w.Status, w.Created)
 	if err != nil {
-		return api.Space{}, err
+		return api.Work{}, err
 	}
-	sp.ID, _ = res.LastInsertId()
-	return sp, nil
+	return s.Get(w.ID)
 }
 
-const columns = `id, name, repo, worktree, branch, session, dir, status, created_at`
-
-func scan(row interface{ Scan(...any) error }) (api.Space, error) {
-	var sp api.Space
-	err := row.Scan(&sp.ID, &sp.Name, &sp.Repo, &sp.Worktree, &sp.Branch, &sp.Session, &sp.Dir, &sp.Status, &sp.Created)
-	return sp, err
-}
-
-// Get returns the space called name.
-func (s *Store) Get(name string) (api.Space, error) {
-	sp, err := scan(s.db.QueryRow(`SELECT `+columns+` FROM spaces WHERE name = ?`, name))
+// Get returns one work with its tickets and repos.
+func (s *Store) Get(id string) (api.Work, error) {
+	var w api.Work
+	err := s.db.QueryRow(`SELECT id, summary, folder, session, status, error, created_at FROM works WHERE id = ?`, id).
+		Scan(&w.ID, &w.Summary, &w.Folder, &w.Session, &w.Status, &w.Error, &w.Created)
 	if errors.Is(err, sql.ErrNoRows) {
-		return api.Space{}, ErrNotFound
+		return api.Work{}, ErrNotFound
 	}
-	return sp, err
+	if err != nil {
+		return api.Work{}, err
+	}
+	return w, s.fill(&w)
 }
 
-// List returns every space, oldest first.
-func (s *Store) List() ([]api.Space, error) {
-	rows, err := s.db.Query(`SELECT ` + columns + ` FROM spaces ORDER BY id`)
+func (s *Store) fill(w *api.Work) error {
+	w.Tickets, w.Repos = []api.Ticket{}, []api.WorkRepo{}
+	rows, err := s.db.Query(`SELECT key, how, title, status, url FROM work_tickets WHERE work_id = ? ORDER BY seq`, w.ID)
+	if err != nil {
+		return err
+	}
+	for rows.Next() {
+		var t api.Ticket
+		if err := rows.Scan(&t.Key, &t.How, &t.Title, &t.Status, &t.URL); err != nil {
+			rows.Close()
+			return err
+		}
+		w.Tickets = append(w.Tickets, t)
+	}
+	rows.Close()
+	rows, err = s.db.Query(`SELECT name, path, worktree, branch, prs FROM work_repos WHERE work_id = ? ORDER BY seq`, w.ID)
+	if err != nil {
+		return err
+	}
+	defer rows.Close()
+	for rows.Next() {
+		var r api.WorkRepo
+		var prs string
+		if err := rows.Scan(&r.Name, &r.Path, &r.Worktree, &r.Branch, &prs); err != nil {
+			return err
+		}
+		_ = json.Unmarshal([]byte(prs), &r.PRs)
+		w.Repos = append(w.Repos, r)
+	}
+	return rows.Err()
+}
+
+// List returns every work, oldest first.
+func (s *Store) List() ([]api.Work, error) {
+	rows, err := s.db.Query(`SELECT id FROM works ORDER BY created_at, id`)
 	if err != nil {
 		return nil, err
 	}
-	defer rows.Close()
-	spaces := []api.Space{}
+	var ids []string
 	for rows.Next() {
-		sp, err := scan(rows)
+		var id string
+		if err := rows.Scan(&id); err != nil {
+			rows.Close()
+			return nil, err
+		}
+		ids = append(ids, id)
+	}
+	rows.Close()
+	works := []api.Work{}
+	for _, id := range ids {
+		w, err := s.Get(id)
 		if err != nil {
 			return nil, err
 		}
-		spaces = append(spaces, sp)
+		works = append(works, w)
 	}
-	return spaces, rows.Err()
+	return works, nil
 }
 
-// SetStatus changes a space's status and reports whether it changed.
-func (s *Store) SetStatus(name, status string) (bool, error) {
-	res, err := s.db.Exec(`UPDATE spaces SET status = ? WHERE name = ? AND status != ?`, status, name, status)
-	if err != nil {
-		return false, err
-	}
-	n, _ := res.RowsAffected()
-	return n > 0, nil
-}
-
-// Delete forgets a space.
-func (s *Store) Delete(name string) error {
-	res, err := s.db.Exec(`DELETE FROM spaces WHERE name = ?`, name)
+func (s *Store) exec(q string, args ...any) error {
+	res, err := s.db.Exec(q, args...)
 	if err != nil {
 		return err
 	}
@@ -120,4 +169,93 @@ func (s *Store) Delete(name string) error {
 		return ErrNotFound
 	}
 	return nil
+}
+
+// SetStatus changes a work's status and reports whether it changed.
+func (s *Store) SetStatus(id, status string) (bool, error) {
+	res, err := s.db.Exec(`UPDATE works SET status = ? WHERE id = ? AND status != ?`, status, id, status)
+	if err != nil {
+		return false, err
+	}
+	n, _ := res.RowsAffected()
+	return n > 0, nil
+}
+
+// SetSummary changes a work's summary.
+func (s *Store) SetSummary(id, summary string) error {
+	return s.exec(`UPDATE works SET summary = ? WHERE id = ?`, summary, id)
+}
+
+// SetError records the last refresh problem ("" clears it) and reports
+// whether it changed.
+func (s *Store) SetError(id, msg string) (bool, error) {
+	res, err := s.db.Exec(`UPDATE works SET error = ? WHERE id = ? AND error != ?`, msg, id, msg)
+	if err != nil {
+		return false, err
+	}
+	n, _ := res.RowsAffected()
+	return n > 0, nil
+}
+
+// AddTicket links a ticket; linking one twice is a no-op.
+func (s *Store) AddTicket(id string, t api.Ticket) error {
+	_, err := s.db.Exec(`INSERT OR IGNORE INTO work_tickets (work_id, key, how, title, status, url, seq)
+		VALUES (?, ?, ?, ?, ?, ?, (SELECT COALESCE(MAX(seq), 0) + 1 FROM work_tickets WHERE work_id = ?))`,
+		id, t.Key, t.How, t.Title, t.Status, t.URL, id)
+	return err
+}
+
+// UpdateTicket sets a ticket's title, status and URL in every work that has
+// it, and returns the ids of the works that changed.
+func (s *Store) UpdateTicket(t api.Ticket) ([]string, error) {
+	rows, err := s.db.Query(`SELECT work_id FROM work_tickets WHERE key = ? AND (title != ? OR status != ? OR url != ?)`,
+		t.Key, t.Title, t.Status, t.URL)
+	if err != nil {
+		return nil, err
+	}
+	var ids []string
+	for rows.Next() {
+		var id string
+		_ = rows.Scan(&id)
+		ids = append(ids, id)
+	}
+	rows.Close()
+	if len(ids) == 0 {
+		return nil, nil
+	}
+	_, err = s.db.Exec(`UPDATE work_tickets SET title = ?, status = ?, url = ? WHERE key = ?`, t.Title, t.Status, t.URL, t.Key)
+	return ids, err
+}
+
+// AddRepo records a repo the work touches.
+func (s *Store) AddRepo(id string, r api.WorkRepo) error {
+	_, err := s.db.Exec(`INSERT INTO work_repos (work_id, name, path, worktree, branch, seq)
+		VALUES (?, ?, ?, ?, ?, (SELECT COALESCE(MAX(seq), 0) + 1 FROM work_repos WHERE work_id = ?))`,
+		id, r.Name, r.Path, r.Worktree, r.Branch, id)
+	return err
+}
+
+// SetPRs records a repo's PRs and reports whether they changed.
+func (s *Store) SetPRs(id, repo string, prs []api.PR) (bool, error) {
+	if prs == nil {
+		prs = []api.PR{}
+	}
+	b, _ := json.Marshal(prs)
+	res, err := s.db.Exec(`UPDATE work_repos SET prs = ? WHERE work_id = ? AND name = ? AND prs != ?`, string(b), id, repo, string(b))
+	if err != nil {
+		return false, err
+	}
+	n, _ := res.RowsAffected()
+	return n > 0, nil
+}
+
+// Delete forgets a work, its tickets and its repos.
+func (s *Store) Delete(id string) error {
+	if _, err := s.db.Exec(`DELETE FROM work_tickets WHERE work_id = ?`, id); err != nil {
+		return err
+	}
+	if _, err := s.db.Exec(`DELETE FROM work_repos WHERE work_id = ?`, id); err != nil {
+		return err
+	}
+	return s.exec(`DELETE FROM works WHERE id = ?`, id)
 }

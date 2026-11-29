@@ -14,36 +14,38 @@ func TestRoundTrip(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer s.Close()
-	in := api.Space{Name: "repo-K-1", Repo: "/r", Worktree: "/w", Branch: "K-1", Session: "repo-K-1", Dir: "/w"}
-	got, err := s.Insert(in)
+	if _, err := s.Insert(api.Work{ID: "w-1", Summary: "Fix login", Folder: "/f", Session: "w-1"}); err != nil {
+		t.Fatal(err)
+	}
+	if err := s.AddTicket("w-1", api.Ticket{Key: "B2B-1", How: api.TicketLinked}); err != nil {
+		t.Fatal(err)
+	}
+	_ = s.AddTicket("w-1", api.Ticket{Key: "B2B-1", How: api.TicketLinked}) // twice is fine
+	if err := s.AddRepo("w-1", api.WorkRepo{Name: "tb", Path: "/tb", Worktree: "/f/tb", Branch: "B2B-1-fix"}); err != nil {
+		t.Fatal(err)
+	}
+	if ids, _ := s.UpdateTicket(api.Ticket{Key: "B2B-1", Title: "Login", Status: "To Do"}); len(ids) != 1 {
+		t.Fatalf("UpdateTicket changed %v", ids)
+	}
+	if changed, _ := s.SetPRs("w-1", "tb", []api.PR{{Number: 7, State: "OPEN", CI: "passing"}}); !changed {
+		t.Fatal("SetPRs reported no change")
+	}
+	if changed, _ := s.SetPRs("w-1", "tb", []api.PR{{Number: 7, State: "OPEN", CI: "passing"}}); changed {
+		t.Fatal("SetPRs with the same PRs reported a change")
+	}
+	_ = s.SetSummary("w-1", "Fix the login")
+	w, err := s.Get("w-1")
 	if err != nil {
 		t.Fatal(err)
 	}
-	if got.ID == 0 || got.Status != api.StatusStarting || got.Created == 0 {
-		t.Fatalf("inserted = %+v, want an id, starting status and a time", got)
+	if w.Summary != "Fix the login" || len(w.Tickets) != 1 || w.Tickets[0].Status != "To Do" ||
+		len(w.Repos) != 1 || len(w.Repos[0].PRs) != 1 || w.Repos[0].PRs[0].Number != 7 {
+		t.Fatalf("work = %+v", w)
 	}
-	if changed, err := s.SetStatus("repo-K-1", api.StatusWorking); err != nil || !changed {
-		t.Fatalf("SetStatus = %v, %v; want changed", changed, err)
-	}
-	if changed, _ := s.SetStatus("repo-K-1", api.StatusWorking); changed {
-		t.Fatal("setting the same status again reported a change")
-	}
-	back, err := s.Get("repo-K-1")
-	if err != nil {
+	if err := s.Delete("w-1"); err != nil {
 		t.Fatal(err)
 	}
-	want := got
-	want.Status = api.StatusWorking
-	if back != want {
-		t.Fatalf("read back %+v, want %+v", back, want)
-	}
-	if _, err := s.Insert(in); err == nil {
-		t.Fatal("a second space with the same name was accepted")
-	}
-	if err := s.Delete("repo-K-1"); err != nil {
-		t.Fatal(err)
-	}
-	if _, err := s.Get("repo-K-1"); !errors.Is(err, ErrNotFound) {
-		t.Fatalf("after delete: err = %v, want ErrNotFound", err)
+	if _, err := s.Get("w-1"); !errors.Is(err, ErrNotFound) {
+		t.Fatalf("after delete: %v", err)
 	}
 }

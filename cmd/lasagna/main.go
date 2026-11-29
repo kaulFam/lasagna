@@ -38,7 +38,16 @@ const usage = `lasagna
   lasagna                                  open the UI (runs setup first if this machine has none)
   lasagna setup [workdir] [--depth 2]      find the repos in a work dir, check this machine, write the config
   lasagna ui                               open the UI (starts the daemon if needed)
-  lasagna spaces                           list spaces
+  lasagna work new "<summary>" [--jira SPACE] [--command CMD]
+                                           start a piece of work; keys in the summary are linked,
+                                           else --jira creates a ticket in that Jira space
+  lasagna work list                        list the works
+  lasagna work show [ID] [--json]          one work: tickets, repos, branches, PRs
+  lasagna work summary "<text>" [--work ID]
+  lasagna work add-repo <repo> [--work ID] add a worktree of a work dir repo to the work
+  lasagna work link-ticket <KEY> [--work ID]
+  lasagna work end [ID] [--remove]         stop the agent; --remove also deletes the folder and worktrees
+                                           (--work and ID default to $LASAGNA_WORK)
   lasagna daemon [--addr 127.0.0.1:7433]   run this machine's daemon
   lasagna bench [--cols 273 --rows 123 --reps 5]
                                            compare repaint cost with the old nested design
@@ -68,14 +77,14 @@ func main() {
 		err = runDaemon(os.Args[2:])
 	case "ui":
 		err = runUI()
-	case "spaces":
-		err = runSpaces()
+	case "work":
+		err = runWork(os.Args[2:])
 	case "bench":
 		err = runBench(os.Args[2:])
 	case "rail":
 		err = rail.Run()
 	case "dialog":
-		err = dialog.RunPopup()
+		err = dialog.RunPopup(os.Args[2:])
 	case "mockrail":
 		err = mockrail.Run()
 	case "hook":
@@ -132,7 +141,9 @@ func runDaemon(args []string) error {
 		Exe:         exe,
 		HookSocket:  sock,
 		RailCommand: tmux.Quote(exe) + " rail",
-		PaneEnv:     []string{"LASAGNA_SPIKE_HOME=" + home, "LASAGNA_SPIKE_SOCKET=" + config.Socket()},
+		// The agent runs `lasagna work ...`, so this binary goes first on PATH.
+		PaneEnv: []string{"LASAGNA_SPIKE_HOME=" + home, "LASAGNA_SPIKE_SOCKET=" + config.Socket(),
+			"PATH=" + filepath.Dir(exe) + string(os.PathListSeparator) + os.Getenv("PATH")},
 	}
 	go srv.Watch(context.Background())
 	go func() { _ = http.Serve(local, srv.LocalHandler()) }()
@@ -177,18 +188,24 @@ func runUI() error {
 	if err != nil {
 		return err
 	}
-	spaces, err := c.List()
+	works, err := c.List()
 	if err != nil {
 		return err
 	}
-	first := "main"
-	if len(spaces) == 0 {
-		dir, _ := os.Getwd()
-		if _, err := c.Create(api.CreateSpace{Name: first, Dir: dir}); err != nil {
+	var first string
+	for _, w := range works {
+		if w.Status != api.StatusEnded {
+			first = w.Session
+			break
+		}
+	}
+	if first == "" {
+		// A UI needs a session to show: start a scratch work, with no ticket.
+		w, err := c.Create(api.CreateWork{Summary: "Scratch"})
+		if err != nil {
 			return err
 		}
-	} else {
-		first = spaces[0].Name
+		first = w.Session
 	}
 	tmuxPath, err := exec.LookPath("tmux")
 	if err != nil {
@@ -227,21 +244,6 @@ func runSetup(args []string) error {
 		In: os.Stdin, Out: os.Stdout, Interactive: tty,
 	})
 	return err
-}
-
-func runSpaces() error {
-	c, err := client.Local()
-	if err != nil {
-		return err
-	}
-	spaces, err := c.List()
-	if err != nil {
-		return err
-	}
-	for _, s := range spaces {
-		fmt.Printf("%-20s %-8s %s\n", s.Name, s.Status, s.Dir)
-	}
-	return nil
 }
 
 func runBench(args []string) error {

@@ -32,7 +32,7 @@ func (m model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		if !m.open {
 			if msg.String() == "n" {
 				m.open = true
-				m.form = dialog.NewForm("/tmp")
+				m.form = dialog.NewWorkForm("")
 				zoom()
 			}
 			return m, nil

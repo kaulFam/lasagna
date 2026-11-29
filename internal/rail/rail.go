@@ -1,5 +1,5 @@
-// Package rail is the narrow list of spaces in the left pane of every
-// space's tmux window. It is a client of the node daemon.
+// Package rail is the narrow list of works in the left pane of every work's
+// tmux window. It is a client of the node daemon.
 package rail
 
 import (
@@ -28,11 +28,12 @@ type eventMsg api.Event
 type errMsg string
 
 type model struct {
-	spaces  []api.Space
+	works   []api.Work
 	cursor  int
 	current string
 	err     string
 	exe     string
+	width   int
 }
 
 // tmuxHere talks to the server the rail's pane belongs to. TMUX stays set,
@@ -41,18 +42,52 @@ func tmuxHere(args ...string) *exec.Cmd {
 	return exec.Command("tmux", append([]string{"-L", config.Socket()}, args...)...)
 }
 
+// Popup opens a lasagna dialog floating over the panes: nothing under it is
+// resized or hidden, so closing it repaints only what it covered.
+func Popup(exe string, height int, args ...string) {
+	cmd := exe
+	for _, a := range args {
+		cmd += " " + a
+	}
+	_ = tmuxHere("display-popup", "-E", "-w", "84", "-h", itoa(height), cmd).Start()
+}
+
+func itoa(n int) string {
+	if n <= 0 {
+		return "0"
+	}
+	var b []byte
+	for n > 0 {
+		b = append([]byte{byte('0' + n%10)}, b...)
+		n /= 10
+	}
+	return string(b)
+}
+
 func (m model) Init() tea.Cmd { return nil }
 
 func (m model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 	switch msg := msg.(type) {
+	case tea.WindowSizeMsg:
+		m.width = msg.Width
 	case eventMsg:
-		m.apply(api.Event(msg))
+		m.works = Apply(m.works, api.Event(msg))
+		if api.Event(msg).Type == "snapshot" {
+			for i, w := range m.works {
+				if w.ID == m.current {
+					m.cursor = i
+				}
+			}
+		}
+		if m.cursor >= len(m.works) && m.cursor > 0 {
+			m.cursor = len(m.works) - 1
+		}
 	case errMsg:
 		m.err = string(msg)
 	case tea.KeyMsg:
 		switch msg.String() {
 		case "j", "down":
-			if m.cursor < len(m.spaces)-1 {
+			if m.cursor < len(m.works)-1 {
 				m.cursor++
 			}
 		case "k", "up":
@@ -60,17 +95,19 @@ func (m model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 				m.cursor--
 			}
 		case "enter":
-			if m.cursor < len(m.spaces) {
-				_ = tmuxHere("switch-client", "-t", "="+m.spaces[m.cursor].Name).Run()
+			if w, ok := m.selected(); ok {
+				_ = tmuxHere("switch-client", "-t", "="+w.Session).Run()
 			}
 		case "n":
-			// A popup floats over the panes: nothing under it is resized or
-			// hidden, so closing it repaints only what it covered.
-			_ = tmuxHere("display-popup", "-E", "-w", "70", "-h", "13", m.exe+" dialog new").Start()
+			Popup(m.exe, 12, "dialog", "new")
+		case "e":
+			if w, ok := m.selected(); ok {
+				Popup(m.exe, 9, "dialog", "edit", w.ID)
+			}
 		case "x":
-			if m.cursor < len(m.spaces) && m.spaces[m.cursor].Name != m.current {
+			if w, ok := m.selected(); ok && w.ID != m.current {
 				if c, err := client.Local(); err == nil {
-					_ = c.Delete(m.spaces[m.cursor].Name, false)
+					_ = c.Delete(w.ID, false)
 				}
 			}
 		case "q":
@@ -80,64 +117,86 @@ func (m model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 	return m, nil
 }
 
-func (m *model) apply(ev api.Event) {
+func (m model) selected() (api.Work, bool) {
+	if m.cursor < len(m.works) {
+		return m.works[m.cursor], true
+	}
+	return api.Work{}, false
+}
+
+// Apply folds one event into a list of works.
+func Apply(works []api.Work, ev api.Event) []api.Work {
 	switch ev.Type {
 	case "snapshot":
-		m.spaces = ev.Spaces
-		for i, s := range m.spaces {
-			if s.Name == m.current {
-				m.cursor = i
+		return ev.Works
+	case "created", "updated":
+		if ev.Work == nil {
+			return works
+		}
+		for i := range works {
+			if works[i].ID == ev.Work.ID {
+				works[i] = *ev.Work
+				return works
 			}
 		}
-	case "created":
-		// The snapshot can already hold a space whose "created" event was
-		// still on its way.
-		if ev.Space != nil && !m.has(ev.Space.Name) {
-			m.spaces = append(m.spaces, *ev.Space)
-		}
+		// The snapshot can already hold a work whose "created" event was
+		// still on its way; otherwise it is new.
+		return append(works, *ev.Work)
 	case "removed":
-		for i, s := range m.spaces {
-			if s.Name == ev.Name {
-				m.spaces = append(m.spaces[:i], m.spaces[i+1:]...)
-				break
+		for i, w := range works {
+			if w.ID == ev.ID {
+				return append(works[:i], works[i+1:]...)
 			}
 		}
 	case "status":
-		for i := range m.spaces {
-			if m.spaces[i].Name == ev.Name {
-				m.spaces[i].Status = ev.Status
+		for i := range works {
+			if works[i].ID == ev.ID {
+				works[i].Status = ev.Status
 			}
 		}
 	}
-	if m.cursor >= len(m.spaces) && m.cursor > 0 {
-		m.cursor = len(m.spaces) - 1
-	}
+	return works
 }
 
-func (m *model) has(name string) bool {
-	for _, s := range m.spaces {
-		if s.Name == name {
-			return true
-		}
+// Truncate cuts s to n display cells, ending with … when cut.
+func Truncate(s string, n int) string {
+	r := []rune(s)
+	if n <= 0 {
+		return ""
 	}
-	return false
+	if len(r) <= n {
+		return s
+	}
+	return string(r[:n-1]) + "…"
 }
 
 func (m model) View() string {
+	width := m.width
+	if width == 0 {
+		width = 34
+	}
 	var b strings.Builder
 	b.WriteString(headStyle.Render("🍝 lasagna") + "\n\n")
-	for i, s := range m.spaces {
+	for i, w := range m.works {
 		mark := " "
-		if s.Name == m.current {
+		if w.ID == m.current {
 			mark = currentStyle.Render("▸")
 		}
-		name := s.Name
-		if i == m.cursor {
-			name = cursorStyle.Render(name)
+		key := ""
+		if len(w.Tickets) > 0 {
+			key = " " + w.Tickets[0].Key
 		}
-		b.WriteString(mark + glyph(s.Status) + " " + name + "\n")
+		room := width - 3 - len([]rune(key))
+		if room < 8 {
+			room, key = width-3, ""
+		}
+		summary := Truncate(w.Summary, room)
+		if i == m.cursor {
+			summary = cursorStyle.Render(summary)
+		}
+		b.WriteString(mark + Glyph(w.Status) + " " + summary + dimStyle.Render(key) + "\n")
 	}
-	b.WriteString("\n" + dimStyle.Render("enter switch · n new\nx end · q detach"))
+	b.WriteString("\n" + dimStyle.Render("enter switch · n new · e edit\nx end · q detach"))
 	if m.err != "" {
 		b.WriteString("\n" + m.err)
 	}
@@ -150,8 +209,8 @@ var (
 	idleStyle    = lipgloss.NewStyle().Foreground(lipgloss.Color("10"))
 )
 
-// glyph is a space's status at a glance.
-func glyph(status string) string {
+// Glyph is a work's status at a glance.
+func Glyph(status string) string {
 	switch status {
 	case api.StatusWorking:
 		return workingStyle.Render("✻")
@@ -167,23 +226,27 @@ func glyph(status string) string {
 	return dimStyle.Render("·")
 }
 
+// Follow sends every daemon event to p as onEvent's message, reconnecting
+// when the stream drops.
+func Follow(p *tea.Program, onEvent func(api.Event) tea.Msg, onErr func(string) tea.Msg) {
+	for {
+		c, err := client.Local()
+		if err == nil {
+			err = c.Events(context.Background(), func(ev api.Event) { p.Send(onEvent(ev)) })
+		}
+		p.Send(onErr("daemon: " + err.Error()))
+		time.Sleep(time.Second)
+	}
+}
+
 // Run runs the rail until it is killed with its pane.
 func Run() error {
 	exe, err := os.Executable()
 	if err != nil {
 		return err
 	}
-	p := tea.NewProgram(model{current: os.Getenv("LASAGNA_SPACE"), exe: exe})
-	go func() {
-		for {
-			c, err := client.Local()
-			if err == nil {
-				err = c.Events(context.Background(), func(ev api.Event) { p.Send(eventMsg(ev)) })
-			}
-			p.Send(errMsg("daemon: " + err.Error()))
-			time.Sleep(time.Second)
-		}
-	}()
+	p := tea.NewProgram(model{current: os.Getenv("LASAGNA_WORK"), exe: exe})
+	go Follow(p, func(ev api.Event) tea.Msg { return eventMsg(ev) }, func(s string) tea.Msg { return errMsg(s) })
 	_, err = p.Run()
 	return err
 }

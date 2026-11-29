@@ -19,6 +19,7 @@ import (
 	"github.com/vaibhavkaul/lasagna/internal/client"
 	"github.com/vaibhavkaul/lasagna/internal/daemon"
 	"github.com/vaibhavkaul/lasagna/internal/hook"
+	"github.com/vaibhavkaul/lasagna/internal/setup"
 	"github.com/vaibhavkaul/lasagna/internal/store"
 	"github.com/vaibhavkaul/lasagna/internal/tmux"
 )
@@ -41,8 +42,11 @@ func start(t *testing.T) (*client.Client, string) {
 	}
 	sock := filepath.Join(dir, "d.sock")
 	tm := tmux.Tmux{Socket: fmt.Sprintf("lasagna-spike-test-%d-%s", os.Getpid(), t.Name()), Config: "/dev/null"}
-	srv := &daemon.Server{Tmux: tm, Token: "test-token", Store: db, StateDir: dir, HookSocket: sock}
+	stubs(t, dir)
+	srv := &daemon.Server{Tmux: tm, Token: "test-token", Store: db, StateDir: dir, HookSocket: sock,
+		ClaudeConfig: filepath.Join(dir, "claude.json")}
 	hs := httptest.NewServer(srv.Handler())
+	stateDir[hs.URL] = dir
 	ln, err := net.Listen("unix", sock)
 	if err != nil {
 		t.Fatal(err)
@@ -65,23 +69,88 @@ func start(t *testing.T) (*client.Client, string) {
 	return &client.Client{Base: hs.URL, Token: "test-token"}, sock
 }
 
-func TestSpacesCreateListDelete(t *testing.T) {
-	c, _ := start(t)
-	if _, err := c.Create(api.CreateSpace{Name: "alpha", Dir: t.TempDir(), Command: "sh"}); err != nil {
-		t.Fatal(err)
+// stubs puts fake acli and gh first on PATH. acli knows B2B-1 and nothing
+// else, and creates NEW-9; every call is logged to <dir>/calls.
+func stubs(t *testing.T, dir string) {
+	t.Helper()
+	bin := filepath.Join(dir, "bin")
+	os.MkdirAll(bin, 0o755)
+	acli := `#!/bin/sh
+echo "acli $*" >> "` + dir + `/calls"
+case "$*" in
+  "jira auth status") echo "  Site: example.atlassian.net" ;;
+  *"workitem search"*B2B-404*) echo "✗ Error: failed to parse JQL query: issue does not exist or you do not have permission to see it." ;;
+  *"workitem search"*) echo '[{"key":"B2B-1","fields":{"summary":"Login is slow","status":{"name":"To Do"}}}]' ;;
+  *"workitem create"*) echo '{"key":"NEW-9"}' ;;
+esac
+`
+	gh := `#!/bin/sh
+echo "gh $*" >> "` + dir + `/calls"
+echo '[]'
+`
+	os.WriteFile(filepath.Join(bin, "acli"), []byte(acli), 0o755)
+	os.WriteFile(filepath.Join(bin, "gh"), []byte(gh), 0o755)
+	t.Setenv("PATH", bin+string(os.PathListSeparator)+os.Getenv("PATH"))
+}
+
+func calls(t *testing.T, c *client.Client) string {
+	t.Helper()
+	b, _ := os.ReadFile(filepath.Join(stateDir[c.Base], "calls"))
+	return string(b)
+}
+
+// stateDir finds a test daemon's state dir from its URL.
+var stateDir = map[string]string{}
+
+// gitRepo makes a repo with an origin in dir/name and returns its path.
+func gitRepo(t *testing.T, dir, name string) string {
+	t.Helper()
+	env := append(os.Environ(), "GIT_AUTHOR_NAME=t", "GIT_AUTHOR_EMAIL=t@example.com",
+		"GIT_COMMITTER_NAME=t", "GIT_COMMITTER_EMAIL=t@example.com", "GIT_CONFIG_GLOBAL=/dev/null", "GIT_CONFIG_NOSYSTEM=1")
+	run := func(in string, args ...string) {
+		cmd := exec.Command("git", args...)
+		cmd.Dir, cmd.Env = in, env
+		if out, err := cmd.CombinedOutput(); err != nil {
+			t.Fatalf("git %v: %v: %s", args, err, out)
+		}
 	}
-	spaces, err := c.List()
+	origin := filepath.Join(dir, name+"-origin")
+	run(dir, "init", "-q", "-b", "main", origin)
+	os.WriteFile(filepath.Join(origin, "README"), []byte("hi\n"), 0o644)
+	run(origin, "add", ".")
+	run(origin, "commit", "-q", "-m", "one")
+	repo := filepath.Join(dir, name)
+	run(dir, "clone", "-q", origin, repo)
+	return repo
+}
+
+func TestWorksCreateListDelete(t *testing.T) {
+	c, _ := start(t)
+	w, err := c.Create(api.CreateWork{Summary: "Tidy the logs", Command: "sh"})
 	if err != nil {
 		t.Fatal(err)
 	}
-	if len(spaces) != 1 || spaces[0].Name != "alpha" || spaces[0].Status != api.StatusRunning {
-		t.Fatalf("spaces = %+v, want one running space named alpha", spaces)
-	}
-	if err := c.Delete("alpha", false); err != nil {
+	works, err := c.List()
+	if err != nil {
 		t.Fatal(err)
 	}
-	if spaces, _ = c.List(); len(spaces) != 0 {
-		t.Fatalf("spaces after delete = %+v, want none", spaces)
+	if len(works) != 1 || works[0].ID != w.ID || works[0].Status != api.StatusRunning || len(works[0].Tickets) != 0 {
+		t.Fatalf("works = %+v, want one running work with no tickets", works)
+	}
+	if b, err := os.ReadFile(filepath.Join(w.Folder, "CLAUDE.md")); err != nil || !strings.Contains(string(b), "Tidy the logs") {
+		t.Fatalf("CLAUDE.md: %v %s", err, b)
+	}
+	if strings.Contains(calls(t, c), "create") {
+		t.Fatal("a work with no Jira space created a ticket")
+	}
+	if err := c.Delete(w.ID, true); err != nil {
+		t.Fatal(err)
+	}
+	if works, _ = c.List(); len(works) != 0 {
+		t.Fatalf("works after delete = %+v, want none", works)
+	}
+	if _, err := os.Stat(w.Folder); !os.IsNotExist(err) {
+		t.Fatalf("folder still there after remove: %v", err)
 	}
 	bad := &client.Client{Base: c.Base, Token: "wrong"}
 	if _, err := bad.List(); err == nil || !strings.Contains(err.Error(), "401") {
@@ -89,11 +158,86 @@ func TestSpacesCreateListDelete(t *testing.T) {
 	}
 }
 
-// A hook posted on the local socket changes the space's status, and /events
+// A key in the summary is linked (and nothing is created); an unknown key
+// is refused; with no key, the Jira space gets a new ticket.
+func TestNewWorkTickets(t *testing.T) {
+	c, _ := start(t)
+	w, err := c.Create(api.CreateWork{Summary: "B2B-1 speed up login", JiraSpace: "B2B", Command: "sh"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(w.Tickets) != 1 || w.Tickets[0].Key != "B2B-1" || w.Tickets[0].How != api.TicketLinked ||
+		w.Tickets[0].Status != "To Do" || w.Tickets[0].URL != "https://example.atlassian.net/browse/B2B-1" {
+		t.Fatalf("tickets = %+v", w.Tickets)
+	}
+	if strings.Contains(calls(t, c), "create") {
+		t.Fatal("a summary with a key also created a ticket")
+	}
+	if _, err := c.Create(api.CreateWork{Summary: "B2B-404 nope", Command: "sh"}); err == nil || !strings.Contains(err.Error(), "not found") {
+		t.Fatalf("unknown key: err = %v", err)
+	}
+	w, err = c.Create(api.CreateWork{Summary: "Rotate the keys", JiraSpace: "plat", Command: "sh"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(w.Tickets) != 1 || w.Tickets[0].Key != "NEW-9" || w.Tickets[0].How != api.TicketCreated {
+		t.Fatalf("tickets = %+v", w.Tickets)
+	}
+	if !strings.Contains(calls(t, c), "workitem create --project PLAT --type Task --summary Rotate the keys --json") {
+		t.Fatalf("calls = %s", calls(t, c))
+	}
+}
+
+// add-repo makes a worktree inside the work's folder on the work's branch,
+// and summary changes rewrite CLAUDE.md.
+func TestAddRepoAndSummary(t *testing.T) {
+	c, _ := start(t)
+	dir := stateDir[c.Base]
+	repo := gitRepo(t, t.TempDir(), "tb")
+	if err := setup.Save(dir, setup.Config{Workdir: filepath.Dir(repo), Repos: []setup.Repo{{Name: "tb", Path: repo}}}); err != nil {
+		t.Fatal(err)
+	}
+	w, err := c.Create(api.CreateWork{Summary: "B2B-1 Speed up login", Command: "sh"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := c.AddRepo(w.ID, "nope"); err == nil || !strings.Contains(err.Error(), "not a repo of the work dir") {
+		t.Fatalf("unknown repo: err = %v", err)
+	}
+	w, err = c.AddRepo(w.ID, "tb")
+	if err != nil {
+		t.Fatal(err)
+	}
+	wt := filepath.Join(w.Folder, "tb")
+	if len(w.Repos) != 1 || w.Repos[0].Worktree != wt || w.Repos[0].Branch != "B2B-1-speed-up-login" {
+		t.Fatalf("repos = %+v", w.Repos)
+	}
+	if _, err := os.Stat(filepath.Join(wt, "README")); err != nil {
+		t.Fatalf("worktree not checked out: %v", err)
+	}
+	if _, err := c.SetSummary(w.ID, "B2B-1 Speed up login and signup"); err != nil {
+		t.Fatal(err)
+	}
+	md, _ := os.ReadFile(filepath.Join(w.Folder, "CLAUDE.md"))
+	for _, want := range []string{"Speed up login and signup", "`tb/`", "B2B-1-speed-up-login"} {
+		if !strings.Contains(string(md), want) {
+			t.Fatalf("CLAUDE.md lacks %q:\n%s", want, md)
+		}
+	}
+	if err := c.Delete(w.ID, true); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := os.Stat(wt); !os.IsNotExist(err) {
+		t.Fatalf("worktree still there: %v", err)
+	}
+}
+
+// A hook posted on the local socket changes the work's status, and /events
 // subscribers hear it.
 func TestHookStatusEvent(t *testing.T) {
 	c, sock := start(t)
-	if _, err := c.Create(api.CreateSpace{Name: "agent", Dir: t.TempDir(), Command: "sh"}); err != nil {
+	w, err := c.Create(api.CreateWork{Summary: "agent", Command: "sh"})
+	if err != nil {
 		t.Fatal(err)
 	}
 	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
@@ -108,32 +252,39 @@ func TestHookStatusEvent(t *testing.T) {
 		{"Notification", api.StatusNeedsInput},
 		{"Stop", api.StatusIdle},
 	} {
-		if err := hook.Send(ctx, sock, "agent", step.event, strings.NewReader(`{"hook_event_name":"`+step.event+`"}`)); err != nil {
+		if err := hook.Send(ctx, sock, w.ID, step.event, strings.NewReader(`{"hook_event_name":"`+step.event+`"}`)); err != nil {
 			t.Fatal(err)
 		}
-		select {
-		case ev := <-events:
-			if ev.Type != "status" || ev.Name != "agent" || ev.Status != step.want {
-				t.Fatalf("after %s: event = %+v, want status %s", step.event, ev, step.want)
+		for {
+			select {
+			case ev := <-events:
+				if ev.Type != "status" {
+					continue // a refresh can send "updated"
+				}
+				if ev.ID != w.ID || ev.Status != step.want {
+					t.Fatalf("after %s: event = %+v, want status %s", step.event, ev, step.want)
+				}
+			case <-ctx.Done():
+				t.Fatalf("no event after %s", step.event)
 			}
-		case <-ctx.Done():
-			t.Fatalf("no event after %s", step.event)
+			break
 		}
 	}
-	spaces, _ := c.List()
-	if spaces[0].Status != api.StatusIdle {
-		t.Fatalf("stored status = %q, want idle", spaces[0].Status)
+	works, _ := c.List()
+	if works[0].Status != api.StatusIdle {
+		t.Fatalf("stored status = %q, want idle", works[0].Status)
 	}
 }
 
 func TestAttachStreamRoundTrip(t *testing.T) {
 	c, _ := start(t)
-	if _, err := c.Create(api.CreateSpace{Name: "stream", Dir: t.TempDir(), Command: "sh"}); err != nil {
+	w, err := c.Create(api.CreateWork{Summary: "stream", Command: "sh"})
+	if err != nil {
 		t.Fatal(err)
 	}
 	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
 	defer cancel()
-	conn, err := c.Attach(ctx, "stream")
+	conn, err := c.Attach(ctx, w.ID)
 	if err != nil {
 		t.Fatal(err)
 	}

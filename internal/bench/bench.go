@@ -304,13 +304,16 @@ func setupNew(exe, tmp string, o Options) (*design, error) {
 		_, _ = t.Run("kill-server")
 		_ = db.Close()
 	}
+	var sessions []string
 	for _, name := range []string{"bench-a", "bench-b"} {
-		if _, err := srv.Create(api.CreateSpace{Name: name, Dir: tmp, Command: filler}); err != nil {
+		w, err := srv.Create(api.CreateWork{Summary: name, Command: filler})
+		if err != nil {
 			stop()
 			return nil, err
 		}
+		sessions = append(sessions, w.Session)
 	}
-	c, err := attach(t, "bench-a", o.Cols, o.Rows)
+	c, err := attach(t, sessions[0], o.Cols, o.Rows)
 	if err != nil {
 		stop()
 		return nil, err
@@ -329,7 +332,7 @@ func setupNew(exe, tmp string, o Options) (*design, error) {
 		open:     func() error { return c.send("n") },
 		close:    func() error { return c.send(closeKey) },
 		switchTo: func(target string) error { _, err := t.Run("switch-client", "-c", tty, "-t", "="+target); return err },
-		targets:  [2]string{"bench-a", "bench-b"},
+		targets:  [2]string{sessions[0], sessions[1]},
 		cleanup:  func() { c.close(); stop() },
 	}, nil
 }

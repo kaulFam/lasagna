@@ -19,6 +19,23 @@ type Repo struct {
 type Config struct {
 	Workdir string `yaml:"workdir"`
 	Repos   []Repo `yaml:"repos"`
+	Jira    Jira   `yaml:"jira,omitempty"`
+}
+
+// Jira says how new tickets are made.
+type Jira struct {
+	// IssueType is the type a new work's ticket gets; empty means Task.
+	IssueType string `yaml:"issue_type,omitempty"`
+}
+
+// Repo returns the repo called name.
+func (c Config) Repo(name string) (Repo, bool) {
+	for _, r := range c.Repos {
+		if r.Name == name {
+			return r, true
+		}
+	}
+	return Repo{}, false
 }
 
 // ConfigPath is the config file in the state dir.
