@@ -43,7 +43,7 @@ lasagna
 3. **Offers fixes.** In a terminal it offers to run the ones it can (`claude auth login`, `gh auth login`, `mise trust`) and checks again. The rest are printed with the exact command, for example `git-crypt unlock <key file>`.
 4. **Writes the config.** The work dir and its repos go in `~/.lasagna/config.yaml` (`~/.lasagna-spike` while this is a spike).
 
-A bare `lasagna` on a machine with no config runs setup first, in the current folder. Then it opens the UI. `n` opens a popup to pick a repo (←/→) and type a key. The daemon makes the worktree, starts Claude in it, and switches you there.
+A bare `lasagna` on a machine with no config runs setup first, in the current folder. Then it opens the UI. `n` opens a popup for a summary and an optional Jira space: keys in the summary are linked, and with none a ticket is created in the space. The daemon makes the work's folder, pre-trusts it for Claude, starts the lead agent there and switches you to it. The agent adds repos as it needs them (`lasagna work add-repo <repo>`).
 
 **Status without a plugin.** The daemon starts Claude with `--settings <state>/claude-settings.json`. That file adds hooks that run `lasagna hook <event>`. They are loaded on top of your own settings for that one process, so other Claude sessions are untouched.
 
@@ -52,8 +52,6 @@ A bare `lasagna` on a machine with no config runs setup first, in the current fo
 These are deliberately not in this stage:
 
 - **Per-repo defaults learned with Claude:** setup commands, PR rules, which Jira project. That was the old `setup`'s job.
-- **Jira:** creating and reading issues, and the ticket-prefix → repo map.
-- **Ticket spaces:** one lead agent across several repos.
+- **The ticket-prefix → repo map**, to suggest repos for a work.
 - **Remote nodes:** pairing a UI with a daemon on another machine (a token, over Tailscale).
 - **Homebrew:** a tap, once releases settle.
-- **Claude's folder trust:** each new worktree is a new folder, and Claude asks whether to trust it. See `docs/spike-results.md`.

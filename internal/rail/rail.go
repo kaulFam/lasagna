@@ -183,7 +183,7 @@ func (m model) View() string {
 			mark = currentStyle.Render("▸")
 		}
 		key := ""
-		if len(w.Tickets) > 0 {
+		if len(w.Tickets) > 0 && !strings.Contains(w.Summary, w.Tickets[0].Key) {
 			key = " " + w.Tickets[0].Key
 		}
 		room := width - 3 - len([]rune(key))

@@ -215,6 +215,7 @@ func (s *Server) Create(req api.CreateWork) (api.Work, error) {
 		return api.Work{}, err
 	}
 	if err := s.start(w, command); err != nil {
+		_, _ = s.Tmux.Run("kill-session", "-t", "="+w.Session)
 		_ = s.Store.Delete(id)
 		_ = os.RemoveAll(folder)
 		return api.Work{}, err
@@ -272,24 +273,36 @@ func (s *Server) start(w api.Work, command string) error {
 		}
 		return s.Tmux.Run(append(a, pane)...)
 	}
+	// The rail and work pane keep their widths whatever the terminal's size:
+	// a client attaching or resizing changes only the agent pane.
+	var fixed []string
 	if s.WorkpaneCommand != "" {
-		if _, err := split(s.WorkpaneCommand, "-l", "46"); err != nil {
+		pane, err := split(s.WorkpaneCommand, "-l", "46")
+		if err != nil {
 			return err
 		}
+		fixed = append(fixed, "resize-pane -t "+pane+" -x 46")
 		// Back to the agent, so the rail splits off its left side.
 		if _, err := s.Tmux.Run("select-pane", "-t", "="+w.Session+":.0"); err != nil {
 			return err
 		}
 	}
-	if s.RailCommand == "" {
-		return nil
+	if s.RailCommand != "" {
+		pane, err := split(s.RailCommand, "-b", "-l", "34")
+		if err != nil {
+			return err
+		}
+		fixed = append(fixed, "resize-pane -t "+pane+" -x 34")
+		if _, err := s.Tmux.Run("select-pane", "-t", pane); err != nil {
+			return err
+		}
 	}
-	pane, err := split(s.RailCommand, "-b", "-l", "34")
-	if err != nil {
-		return err
+	if len(fixed) > 0 {
+		if _, err := s.Tmux.Run("set-hook", "-w", "-t", "="+w.Session+":", "window-resized", strings.Join(fixed, " ; ")); err != nil {
+			return err
+		}
 	}
-	_, err = s.Tmux.Run("select-pane", "-t", pane)
-	return err
+	return nil
 }
 
 // claudeSettings writes the settings file every lead agent is given with

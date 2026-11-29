@@ -27,6 +27,7 @@ import (
 	"github.com/vaibhavkaul/lasagna/internal/setup"
 	"github.com/vaibhavkaul/lasagna/internal/store"
 	"github.com/vaibhavkaul/lasagna/internal/tmux"
+	"github.com/vaibhavkaul/lasagna/internal/workpane"
 	"golang.org/x/term"
 )
 
@@ -52,7 +53,7 @@ const usage = `lasagna
   lasagna bench [--cols 273 --rows 123 --reps 5]
                                            compare repaint cost with the old nested design
 
-internal: rail, dialog new, mockrail, hook
+internal: rail, workpane, dialog new|edit <id>, mockrail, hook
 `
 
 func main() {
@@ -83,6 +84,8 @@ func main() {
 		err = runBench(os.Args[2:])
 	case "rail":
 		err = rail.Run()
+	case "workpane":
+		err = workpane.Run()
 	case "dialog":
 		err = dialog.RunPopup(os.Args[2:])
 	case "mockrail":
@@ -134,13 +137,14 @@ func runDaemon(args []string) error {
 	}
 	_ = os.Chmod(sock, 0o600)
 	srv := &daemon.Server{
-		Tmux:        tmux.Tmux{Socket: config.Socket()},
-		Token:       token,
-		Store:       db,
-		StateDir:    home,
-		Exe:         exe,
-		HookSocket:  sock,
-		RailCommand: tmux.Quote(exe) + " rail",
+		Tmux:            tmux.Tmux{Socket: config.Socket()},
+		Token:           token,
+		Store:           db,
+		StateDir:        home,
+		Exe:             exe,
+		HookSocket:      sock,
+		RailCommand:     tmux.Quote(exe) + " rail",
+		WorkpaneCommand: tmux.Quote(exe) + " workpane",
 		// The agent runs `lasagna work ...`, so this binary goes first on PATH.
 		PaneEnv: []string{"LASAGNA_SPIKE_HOME=" + home, "LASAGNA_SPIKE_SOCKET=" + config.Socket(),
 			"PATH=" + filepath.Dir(exe) + string(os.PathListSeparator) + os.Getenv("PATH")},

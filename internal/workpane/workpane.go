@@ -1,0 +1,229 @@
+// Package workpane is the right-hand pane of a work's window: the work's
+// summary, its tickets, repos and PRs, kept live from the daemon's events.
+package workpane
+
+import (
+	"fmt"
+	"os"
+	"os/exec"
+	"runtime"
+	"strings"
+
+	tea "github.com/charmbracelet/bubbletea"
+	"github.com/charmbracelet/lipgloss"
+
+	"github.com/vaibhavkaul/lasagna/internal/api"
+	"github.com/vaibhavkaul/lasagna/internal/rail"
+)
+
+var (
+	headStyle   = lipgloss.NewStyle().Bold(true).Foreground(lipgloss.Color("11"))
+	sectStyle   = lipgloss.NewStyle().Bold(true).Foreground(lipgloss.Color("12"))
+	dimStyle    = lipgloss.NewStyle().Foreground(lipgloss.Color("8"))
+	cursorStyle = lipgloss.NewStyle().Reverse(true)
+	goodStyle   = lipgloss.NewStyle().Foreground(lipgloss.Color("10"))
+	badStyle    = lipgloss.NewStyle().Foreground(lipgloss.Color("9"))
+	waitStyle   = lipgloss.NewStyle().Foreground(lipgloss.Color("214"))
+	errStyle    = lipgloss.NewStyle().Foreground(lipgloss.Color("9"))
+)
+
+type eventMsg api.Event
+type errMsg string
+
+// Model is the pane's state.
+type Model struct {
+	id     string
+	works  []api.Work
+	cursor int
+	width  int
+	err    string
+	exe    string
+}
+
+// link is something in the pane that `o` can open.
+type link struct {
+	label string
+	url   string
+}
+
+func (m Model) work() (api.Work, bool) {
+	for _, w := range m.works {
+		if w.ID == m.id {
+			return w, true
+		}
+	}
+	return api.Work{}, false
+}
+
+// links lists the work's openable things in the order they're drawn.
+func links(w api.Work) []link {
+	var out []link
+	for _, t := range w.Tickets {
+		out = append(out, link{t.Key, t.URL})
+	}
+	for _, r := range w.Repos {
+		for _, p := range r.PRs {
+			out = append(out, link{fmt.Sprintf("%s#%d", r.Name, p.Number), p.URL})
+		}
+	}
+	return out
+}
+
+func (m Model) Init() tea.Cmd { return nil }
+
+func (m Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
+	switch msg := msg.(type) {
+	case tea.WindowSizeMsg:
+		m.width = msg.Width
+	case eventMsg:
+		m.works = rail.Apply(m.works, api.Event(msg))
+		m.err = ""
+	case errMsg:
+		m.err = string(msg)
+	case tea.KeyMsg:
+		w, ok := m.work()
+		if !ok {
+			return m, nil
+		}
+		ls := links(w)
+		switch msg.String() {
+		case "j", "down":
+			if m.cursor < len(ls)-1 {
+				m.cursor++
+			}
+		case "k", "up":
+			if m.cursor > 0 {
+				m.cursor--
+			}
+		case "o", "enter":
+			if m.cursor < len(ls) && ls[m.cursor].url != "" {
+				open(ls[m.cursor].url)
+			}
+		case "e":
+			rail.Popup(m.exe, 9, "dialog", "edit", w.ID)
+		}
+	}
+	return m, nil
+}
+
+func open(url string) {
+	name := "xdg-open"
+	if runtime.GOOS == "darwin" {
+		name = "open"
+	}
+	_ = exec.Command(name, url).Start()
+}
+
+// ciGlyph shows a PR's checks at a glance.
+func ciGlyph(ci string) string {
+	switch ci {
+	case "passing":
+		return goodStyle.Render("✓")
+	case "failing":
+		return badStyle.Render("✗")
+	case "pending":
+		return waitStyle.Render("●")
+	}
+	return dimStyle.Render("·")
+}
+
+func wrap(s string, width int) string {
+	if width < 10 {
+		width = 10
+	}
+	return lipgloss.NewStyle().Width(width).Render(s)
+}
+
+func (m Model) View() string {
+	width := m.width
+	if width == 0 {
+		width = 46
+	}
+	w, ok := m.work()
+	if !ok {
+		if m.err != "" {
+			return errStyle.Render(m.err)
+		}
+		return dimStyle.Render("waiting for the daemon…")
+	}
+	var b strings.Builder
+	b.WriteString(headStyle.Render("Work "+w.ID) + " " + rail.Glyph(w.Status) + "\n")
+	b.WriteString(wrap(w.Summary, width) + "\n")
+
+	n := 0 // index into links, to draw the cursor
+	mark := func(s string) string {
+		if n == m.cursor {
+			s = cursorStyle.Render(s)
+		}
+		n++
+		return s
+	}
+
+	b.WriteString("\n" + sectStyle.Render("Tickets") + "\n")
+	if len(w.Tickets) == 0 {
+		b.WriteString(dimStyle.Render("  none") + "\n")
+	}
+	for _, t := range w.Tickets {
+		status := t.Status
+		if status == "" {
+			status = "?"
+		}
+		b.WriteString("  " + mark(t.Key) + " " + status + "\n")
+		if t.Title != "" {
+			b.WriteString(dimStyle.Render(wrap("  "+t.Title, width)) + "\n")
+		}
+	}
+
+	b.WriteString("\n" + sectStyle.Render("Repos") + "\n")
+	if len(w.Repos) == 0 {
+		b.WriteString(dimStyle.Render("  none yet: the agent adds them") + "\n")
+	}
+	for _, r := range w.Repos {
+		b.WriteString("  " + r.Name + "\n" + dimStyle.Render("    "+rail.Truncate(r.Branch, width-4)) + "\n")
+	}
+
+	b.WriteString("\n" + sectStyle.Render("PRs") + "\n")
+	any := false
+	for _, r := range w.Repos {
+		for _, p := range r.PRs {
+			any = true
+			state := strings.ToLower(p.State)
+			if p.Draft {
+				state = "draft"
+			}
+			review := ""
+			switch p.Review {
+			case "APPROVED":
+				review = goodStyle.Render(" approved")
+			case "CHANGES_REQUESTED":
+				review = badStyle.Render(" changes")
+			case "REVIEW_REQUIRED":
+				review = dimStyle.Render(" review")
+			}
+			b.WriteString(fmt.Sprintf("  %s %s %s%s\n", mark(fmt.Sprintf("%s #%d", r.Name, p.Number)), ciGlyph(p.CI), state, review))
+		}
+	}
+	if !any {
+		b.WriteString(dimStyle.Render("  none yet") + "\n")
+	}
+	if w.Error != "" {
+		b.WriteString("\n" + errStyle.Render(wrap(w.Error, width)) + "\n")
+	}
+	if m.err != "" {
+		b.WriteString("\n" + errStyle.Render(m.err) + "\n")
+	}
+	b.WriteString("\n" + dimStyle.Render("j/k select · o open · e edit summary"))
+	return b.String()
+}
+
+// Run runs the pane for $LASAGNA_WORK until it is killed with its pane.
+func Run() error {
+	exe, err := os.Executable()
+	if err != nil {
+		return err
+	}
+	p := tea.NewProgram(Model{id: os.Getenv("LASAGNA_WORK"), exe: exe})
+	go rail.Follow(p, func(ev api.Event) tea.Msg { return eventMsg(ev) }, func(s string) tea.Msg { return errMsg(s) })
+	_, err = p.Run()
+	return err
+}
