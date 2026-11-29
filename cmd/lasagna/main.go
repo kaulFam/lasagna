@@ -146,6 +146,7 @@ func runDaemon(args []string) error {
 			"PATH=" + filepath.Dir(exe) + string(os.PathListSeparator) + os.Getenv("PATH")},
 	}
 	go srv.Watch(context.Background())
+	go srv.Poll(context.Background())
 	go func() { _ = http.Serve(local, srv.LocalHandler()) }()
 	fmt.Printf("lasagna daemon on http://%s (socket %s, token in %s)\n", ln.Addr(), config.Socket(), filepath.Join(home, "token"))
 	return http.Serve(ln, srv.Handler())

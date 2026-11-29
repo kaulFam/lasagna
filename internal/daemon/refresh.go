@@ -1,9 +1,125 @@
 package daemon
 
-import "regexp"
+import (
+	"context"
+	"errors"
+	"regexp"
+	"sort"
+	"strings"
+	"time"
+
+	"github.com/vaibhavkaul/lasagna/internal/links"
+)
 
 // validID is what a work id looks like.
 var validID = regexp.MustCompile(`^w-[0-9a-f]{4,}$`)
 
-// Refresh asks for the works' tickets and PRs to be fetched again soon.
-func (s *Server) Refresh() {}
+// PollEvery is how often tickets and PRs are fetched when nothing changes.
+const PollEvery = 60 * time.Second
+
+func (s *Server) kickCh() chan struct{} {
+	s.kickInit.Do(func() { s.kick = make(chan struct{}, 1) })
+	return s.kick
+}
+
+// Refresh asks for the works' tickets and PRs to be fetched again now.
+func (s *Server) Refresh() {
+	select {
+	case s.kickCh() <- struct{}{}:
+	default: // a refresh is already due
+	}
+}
+
+// Poll keeps every work's tickets and PRs up to date: every PollEvery, and
+// right after a change. It runs until ctx ends.
+func (s *Server) Poll(ctx context.Context) {
+	t := time.NewTicker(PollEvery)
+	defer t.Stop()
+	for {
+		s.refresh()
+		select {
+		case <-ctx.Done():
+			return
+		case <-t.C:
+		case <-s.kickCh():
+		}
+	}
+}
+
+// refresh fetches tickets (one search for all works) and each repo's PRs,
+// stores what changed and tells the clients. A missing tool or login is
+// noted on the works it affects instead of stopping anything.
+func (s *Server) refresh() {
+	works, err := s.Store.List()
+	if err != nil || len(works) == 0 {
+		return
+	}
+	changed := map[string]bool{}
+	problems := map[string][]string{}
+
+	var keys []string
+	seen := map[string]bool{}
+	for _, w := range works {
+		for _, t := range w.Tickets {
+			if !seen[t.Key] {
+				seen[t.Key] = true
+				keys = append(keys, t.Key)
+			}
+		}
+	}
+	sort.Strings(keys)
+	if len(keys) > 0 {
+		found, err := links.Tickets(keys)
+		if err != nil && !errors.Is(err, links.ErrNotFound) {
+			for _, w := range works {
+				if len(w.Tickets) > 0 {
+					problems[w.ID] = append(problems[w.ID], "tickets: "+err.Error())
+				}
+			}
+		}
+		for _, t := range found {
+			ids, _ := s.Store.UpdateTicket(t)
+			for _, id := range ids {
+				changed[id] = true
+			}
+		}
+	}
+
+	repoName := map[string]string{} // main checkout -> owner/name
+	for _, w := range works {
+		for _, r := range w.Repos {
+			name, ok := repoName[r.Path]
+			if !ok {
+				n, err := links.Repo(r.Path)
+				if err != nil {
+					problems[w.ID] = append(problems[w.ID], r.Name+": "+err.Error())
+					repoName[r.Path] = ""
+					continue
+				}
+				name, repoName[r.Path] = n, n
+			}
+			if name == "" {
+				continue
+			}
+			prs, err := links.PRs(name, r.Branch)
+			if err != nil {
+				problems[w.ID] = append(problems[w.ID], r.Name+" PRs: "+err.Error())
+				continue
+			}
+			if c, _ := s.Store.SetPRs(w.ID, r.Name, prs); c {
+				changed[w.ID] = true
+			}
+		}
+	}
+
+	for _, w := range works {
+		if c, _ := s.Store.SetError(w.ID, strings.Join(problems[w.ID], "; ")); c {
+			changed[w.ID] = true
+		}
+	}
+	for id := range changed {
+		if w, err := s.Store.Get(id); err == nil {
+			s.publish("updated", w)
+		}
+	}
+}

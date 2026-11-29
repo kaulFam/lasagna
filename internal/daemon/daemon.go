@@ -54,10 +54,11 @@ type Server struct {
 	// pre-trusted. Empty means the real one.
 	ClaudeConfig string
 
-	mu    sync.Mutex
-	subs  map[chan api.Event]struct{}
-	setup sync.Once
-	kick  chan struct{}
+	mu       sync.Mutex
+	subs     map[chan api.Event]struct{}
+	setup    sync.Once
+	kick     chan struct{}
+	kickInit sync.Once
 	// changing serializes changes to works, so two add-repos can't race.
 	changing sync.Mutex
 }

@@ -51,9 +51,12 @@ func start(t *testing.T) (*client.Client, string) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	ctx, stopPoll := context.WithCancel(context.Background())
+	go srv.Poll(ctx)
 	local := &http.Server{Handler: srv.LocalHandler()}
 	go func() { _ = local.Serve(ln) }()
 	t.Cleanup(func() {
+		stopPoll()
 		hs.Close()
 		_ = local.Close()
 		_, _ = tm.Run("kill-server")
@@ -86,7 +89,10 @@ esac
 `
 	gh := `#!/bin/sh
 echo "gh $*" >> "` + dir + `/calls"
-echo '[]'
+case "$*" in
+  *"--repo acme/tb --head B2B-1-"*) echo '[{"number":7,"title":"Speed up","state":"OPEN","isDraft":false,"url":"https://github.com/acme/tb/pull/7","reviewDecision":"REVIEW_REQUIRED","statusCheckRollup":[{"status":"COMPLETED","conclusion":"SUCCESS"},{"status":"IN_PROGRESS","conclusion":""}]}]' ;;
+  *) echo '[]' ;;
+esac
 `
 	os.WriteFile(filepath.Join(bin, "acli"), []byte(acli), 0o755)
 	os.WriteFile(filepath.Join(bin, "gh"), []byte(gh), 0o755)
@@ -303,5 +309,56 @@ func TestAttachStreamRoundTrip(t *testing.T) {
 			t.Fatalf("reading stream: %v; got %q", err, seen.String())
 		}
 		seen.Write(data)
+	}
+}
+
+// The poller fills in each repo's PRs (with CI summed up) and pushes the
+// work as updated; a repo it can't map to GitHub is noted on the work.
+func TestRefreshPRs(t *testing.T) {
+	c, _ := start(t)
+	dir := stateDir[c.Base]
+	repo := gitRepo(t, t.TempDir(), "tb")
+	if err := setup.Save(dir, setup.Config{Workdir: filepath.Dir(repo), Repos: []setup.Repo{{Name: "tb", Path: repo}}}); err != nil {
+		t.Fatal(err)
+	}
+	w, err := c.Create(api.CreateWork{Summary: "B2B-1 Speed up login", Command: "sh"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+	defer cancel()
+	events := make(chan api.Event, 64)
+	go func() { _ = c.Events(ctx, func(ev api.Event) { events <- ev }) }()
+	if _, err := c.AddRepo(w.ID, "tb"); err != nil {
+		t.Fatal(err)
+	}
+	waitFor := func(ok func(api.Work) bool) api.Work {
+		t.Helper()
+		for {
+			select {
+			case ev := <-events:
+				if ev.Work != nil && ev.Work.ID == w.ID && ok(*ev.Work) {
+					return *ev.Work
+				}
+			case <-ctx.Done():
+				got, _ := c.Get(w.ID)
+				t.Fatalf("no matching update; work = %+v", got)
+			}
+		}
+	}
+	// A local origin is not on GitHub: that is noted, not fatal.
+	waitFor(func(w api.Work) bool { return strings.Contains(w.Error, "not on GitHub") })
+
+	cmd := exec.Command("git", "-C", repo, "remote", "set-url", "origin", "https://github.com/acme/tb.git")
+	if out, err := cmd.CombinedOutput(); err != nil {
+		t.Fatalf("%v: %s", err, out)
+	}
+	if _, err := c.SetSummary(w.ID, "B2B-1 Speed up login fast"); err != nil { // a change refreshes
+		t.Fatal(err)
+	}
+	got := waitFor(func(w api.Work) bool { return len(w.Repos) == 1 && len(w.Repos[0].PRs) == 1 })
+	pr := got.Repos[0].PRs[0]
+	if pr.Number != 7 || pr.CI != "pending" || pr.Review != "REVIEW_REQUIRED" || got.Error != "" {
+		t.Fatalf("work = %+v", got)
 	}
 }
