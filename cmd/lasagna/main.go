@@ -1,0 +1,184 @@
+// Command lasagna is the spike: a node daemon, a single-layer tmux UI, and a
+// bench comparing it with the old nested design.
+package main
+
+import (
+	"context"
+	"flag"
+	"fmt"
+	"net"
+	"net/http"
+	"os"
+	"os/exec"
+	"path/filepath"
+	"syscall"
+	"time"
+
+	"github.com/vaibhavkaul/lasagna/internal/api"
+	"github.com/vaibhavkaul/lasagna/internal/bench"
+	"github.com/vaibhavkaul/lasagna/internal/client"
+	"github.com/vaibhavkaul/lasagna/internal/config"
+	"github.com/vaibhavkaul/lasagna/internal/daemon"
+	"github.com/vaibhavkaul/lasagna/internal/dialog"
+	"github.com/vaibhavkaul/lasagna/internal/mockrail"
+	"github.com/vaibhavkaul/lasagna/internal/rail"
+	"github.com/vaibhavkaul/lasagna/internal/tmux"
+)
+
+const usage = `lasagna (spike)
+
+  lasagna daemon [--addr 127.0.0.1:7433]   run this machine's daemon
+  lasagna ui                               open the single-layer UI (starts the daemon if needed)
+  lasagna spaces                           list spaces
+  lasagna bench [--cols 273 --rows 123 --reps 5]
+                                           compare repaint cost with the old nested design
+
+internal: rail, dialog new, mockrail
+`
+
+func main() {
+	if len(os.Args) < 2 {
+		fmt.Print(usage)
+		os.Exit(2)
+	}
+	var err error
+	switch os.Args[1] {
+	case "daemon":
+		err = runDaemon(os.Args[2:])
+	case "ui":
+		err = runUI()
+	case "spaces":
+		err = runSpaces()
+	case "bench":
+		err = runBench(os.Args[2:])
+	case "rail":
+		err = rail.Run()
+	case "dialog":
+		err = dialog.RunPopup()
+	case "mockrail":
+		err = mockrail.Run()
+	default:
+		fmt.Print(usage)
+		os.Exit(2)
+	}
+	if err != nil {
+		fmt.Fprintln(os.Stderr, "lasagna:", err)
+		os.Exit(1)
+	}
+}
+
+func runDaemon(args []string) error {
+	fs := flag.NewFlagSet("daemon", flag.ExitOnError)
+	addr := fs.String("addr", config.DefaultAddr, "address to listen on")
+	_ = fs.Parse(args)
+
+	home := config.Home()
+	token, err := config.EnsureToken(home)
+	if err != nil {
+		return err
+	}
+	exe, err := os.Executable()
+	if err != nil {
+		return err
+	}
+	ln, err := net.Listen("tcp", *addr)
+	if err != nil {
+		return err
+	}
+	if err := config.WriteAddr(home, ln.Addr().String()); err != nil {
+		return err
+	}
+	srv := &daemon.Server{
+		Tmux:        tmux.Tmux{Socket: config.Socket()},
+		Token:       token,
+		RailCommand: tmux.Quote(exe) + " rail",
+		PaneEnv:     []string{"LASAGNA_SPIKE_HOME=" + home, "LASAGNA_SPIKE_SOCKET=" + config.Socket()},
+	}
+	go srv.Watch(context.Background())
+	fmt.Printf("lasagna daemon on http://%s (socket %s, token in %s)\n", ln.Addr(), config.Socket(), filepath.Join(home, "token"))
+	return http.Serve(ln, srv.Handler())
+}
+
+// ensureDaemon starts a daemon in the background when none answers.
+func ensureDaemon() (*client.Client, error) {
+	if c, err := client.Local(); err == nil && c.Health() == nil {
+		return c, nil
+	}
+	exe, err := os.Executable()
+	if err != nil {
+		return nil, err
+	}
+	home := config.Home()
+	if err := os.MkdirAll(home, 0o700); err != nil {
+		return nil, err
+	}
+	log, err := os.OpenFile(filepath.Join(home, "daemon.log"), os.O_CREATE|os.O_WRONLY|os.O_APPEND, 0o600)
+	if err != nil {
+		return nil, err
+	}
+	cmd := exec.Command(exe, "daemon")
+	cmd.Stdout, cmd.Stderr = log, log
+	cmd.SysProcAttr = &syscall.SysProcAttr{Setsid: true}
+	if err := cmd.Start(); err != nil {
+		return nil, err
+	}
+	for i := 0; i < 50; i++ {
+		time.Sleep(100 * time.Millisecond)
+		if c, err := client.Local(); err == nil && c.Health() == nil {
+			return c, nil
+		}
+	}
+	return nil, fmt.Errorf("daemon did not start; see %s", filepath.Join(home, "daemon.log"))
+}
+
+func runUI() error {
+	c, err := ensureDaemon()
+	if err != nil {
+		return err
+	}
+	spaces, err := c.List()
+	if err != nil {
+		return err
+	}
+	first := "main"
+	if len(spaces) == 0 {
+		dir, _ := os.Getwd()
+		if _, err := c.Create(api.CreateSpace{Name: first, Dir: dir}); err != nil {
+			return err
+		}
+	} else {
+		first = spaces[0].Name
+	}
+	tmuxPath, err := exec.LookPath("tmux")
+	if err != nil {
+		return err
+	}
+	if os.Getenv("TMUX") != "" {
+		fmt.Fprintln(os.Stderr, "lasagna: running inside tmux; attaching a nested client")
+	}
+	return syscall.Exec(tmuxPath, []string{"tmux", "-L", config.Socket(), "attach-session", "-t", "=" + first}, tmux.EnvWithoutTmux())
+}
+
+func runSpaces() error {
+	c, err := client.Local()
+	if err != nil {
+		return err
+	}
+	spaces, err := c.List()
+	if err != nil {
+		return err
+	}
+	for _, s := range spaces {
+		fmt.Printf("%-20s %-8s %s\n", s.Name, s.Status, s.Dir)
+	}
+	return nil
+}
+
+func runBench(args []string) error {
+	fs := flag.NewFlagSet("bench", flag.ExitOnError)
+	cols := fs.Int("cols", 273, "terminal columns")
+	rows := fs.Int("rows", 123, "terminal rows")
+	reps := fs.Int("reps", 5, "repetitions")
+	_ = fs.Parse(args)
+	return bench.Run(bench.Options{Cols: *cols, Rows: *rows, Reps: *reps, Quiet: 150 * time.Millisecond})
+}
