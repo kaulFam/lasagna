@@ -179,6 +179,14 @@ func runBench(args []string) error {
 	cols := fs.Int("cols", 273, "terminal columns")
 	rows := fs.Int("rows", 123, "terminal rows")
 	reps := fs.Int("reps", 5, "repetitions")
+	claudeDir := fs.String("claude-dir", "", "with --claude-a/--claude-b: measure around real Claude Code conversations resumed in this directory")
+	claudeA := fs.String("claude-a", "", "session id of a long conversation to resume (as a fork; nothing is typed into it)")
+	claudeB := fs.String("claude-b", "", "a second session id, for switching")
+	quiet := fs.Duration("quiet", 150*time.Millisecond, "how long without output counts as done")
 	_ = fs.Parse(args)
-	return bench.Run(bench.Options{Cols: *cols, Rows: *rows, Reps: *reps, Quiet: 150 * time.Millisecond})
+	opts := bench.Options{Cols: *cols, Rows: *rows, Reps: *reps, Quiet: *quiet}
+	if *claudeA != "" {
+		return bench.RunClaude(bench.ClaudeOptions{Options: opts, Dir: *claudeDir, SessionA: *claudeA, SessionB: *claudeB})
+	}
+	return bench.Run(opts)
 }

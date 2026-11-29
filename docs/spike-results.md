@@ -32,8 +32,31 @@ Each cell is the bytes the terminal received, then the time from the action to t
 
 - **tmux plumbing alone doesn't cost seconds at this window size.** No design passed 100 ms or 60 KB per action. Nesting by itself was not what made the fork's dialogs slow.
 - **The cost was what the fork did around each dialog.** It rendered a full-window dialog in OpenTUI, then reconciled the pane layout and re-attached the space's viewers and companion splits when the dialog closed. The single-layer design has none of these: no viewers to re-attach, no layout to reconcile, and a dialog sized to its content.
-- **The most likely big cost is not measured here: resizing the agent's pane.** A real Claude Code pane redraws its whole conversation when its size changes. The fork's log shows several relayouts per dialog. Keeping the agent pane's size fixed through every dialog and switch, as this design does, should be treated as a rule.
+- **Resizing a real Claude Code pane is cheap too** (next section). The fork's seconds-long dialogs are not explained by anything tmux sends; the likely cost is in the fork's own process: rendering a full-window OpenTUI dialog per keystroke, and reconciling the layout around it.
 - **Streaming a terminal over a WebSocket works.** A test types `echo hello-from-stream` into a space through the stream and reads the echo back. The view page shows a live space in a browser.
+
+## Bench with real Claude Code (273×123, medians)
+
+`lasagna bench --claude-dir <dir> --claude-a <id> --claude-b <id>` resumes two long, real conversations (7,700 and 3,700 transcript lines) and measures around them. Nothing is typed into Claude.
+
+| Action                                       | bytes  | ms   |
+| -------------------------------------------- | ------ | ---- |
+| single: agent pane 1 column narrower / back  | 27 KB  | 42 / 45 |
+| single: agent pane 30 columns narrower / back| 27 KB  | 43 / 44 |
+| single: zoom rail (old full-window dialog)   | 0.7 KB | 31   |
+| single: unzoom rail                          | 16 KB  | 32   |
+| single: popup open / close                   | 45 / 17 KB | 30 / 27 |
+| single: switch Claude space / back           | 13 / 16 KB | 28 / 27 |
+| nested: zoom / unzoom rail                   | 0.7 / 17 KB | 27 / 31 |
+| nested: re-attach viewer client              | 27 KB  | 79   |
+| nested: agent pane 30 columns narrower / back| 38 KB  | 43 / 42 |
+
+Five repetitions with a 150 ms quiet window. A rerun with a 1 s quiet window (three repetitions) gave the same bytes, so Claude does not redraw late after a resize.
+
+- **Claude Code redraws only its screen, not the conversation.** This version (2.1) draws in place: the pane's scrollback was one screen high after a resume, and a resize sends about one screenful (27 KB). It used to reprint the whole transcript on resize; it no longer does.
+- **Every action stays under 100 ms**, except one nested resize sample (239 ms with the long quiet window). None of this explains seconds of delay.
+- **Rules for the UI anyway:** keep the agent pane's size fixed (a resize still makes Claude reflow and costs a screen), open dialogs as popups (they leave every pane alone), and never re-attach viewer clients (the costliest row, 79 ms).
+- **Resuming a conversation is not read-only.** On resume Claude replayed a stale background-task notification from the old session as a new turn in the fork. No reply was written, but the bench now adds `--no-session-persistence` so a run never leaves a transcript behind. The real product must never resume someone's conversation unattended.
 
 ## What felt good and bad
 
