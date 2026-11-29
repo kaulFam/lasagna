@@ -58,6 +58,12 @@ Five repetitions with a 150 ms quiet window. A rerun with a 1 s quiet window (th
 - **Rules for the UI anyway:** keep the agent pane's size fixed (a resize still makes Claude reflow and costs a screen), open dialogs as popups (they leave every pane alone), and never re-attach viewer clients (the costliest row, 79 ms).
 - **Resuming a conversation is not read-only.** On resume Claude replayed a stale background-task notification from the old session as a new turn in the fork. No reply was written, but the bench now adds `--no-session-persistence` so a run never leaves a transcript behind. The real product must never resume someone's conversation unattended.
 
+## Stage 1 daemon
+
+- **Spaces are a worktree plus a tmux session**, kept in SQLite (`<state>/lasagna.db`, pure-Go driver, so the binary stays static). `POST /spaces {repo, key}` makes `<state>/worktrees/<repo>/<key>` on branch `<key>` from origin's default branch, without touching the main checkout. A git-crypt repo gets its key copied into the worktree before checkout; a locked one is refused before anything is made. `DELETE` keeps the worktree unless `?remove_worktree=1`.
+- **Status comes from Claude Code hooks.** Claude is started with `--settings <state>/claude-settings.json`, which adds hooks on top of the user's own settings and changes nothing of theirs. Each hook runs `lasagna hook <event>`, which posts to the daemon's unix socket (no token: only this user can open it) in about 12 ms and always exits 0. SessionStart and Stop mean idle, UserPromptSubmit and PreToolUse working, Notification needs input, SessionEnd ended. Checked with a real Claude: idle within a second of starting.
+- **Claude's folder trust is per folder.** A new worktree is a new folder, so Claude asks "Is this a project you trust?" even when the repo's main checkout is trusted. A space can't be usable without an answer. Options: pre-trust each worktree the way Pappardelle did (it writes the folder into `~/.claude.json`), or put worktrees under a folder the user trusts once, if Claude ever honours parent folders. Decide before stage 2.
+
 ## What felt good and bad
 
 - **Good:** the whole daemon is about 400 lines of stdlib Go plus `creack/pty` and `coder/websocket`. Switching spaces is a single tmux command. Popups keep every pane where it is.

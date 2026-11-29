@@ -20,8 +20,10 @@ import (
 	"github.com/vaibhavkaul/lasagna/internal/config"
 	"github.com/vaibhavkaul/lasagna/internal/daemon"
 	"github.com/vaibhavkaul/lasagna/internal/dialog"
+	"github.com/vaibhavkaul/lasagna/internal/hook"
 	"github.com/vaibhavkaul/lasagna/internal/mockrail"
 	"github.com/vaibhavkaul/lasagna/internal/rail"
+	"github.com/vaibhavkaul/lasagna/internal/store"
 	"github.com/vaibhavkaul/lasagna/internal/tmux"
 )
 
@@ -57,6 +59,9 @@ func main() {
 		err = dialog.RunPopup()
 	case "mockrail":
 		err = mockrail.Run()
+	case "hook":
+		hook.Run(os.Args[2:])
+		return
 	default:
 		fmt.Print(usage)
 		os.Exit(2)
@@ -81,6 +86,11 @@ func runDaemon(args []string) error {
 	if err != nil {
 		return err
 	}
+	db, err := store.Open(config.DBPath(home))
+	if err != nil {
+		return err
+	}
+	defer db.Close()
 	ln, err := net.Listen("tcp", *addr)
 	if err != nil {
 		return err
@@ -88,13 +98,25 @@ func runDaemon(args []string) error {
 	if err := config.WriteAddr(home, ln.Addr().String()); err != nil {
 		return err
 	}
+	sock := config.HookSocket(home)
+	_ = os.Remove(sock)
+	local, err := net.Listen("unix", sock)
+	if err != nil {
+		return err
+	}
+	_ = os.Chmod(sock, 0o600)
 	srv := &daemon.Server{
 		Tmux:        tmux.Tmux{Socket: config.Socket()},
 		Token:       token,
+		Store:       db,
+		StateDir:    home,
+		Exe:         exe,
+		HookSocket:  sock,
 		RailCommand: tmux.Quote(exe) + " rail",
 		PaneEnv:     []string{"LASAGNA_SPIKE_HOME=" + home, "LASAGNA_SPIKE_SOCKET=" + config.Socket()},
 	}
 	go srv.Watch(context.Background())
+	go func() { _ = http.Serve(local, srv.LocalHandler()) }()
 	fmt.Printf("lasagna daemon on http://%s (socket %s, token in %s)\n", ln.Addr(), config.Socket(), filepath.Join(home, "token"))
 	return http.Serve(ln, srv.Handler())
 }

@@ -70,7 +70,7 @@ func (m model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		case "x":
 			if m.cursor < len(m.spaces) && m.spaces[m.cursor].Name != m.current {
 				if c, err := client.Local(); err == nil {
-					_ = c.Delete(m.spaces[m.cursor].Name)
+					_ = c.Delete(m.spaces[m.cursor].Name, false)
 				}
 			}
 		case "q":
@@ -102,6 +102,12 @@ func (m *model) apply(ev api.Event) {
 				break
 			}
 		}
+	case "status":
+		for i := range m.spaces {
+			if m.spaces[i].Name == ev.Name {
+				m.spaces[i].Status = ev.Status
+			}
+		}
 	}
 	if m.cursor >= len(m.spaces) && m.cursor > 0 {
 		m.cursor = len(m.spaces) - 1
@@ -121,21 +127,44 @@ func (m model) View() string {
 	var b strings.Builder
 	b.WriteString(headStyle.Render("🍝 lasagna") + "\n\n")
 	for i, s := range m.spaces {
-		mark := "  "
-		name := s.Name
+		mark := " "
 		if s.Name == m.current {
-			mark = currentStyle.Render("● ")
+			mark = currentStyle.Render("▸")
 		}
+		name := s.Name
 		if i == m.cursor {
 			name = cursorStyle.Render(name)
 		}
-		b.WriteString(mark + name + "\n")
+		b.WriteString(mark + glyph(s.Status) + " " + name + "\n")
 	}
 	b.WriteString("\n" + dimStyle.Render("enter switch · n new\nx end · q detach"))
 	if m.err != "" {
 		b.WriteString("\n" + m.err)
 	}
 	return b.String()
+}
+
+var (
+	workingStyle = lipgloss.NewStyle().Foreground(lipgloss.Color("214"))
+	inputStyle   = lipgloss.NewStyle().Foreground(lipgloss.Color("12")).Bold(true)
+	idleStyle    = lipgloss.NewStyle().Foreground(lipgloss.Color("10"))
+)
+
+// glyph is a space's status at a glance.
+func glyph(status string) string {
+	switch status {
+	case api.StatusWorking:
+		return workingStyle.Render("✻")
+	case api.StatusNeedsInput:
+		return inputStyle.Render("?")
+	case api.StatusIdle:
+		return idleStyle.Render("●")
+	case api.StatusEnded:
+		return dimStyle.Render("✕")
+	case api.StatusStarting:
+		return dimStyle.Render("…")
+	}
+	return dimStyle.Render("·")
 }
 
 // Run runs the rail until it is killed with its pane.

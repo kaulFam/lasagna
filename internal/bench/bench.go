@@ -23,6 +23,7 @@ import (
 	"github.com/vaibhavkaul/lasagna/internal/api"
 	"github.com/vaibhavkaul/lasagna/internal/config"
 	"github.com/vaibhavkaul/lasagna/internal/daemon"
+	"github.com/vaibhavkaul/lasagna/internal/store"
 	"github.com/vaibhavkaul/lasagna/internal/tmux"
 )
 
@@ -281,9 +282,15 @@ func setupNew(exe, tmp string, o Options) (*design, error) {
 	if err := config.WriteAddr(home, ln.Addr().String()); err != nil {
 		return nil, err
 	}
+	db, err := store.Open(filepath.Join(tmp, "bench.db"))
+	if err != nil {
+		return nil, err
+	}
 	srv := &daemon.Server{
 		Tmux:        t,
 		Token:       token,
+		Store:       db,
+		StateDir:    home,
 		RailCommand: tmux.Quote(exe) + " rail",
 		PaneEnv:     []string{"LASAGNA_SPIKE_HOME=" + home, "LASAGNA_SPIKE_SOCKET=" + t.Socket},
 	}
@@ -295,6 +302,7 @@ func setupNew(exe, tmp string, o Options) (*design, error) {
 		cancel()
 		_ = hs.Close()
 		_, _ = t.Run("kill-server")
+		_ = db.Close()
 	}
 	for _, name := range []string{"bench-a", "bench-b"} {
 		if _, err := srv.Create(api.CreateSpace{Name: name, Dir: tmp, Command: filler}); err != nil {

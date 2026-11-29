@@ -84,9 +84,13 @@ func (c *Client) Create(req api.CreateSpace) (api.Space, error) {
 	return sp, c.do("POST", "/spaces", req, &sp)
 }
 
-// Delete ends a space.
-func (c *Client) Delete(name string) error {
-	return c.do("DELETE", "/spaces/"+url.PathEscape(name), nil, nil)
+// Delete ends a space. Its worktree stays unless removeWorktree.
+func (c *Client) Delete(name string, removeWorktree bool) error {
+	q := ""
+	if removeWorktree {
+		q = "?remove_worktree=1"
+	}
+	return c.do("DELETE", "/spaces/"+url.PathEscape(name)+q, nil, nil)
 }
 
 func (c *Client) wsURL(path string) string {

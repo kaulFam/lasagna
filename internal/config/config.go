@@ -31,6 +31,13 @@ func Socket() string {
 	return "lasagna-spike"
 }
 
+// HookSocket is the daemon's unix socket in home. Only this user can reach
+// it, so it needs no token: Claude's hooks and local commands use it.
+func HookSocket(home string) string { return filepath.Join(home, "daemon.sock") }
+
+// DBPath is the node's database file.
+func DBPath(home string) string { return filepath.Join(home, "lasagna.db") }
+
 // EnsureToken returns the daemon's bearer token, creating it on first use.
 func EnsureToken(home string) (string, error) {
 	if t, err := ReadToken(home); err == nil {

@@ -3,9 +3,12 @@ package daemon_test
 import (
 	"context"
 	"fmt"
+	"net"
+	"net/http"
 	"net/http/httptest"
 	"os"
 	"os/exec"
+	"path/filepath"
 	"strings"
 	"testing"
 	"time"
@@ -15,28 +18,49 @@ import (
 	"github.com/vaibhavkaul/lasagna/internal/api"
 	"github.com/vaibhavkaul/lasagna/internal/client"
 	"github.com/vaibhavkaul/lasagna/internal/daemon"
+	"github.com/vaibhavkaul/lasagna/internal/hook"
+	"github.com/vaibhavkaul/lasagna/internal/store"
 	"github.com/vaibhavkaul/lasagna/internal/tmux"
 )
 
 // start runs a daemon on a tmux socket of its own, so tests never meet a
-// real server.
-func start(t *testing.T) *client.Client {
+// real server. It returns the API client and the daemon's local socket.
+func start(t *testing.T) (*client.Client, string) {
 	t.Helper()
 	if _, err := exec.LookPath("tmux"); err != nil {
 		t.Skip("tmux not installed")
 	}
+	// A short dir: unix socket paths are limited to about 100 bytes.
+	dir, err := os.MkdirTemp("", "lsg")
+	if err != nil {
+		t.Fatal(err)
+	}
+	db, err := store.Open(filepath.Join(dir, "test.db"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	sock := filepath.Join(dir, "d.sock")
 	tm := tmux.Tmux{Socket: fmt.Sprintf("lasagna-spike-test-%d-%s", os.Getpid(), t.Name()), Config: "/dev/null"}
-	srv := &daemon.Server{Tmux: tm, Token: "test-token"}
+	srv := &daemon.Server{Tmux: tm, Token: "test-token", Store: db, StateDir: dir, HookSocket: sock}
 	hs := httptest.NewServer(srv.Handler())
+	ln, err := net.Listen("unix", sock)
+	if err != nil {
+		t.Fatal(err)
+	}
+	local := &http.Server{Handler: srv.LocalHandler()}
+	go func() { _ = local.Serve(ln) }()
 	t.Cleanup(func() {
 		hs.Close()
+		_ = local.Close()
 		_, _ = tm.Run("kill-server")
+		_ = db.Close()
+		_ = os.RemoveAll(dir)
 	})
-	return &client.Client{Base: hs.URL, Token: "test-token"}
+	return &client.Client{Base: hs.URL, Token: "test-token"}, sock
 }
 
 func TestSpacesCreateListDelete(t *testing.T) {
-	c := start(t)
+	c, _ := start(t)
 	if _, err := c.Create(api.CreateSpace{Name: "alpha", Dir: t.TempDir(), Command: "sh"}); err != nil {
 		t.Fatal(err)
 	}
@@ -44,10 +68,10 @@ func TestSpacesCreateListDelete(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if len(spaces) != 1 || spaces[0].Name != "alpha" {
-		t.Fatalf("spaces = %+v, want one named alpha", spaces)
+	if len(spaces) != 1 || spaces[0].Name != "alpha" || spaces[0].Status != api.StatusRunning {
+		t.Fatalf("spaces = %+v, want one running space named alpha", spaces)
 	}
-	if err := c.Delete("alpha"); err != nil {
+	if err := c.Delete("alpha", false); err != nil {
 		t.Fatal(err)
 	}
 	if spaces, _ = c.List(); len(spaces) != 0 {
@@ -59,8 +83,45 @@ func TestSpacesCreateListDelete(t *testing.T) {
 	}
 }
 
+// A hook posted on the local socket changes the space's status, and /events
+// subscribers hear it.
+func TestHookStatusEvent(t *testing.T) {
+	c, sock := start(t)
+	if _, err := c.Create(api.CreateSpace{Name: "agent", Dir: t.TempDir(), Command: "sh"}); err != nil {
+		t.Fatal(err)
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+	defer cancel()
+	events := make(chan api.Event, 16)
+	go func() { _ = c.Events(ctx, func(ev api.Event) { events <- ev }) }()
+	if ev := <-events; ev.Type != "snapshot" {
+		t.Fatalf("first event = %+v, want snapshot", ev)
+	}
+	for _, step := range []struct{ event, want string }{
+		{"UserPromptSubmit", api.StatusWorking},
+		{"Notification", api.StatusNeedsInput},
+		{"Stop", api.StatusIdle},
+	} {
+		if err := hook.Send(ctx, sock, "agent", step.event, strings.NewReader(`{"hook_event_name":"`+step.event+`"}`)); err != nil {
+			t.Fatal(err)
+		}
+		select {
+		case ev := <-events:
+			if ev.Type != "status" || ev.Name != "agent" || ev.Status != step.want {
+				t.Fatalf("after %s: event = %+v, want status %s", step.event, ev, step.want)
+			}
+		case <-ctx.Done():
+			t.Fatalf("no event after %s", step.event)
+		}
+	}
+	spaces, _ := c.List()
+	if spaces[0].Status != api.StatusIdle {
+		t.Fatalf("stored status = %q, want idle", spaces[0].Status)
+	}
+}
+
 func TestAttachStreamRoundTrip(t *testing.T) {
-	c := start(t)
+	c, _ := start(t)
 	if _, err := c.Create(api.CreateSpace{Name: "stream", Dir: t.TempDir(), Command: "sh"}); err != nil {
 		t.Fatal(err)
 	}
