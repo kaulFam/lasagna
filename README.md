@@ -12,6 +12,15 @@ Status: starting over. Nothing here works yet.
 - **Work dirs, not one repo.** A work dir holds many repos. A ticket opens in the right repo, and a ticket that spans repos gets one lead agent over all of them.
 - **Other agents can drive it** through the same API the UIs use.
 
+## Install
+
+```sh
+curl -fsSL https://raw.githubusercontent.com/vaibhavkaul/lasagna/main/install.sh | sh
+cd ~/code/my-work-dir && lasagna setup && lasagna
+```
+
+See [docs/install-and-onboarding.md](docs/install-and-onboarding.md). There's no release yet, so for now build it: `go build -o bin/lasagna ./cmd/lasagna`.
+
 ## History
 
 The first version of Lasagna was a fork of [Pappardelle](https://github.com/chardigio/pappardelle) by Charlie DiGiovanna. That code is kept on the `archive/pappardelle-fork` branch and the `pappardelle-fork-final` tag. This rewrite shares no code with it.

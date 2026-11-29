@@ -4,6 +4,7 @@ package main
 
 import (
 	"context"
+	"errors"
 	"flag"
 	"fmt"
 	"net"
@@ -23,28 +24,46 @@ import (
 	"github.com/vaibhavkaul/lasagna/internal/hook"
 	"github.com/vaibhavkaul/lasagna/internal/mockrail"
 	"github.com/vaibhavkaul/lasagna/internal/rail"
+	"github.com/vaibhavkaul/lasagna/internal/setup"
 	"github.com/vaibhavkaul/lasagna/internal/store"
 	"github.com/vaibhavkaul/lasagna/internal/tmux"
+	"golang.org/x/term"
 )
 
-const usage = `lasagna (spike)
+// version is set at release time with -ldflags "-X main.version=<tag>".
+var version = "dev"
 
-  lasagna daemon [--addr 127.0.0.1:7433]   run this machine's daemon
-  lasagna ui                               open the single-layer UI (starts the daemon if needed)
+const usage = `lasagna
+
+  lasagna                                  open the UI (runs setup first if this machine has none)
+  lasagna setup [workdir] [--depth 2]      find the repos in a work dir, check this machine, write the config
+  lasagna ui                               open the UI (starts the daemon if needed)
   lasagna spaces                           list spaces
+  lasagna daemon [--addr 127.0.0.1:7433]   run this machine's daemon
   lasagna bench [--cols 273 --rows 123 --reps 5]
                                            compare repaint cost with the old nested design
 
-internal: rail, dialog new, mockrail
+internal: rail, dialog new, mockrail, hook
 `
 
 func main() {
 	if len(os.Args) < 2 {
-		fmt.Print(usage)
-		os.Exit(2)
+		if err := runDefault(); err != nil {
+			fmt.Fprintln(os.Stderr, "lasagna:", err)
+			os.Exit(1)
+		}
+		return
 	}
 	var err error
 	switch os.Args[1] {
+	case "setup":
+		err = runSetup(os.Args[2:])
+	case "version", "--version":
+		fmt.Println("lasagna", version)
+		return
+	case "-h", "--help", "help":
+		fmt.Print(usage)
+		return
 	case "daemon":
 		err = runDaemon(os.Args[2:])
 	case "ui":
@@ -179,6 +198,35 @@ func runUI() error {
 		fmt.Fprintln(os.Stderr, "lasagna: running inside tmux; attaching a nested client")
 	}
 	return syscall.Exec(tmuxPath, []string{"tmux", "-L", config.Socket(), "attach-session", "-t", "=" + first}, tmux.EnvWithoutTmux())
+}
+
+// runDefault is a bare `lasagna`: setup on a machine without a config (in
+// the current directory as the work dir), then the UI.
+func runDefault() error {
+	if _, err := setup.Load(config.Home()); errors.Is(err, os.ErrNotExist) {
+		fmt.Println("No Lasagna config yet: setting up with this directory as the work dir.")
+		if err := runSetup(nil); err != nil {
+			return err
+		}
+		fmt.Println()
+	}
+	return runUI()
+}
+
+func runSetup(args []string) error {
+	fs := flag.NewFlagSet("setup", flag.ExitOnError)
+	depth := fs.Int("depth", 2, "how many directory levels to look for repos")
+	_ = fs.Parse(args)
+	dir := fs.Arg(0)
+	if dir == "" {
+		dir, _ = os.Getwd()
+	}
+	tty := term.IsTerminal(int(os.Stdin.Fd())) && term.IsTerminal(int(os.Stdout.Fd()))
+	_, err := setup.Run(setup.Options{
+		Workdir: dir, Depth: *depth, Home: config.Home(),
+		In: os.Stdin, Out: os.Stdout, Interactive: tty,
+	})
+	return err
 }
 
 func runSpaces() error {

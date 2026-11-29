@@ -53,6 +53,12 @@ func start(t *testing.T) (*client.Client, string) {
 		hs.Close()
 		_ = local.Close()
 		_, _ = tm.Run("kill-server")
+		// tmux leaves the socket file behind after kill-server.
+		tmpdir := os.Getenv("TMUX_TMPDIR")
+		if tmpdir == "" {
+			tmpdir = "/tmp"
+		}
+		_ = os.Remove(filepath.Join(tmpdir, fmt.Sprintf("tmux-%d", os.Getuid()), tm.Socket))
 		_ = db.Close()
 		_ = os.RemoveAll(dir)
 	})
