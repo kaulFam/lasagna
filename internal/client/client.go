@@ -108,6 +108,33 @@ func (c *Client) LinkTicket(id, key string) (api.Work, error) {
 	return w, c.do("POST", "/works/"+url.PathEscape(id)+"/tickets", api.LinkTicket{Key: key}, &w)
 }
 
+// Start starts the agent of a work made with Hold.
+func (c *Client) Start(id string) (api.Work, error) {
+	var w api.Work
+	return w, c.do("POST", "/works/"+url.PathEscape(id)+"/start", nil, &w)
+}
+
+// AttachImage uploads an image to a work. name is what the user called it.
+func (c *Client) AttachImage(id, name string, data []byte) (api.Attachment, error) {
+	req, err := http.NewRequest("POST", c.Base+"/works/"+url.PathEscape(id)+"/attachments?name="+url.QueryEscape(name), bytes.NewReader(data))
+	if err != nil {
+		return api.Attachment{}, err
+	}
+	req.Header.Set("Authorization", "Bearer "+c.Token)
+	req.Header.Set("Content-Type", "application/octet-stream")
+	resp, err := http.DefaultClient.Do(req)
+	if err != nil {
+		return api.Attachment{}, err
+	}
+	defer resp.Body.Close()
+	if resp.StatusCode >= 300 {
+		msg, _ := io.ReadAll(resp.Body)
+		return api.Attachment{}, fmt.Errorf("attaching %s: %s: %s", name, resp.Status, strings.TrimSpace(string(msg)))
+	}
+	var a api.Attachment
+	return a, json.NewDecoder(resp.Body).Decode(&a)
+}
+
 // Delete ends a work. Its folder and worktrees stay unless remove.
 func (c *Client) Delete(id string, remove bool) error {
 	q := ""

@@ -23,6 +23,7 @@ import (
 	"github.com/creack/pty"
 
 	"github.com/vaibhavkaul/lasagna/internal/api"
+	"github.com/vaibhavkaul/lasagna/internal/attach"
 	"github.com/vaibhavkaul/lasagna/internal/links"
 	"github.com/vaibhavkaul/lasagna/internal/setup"
 	"github.com/vaibhavkaul/lasagna/internal/store"
@@ -61,6 +62,13 @@ type Server struct {
 	kickInit sync.Once
 	// changing serializes changes to works, so two add-repos can't race.
 	changing sync.Mutex
+	// held is the agent command of each work made with Hold and not started
+	// yet; queued is what to type into each agent once it is idle.
+	held   map[string]string
+	queued map[string][]string
+	// TypeInto types text and Enter into a work's agent pane. Nil means
+	// tmux send-keys; tests replace it.
+	TypeInto func(w api.Work, text string) error
 }
 
 // Handler returns the daemon's HTTP routes behind the bearer token.
@@ -84,6 +92,9 @@ func (s *Server) routes(guard func(http.HandlerFunc) http.HandlerFunc) http.Hand
 	mux.HandleFunc("DELETE /works/{id}", guard(s.deleteHandler))
 	mux.HandleFunc("POST /works/{id}/repos", guard(s.addRepoHandler))
 	mux.HandleFunc("POST /works/{id}/tickets", guard(s.linkTicketHandler))
+	mux.HandleFunc("POST /works/{id}/start", guard(s.startHandler))
+	mux.HandleFunc("POST /works/{id}/attachments", guard(s.attachmentHandler))
+	mux.HandleFunc("GET /works/{id}/attachments/{n}", guard(s.attachmentFileHandler))
 	mux.HandleFunc("POST /hooks", guard(s.hookHandler))
 	mux.HandleFunc("GET /events", guard(s.eventsHandler))
 	mux.HandleFunc("GET /works/{id}/attach", guard(s.attachHandler))
@@ -214,15 +225,147 @@ func (s *Server) Create(req api.CreateWork) (api.Work, error) {
 	if err := work.WriteClaudeMD(w, repoRefs(cfg), cfg.Workdir); err != nil {
 		return api.Work{}, err
 	}
-	if err := s.start(w, command); err != nil {
-		_, _ = s.Tmux.Run("kill-session", "-t", "="+w.Session)
-		_ = s.Store.Delete(id)
-		_ = os.RemoveAll(folder)
+	if req.Hold {
+		s.mu.Lock()
+		if s.held == nil {
+			s.held = map[string]string{}
+		}
+		s.held[id] = command
+		s.mu.Unlock()
+	} else if err := s.start(w, command, work.FirstPrompt(w)); err != nil {
+		s.abandon(w)
 		return api.Work{}, err
 	}
 	s.publish("created", w)
 	s.Refresh()
 	return w, nil
+}
+
+// abandon undoes a work whose agent could not start.
+func (s *Server) abandon(w api.Work) {
+	_, _ = s.Tmux.Run("kill-session", "-t", "="+w.Session)
+	_ = s.Store.Delete(w.ID)
+	_ = os.RemoveAll(w.Folder)
+	s.mu.Lock()
+	s.broadcast(api.Event{Type: "removed", ID: w.ID})
+	s.mu.Unlock()
+}
+
+// Start starts the agent of a work made with Hold, asking it first about
+// the summary and the images uploaded since. Starting a started work does
+// nothing.
+func (s *Server) Start(id string) (api.Work, error) {
+	s.changing.Lock()
+	defer s.changing.Unlock()
+	s.mu.Lock()
+	command, ok := s.held[id]
+	delete(s.held, id)
+	s.mu.Unlock()
+	w, err := s.Store.Get(id)
+	if err != nil || !ok {
+		return w, err
+	}
+	if err := s.start(w, command, work.FirstPrompt(w)); err != nil {
+		s.abandon(w)
+		return api.Work{}, err
+	}
+	return w, nil
+}
+
+// AddAttachment saves an image in the work's folder and lists it in its
+// CLAUDE.md. A running agent is told about it once it is idle; a held one
+// finds it in its first prompt.
+func (s *Server) AddAttachment(id, name string, data []byte) (api.Attachment, error) {
+	if err := attach.Check(data); err != nil {
+		return api.Attachment{}, err
+	}
+	s.changing.Lock()
+	defer s.changing.Unlock()
+	w, err := s.Store.Get(id)
+	if err != nil {
+		return api.Attachment{}, err
+	}
+	n, err := s.Store.NextAttachment(id)
+	if err != nil {
+		return api.Attachment{}, err
+	}
+	rel := filepath.Join("attachments", attach.FileName(n, name, data))
+	if err := os.MkdirAll(filepath.Join(w.Folder, "attachments"), 0o755); err != nil {
+		return api.Attachment{}, err
+	}
+	if err := os.WriteFile(filepath.Join(w.Folder, rel), data, 0o644); err != nil {
+		return api.Attachment{}, err
+	}
+	if name == "" {
+		name = filepath.Base(rel)
+	}
+	a := api.Attachment{N: n, Name: name, Path: rel, Size: int64(len(data))}
+	if err := s.Store.AddAttachment(id, a); err != nil {
+		return api.Attachment{}, err
+	}
+	if _, err := s.changed(id); err != nil {
+		return api.Attachment{}, err
+	}
+	s.mu.Lock()
+	_, held := s.held[id]
+	s.mu.Unlock()
+	if !held {
+		s.tell(id, work.AttachedMessage(a))
+	}
+	return a, nil
+}
+
+// tell types msg into a work's agent now if it is waiting for a prompt, or
+// queues it for the next time it is. An agent asking for permission is not
+// idle: typing then would answer its question.
+func (s *Server) tell(id, msg string) {
+	w, err := s.Store.Get(id)
+	if err != nil {
+		return
+	}
+	if w.Status == api.StatusIdle || w.Status == api.StatusRunning {
+		if s.typeInto(w, msg) == nil {
+			return
+		}
+	}
+	s.mu.Lock()
+	if s.queued == nil {
+		s.queued = map[string][]string{}
+	}
+	s.queued[id] = append(s.queued[id], msg)
+	s.mu.Unlock()
+}
+
+// flush types what was queued for a work that has just become idle.
+func (s *Server) flush(id string) {
+	s.mu.Lock()
+	msgs := s.queued[id]
+	delete(s.queued, id)
+	s.mu.Unlock()
+	if len(msgs) == 0 {
+		return
+	}
+	w, err := s.Store.Get(id)
+	if err != nil {
+		return
+	}
+	_ = s.typeInto(w, strings.Join(msgs, "\n"))
+}
+
+func (s *Server) typeInto(w api.Work, text string) error {
+	if s.TypeInto != nil {
+		return s.TypeInto(w, text)
+	}
+	target, err := s.Tmux.Run("show-options", "-v", "-t", "="+w.Session+":", "@lasagna_agent")
+	target = strings.TrimSpace(target)
+	if err != nil || target == "" {
+		target = "=" + w.Session + ":"
+	}
+	if _, err := s.Tmux.Run("send-keys", "-t", target, "-l", text); err != nil {
+		return err
+	}
+	_, err = s.Tmux.Run("send-keys", "-t", target, "Enter")
+	return err
 }
 
 func repoRefs(cfg setup.Config) []work.RepoRef {
@@ -234,8 +377,8 @@ func repoRefs(cfg setup.Config) []work.RepoRef {
 }
 
 // start opens the work's tmux session with the lead agent, then the rail
-// and work panes beside it.
-func (s *Server) start(w api.Work, command string) error {
+// and work panes beside it. Claude is given prompt as its first message.
+func (s *Server) start(w api.Work, command, prompt string) error {
 	if isClaude(command) {
 		if s.HookSocket != "" {
 			settings, err := s.claudeSettings()
@@ -243,6 +386,15 @@ func (s *Server) start(w api.Work, command string) error {
 				return err
 			}
 			command += " --settings " + tmux.Quote(settings)
+		}
+		if strings.TrimSpace(prompt) != "" {
+			// A positional prompt starts the interactive session with it as
+			// the first message; the hooks still run. A leading space keeps
+			// a summary that starts with "-" from reading as a flag.
+			if strings.HasPrefix(prompt, "-") {
+				prompt = " " + prompt
+			}
+			command += " " + tmux.Quote(prompt)
 		}
 		path := s.ClaudeConfig
 		if path == "" {
@@ -257,11 +409,17 @@ func (s *Server) start(w api.Work, command string) error {
 		env = append(env, "LASAGNA_HOOK_SOCKET="+s.HookSocket)
 	}
 	env = append(env, s.PaneEnv...)
-	args := []string{"new-session", "-d", "-s", w.Session, "-c", w.Folder, "-x", "220", "-y", "60"}
+	args := []string{"new-session", "-d", "-s", w.Session, "-c", w.Folder, "-x", "220", "-y", "60", "-P", "-F", "#{pane_id}"}
 	for _, kv := range env {
 		args = append(args, "-e", kv)
 	}
-	if _, err := s.Tmux.Run(append(args, command)...); err != nil {
+	agent, err := s.Tmux.Run(append(args, command)...)
+	if err != nil {
+		return err
+	}
+	// Remembered on the session, so messages reach the agent's pane whatever
+	// the daemon has forgotten since.
+	if _, err := s.Tmux.Run("set-option", "-t", "="+w.Session+":", "@lasagna_agent", strings.TrimSpace(agent)); err != nil {
 		return err
 	}
 	s.setup.Do(s.serverOptions)
@@ -455,13 +613,20 @@ func StatusFor(event string) string {
 	return ""
 }
 
-// Hook applies one hook event.
+// Hook applies one hook event. An agent that has become idle is given what
+// was queued for it.
 func (s *Server) Hook(h api.Hook) error {
 	status := StatusFor(h.Event)
 	if status == "" {
 		return nil
 	}
-	return s.setStatus(h.Work, status)
+	if err := s.setStatus(h.Work, status); err != nil {
+		return err
+	}
+	if status == api.StatusIdle {
+		s.flush(h.Work)
+	}
+	return nil
 }
 
 func (s *Server) setStatus(id, status string) error {
@@ -514,6 +679,8 @@ func (s *Server) Delete(id string, remove bool) error {
 		return err
 	}
 	s.mu.Lock()
+	delete(s.held, id)
+	delete(s.queued, id)
 	s.broadcast(api.Event{Type: "removed", ID: id})
 	s.mu.Unlock()
 	return nil
@@ -592,6 +759,40 @@ func (s *Server) linkTicketHandler(w http.ResponseWriter, r *http.Request) {
 	}
 	wk, err := s.LinkTicket(r.PathValue("id"), req.Key)
 	reply(w, http.StatusOK, wk, err)
+}
+
+func (s *Server) startHandler(w http.ResponseWriter, r *http.Request) {
+	wk, err := s.Start(r.PathValue("id"))
+	reply(w, http.StatusOK, wk, err)
+}
+
+// attachmentHandler takes an image as the raw request body, its name in
+// ?name=. Everything goes over the API, so a UI on another machine can
+// attach what is on its own clipboard.
+func (s *Server) attachmentHandler(w http.ResponseWriter, r *http.Request) {
+	data, err := io.ReadAll(io.LimitReader(r.Body, attach.MaxSize+1))
+	if err != nil {
+		http.Error(w, err.Error(), http.StatusBadRequest)
+		return
+	}
+	a, err := s.AddAttachment(r.PathValue("id"), r.URL.Query().Get("name"), data)
+	reply(w, http.StatusCreated, a, err)
+}
+
+// attachmentFileHandler serves an attachment, for UIs on other machines.
+func (s *Server) attachmentFileHandler(w http.ResponseWriter, r *http.Request) {
+	wk, err := s.Store.Get(r.PathValue("id"))
+	if err != nil {
+		reply(w, 0, nil, err)
+		return
+	}
+	for _, a := range wk.Attachments {
+		if fmt.Sprint(a.N) == r.PathValue("n") {
+			http.ServeFile(w, r, filepath.Join(wk.Folder, a.Path))
+			return
+		}
+	}
+	http.Error(w, "no such attachment", http.StatusNotFound)
 }
 
 func (s *Server) deleteHandler(w http.ResponseWriter, r *http.Request) {

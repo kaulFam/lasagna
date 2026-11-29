@@ -99,7 +99,11 @@ func (m model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 				_ = tmuxHere("switch-client", "-t", "="+w.Session).Run()
 			}
 		case "n":
-			Popup(m.exe, 12, "dialog", "new")
+			Popup(m.exe, 15, "dialog", "new")
+		case "a":
+			if w, ok := m.selected(); ok {
+				Popup(m.exe, 11, "dialog", "attach", w.ID)
+			}
 		case "e":
 			if w, ok := m.selected(); ok {
 				Popup(m.exe, 9, "dialog", "edit", w.ID)
@@ -196,7 +200,7 @@ func (m model) View() string {
 		}
 		b.WriteString(mark + Glyph(w.Status) + " " + summary + dimStyle.Render(key) + "\n")
 	}
-	b.WriteString("\n" + dimStyle.Render("enter switch · n new · e edit\nx end · q detach"))
+	b.WriteString("\n" + dimStyle.Render("enter switch · n new · e edit\na attach image · x end · q detach"))
 	if m.err != "" {
 		b.WriteString("\n" + m.err)
 	}

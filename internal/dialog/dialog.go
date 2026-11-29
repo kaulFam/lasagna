@@ -1,9 +1,11 @@
 // Package dialog is the small forms the UI shows in tmux popups: new work
-// (a summary and an optional Jira space) and edit summary.
+// (a summary, an optional Jira space and any screenshots), edit summary, and
+// attach screenshots to a running work.
 package dialog
 
 import (
 	"errors"
+	"fmt"
 	"os"
 	"path/filepath"
 	"strings"
@@ -12,6 +14,7 @@ import (
 	"github.com/charmbracelet/lipgloss"
 
 	"github.com/vaibhavkaul/lasagna/internal/api"
+	"github.com/vaibhavkaul/lasagna/internal/attach"
 	"github.com/vaibhavkaul/lasagna/internal/client"
 	"github.com/vaibhavkaul/lasagna/internal/config"
 	"github.com/vaibhavkaul/lasagna/internal/tmux"
@@ -23,9 +26,16 @@ var (
 	focusStyle = lipgloss.NewStyle().Foreground(lipgloss.Color("14"))
 	errStyle   = lipgloss.NewStyle().Foreground(lipgloss.Color("9"))
 	boxStyle   = lipgloss.NewStyle().Border(lipgloss.RoundedBorder()).Padding(0, 1)
+	clipStyle  = lipgloss.NewStyle().Foreground(lipgloss.Color("13"))
 )
 
-// Form is a few labelled text fields.
+// Image is a screenshot waiting to be uploaded with the form.
+type Image struct {
+	Name string
+	Data []byte
+}
+
+// Form is a few labelled text fields, and the images pasted into it.
 type Form struct {
 	Title  string
 	Help   string
@@ -33,16 +43,34 @@ type Form struct {
 	values []string
 	focus  int
 	Err    string
+	// Images are the screenshots pasted or dropped in, in order. With
+	// TakesImages false, the form takes text only.
+	Images      []Image
+	TakesImages bool
+	// Clip is where Ctrl+V reads from; nil means the system clipboard.
+	Clip attach.Clipboard
 }
 
 // NewWorkForm asks for a summary and an optional Jira space, prefilled with
 // the space used last.
 func NewWorkForm(lastSpace string) Form {
 	return Form{
-		Title:  "+ New work",
-		Help:   "keys in the summary are linked · with none, a ticket is made in the Jira space (empty: no ticket)\nenter start · tab next field · esc cancel",
-		labels: []string{"summary", "jira space"},
-		values: []string{"", lastSpace},
+		Title:       "+ New work",
+		Help:        "keys in the summary are linked · with none, a ticket is made in the Jira space (empty: no ticket)\nctrl+v pastes a screenshot · drop an image file to attach it\nenter start · tab next field · esc cancel",
+		labels:      []string{"summary", "jira space"},
+		values:      []string{"", lastSpace},
+		TakesImages: true,
+	}
+}
+
+// AttachForm adds screenshots to a running work.
+func AttachForm(summary string) Form {
+	return Form{
+		Title:       "Attach to: " + summary,
+		Help:        "ctrl+v pastes a screenshot · drop an image file, or type its path\nenter attach · backspace on empty removes the last · esc cancel",
+		labels:      []string{"image"},
+		values:      []string{""},
+		TakesImages: true,
 	}
 }
 
@@ -60,7 +88,14 @@ func (f *Form) Key(k tea.KeyMsg) (submit, cancel bool) {
 	case tea.KeyEsc, tea.KeyCtrlC:
 		return false, true
 	case tea.KeyEnter:
-		return true, false
+		// A path typed out (not pasted) is still an image to attach.
+		for i := range f.values {
+			f.values[i] = f.takePaths(f.values[i])
+		}
+		return f.Err == "", false
+	case tea.KeyCtrlV:
+		f.pasteClipboard()
+		return false, false
 	case tea.KeyTab, tea.KeyDown:
 		f.focus = (f.focus + 1) % len(f.values)
 	case tea.KeyShiftTab, tea.KeyUp:
@@ -69,13 +104,74 @@ func (f *Form) Key(k tea.KeyMsg) (submit, cancel bool) {
 		v := []rune(f.values[f.focus])
 		if len(v) > 0 {
 			f.values[f.focus] = string(v[:len(v)-1])
+		} else if len(f.Images) > 0 {
+			f.Images = f.Images[:len(f.Images)-1]
 		}
 	case tea.KeyCtrlU:
 		f.values[f.focus] = ""
 	case tea.KeyRunes, tea.KeySpace:
-		f.values[f.focus] += string(k.Runes)
+		text := string(k.Runes)
+		if k.Paste {
+			// A file dropped on the terminal arrives as a pasted path.
+			text = f.takePaths(text)
+		}
+		f.values[f.focus] += text
 	}
 	return false, false
+}
+
+func (f *Form) clip() attach.Clipboard {
+	if f.Clip != nil {
+		return f.Clip
+	}
+	return attach.System()
+}
+
+// pasteClipboard attaches the clipboard's image, or pastes its text when it
+// holds none.
+func (f *Form) pasteClipboard() {
+	f.Err = ""
+	if f.TakesImages {
+		data, err := f.clip().Image()
+		if err == nil {
+			if err := attach.Check(data); err != nil {
+				f.Err = err.Error()
+				return
+			}
+			f.Images = append(f.Images, Image{Name: fmt.Sprintf("screenshot-%d.png", len(f.Images)+1), Data: data})
+			return
+		}
+		if !errors.Is(err, attach.ErrNoImage) {
+			f.Err = err.Error()
+			return
+		}
+	}
+	text, err := f.clip().Text()
+	if err != nil {
+		f.Err = "nothing to paste: " + err.Error()
+		return
+	}
+	f.values[f.focus] += f.takePaths(strings.TrimRight(text, "\n"))
+}
+
+// takePaths attaches the image files text names and returns the rest.
+func (f *Form) takePaths(text string) string {
+	if !f.TakesImages {
+		return text
+	}
+	files, rest := attach.Paths(text)
+	for _, p := range files {
+		data, err := os.ReadFile(p)
+		if err == nil {
+			err = attach.Check(data)
+		}
+		if err != nil {
+			f.Err = filepath.Base(p) + ": " + err.Error()
+			continue
+		}
+		f.Images = append(f.Images, Image{Name: filepath.Base(p), Data: data})
+	}
+	return rest
 }
 
 // View draws the form as a box.
@@ -90,6 +186,17 @@ func (f Form) View() string {
 			val += "_"
 		}
 		b.WriteString(cursor + " " + labelStyle.Render(l+":") + " " + val + "\n")
+	}
+	if len(f.Images) > 0 {
+		names := make([]string, 0, len(f.Images))
+		for _, im := range f.Images {
+			names = append(names, im.Name)
+		}
+		noun := "images"
+		if len(f.Images) == 1 {
+			noun = "image"
+		}
+		b.WriteString(clipStyle.Render(fmt.Sprintf("📎 %d %s: %s", len(f.Images), noun, strings.Join(names, ", "))) + "\n")
 	}
 	b.WriteString("\n" + labelStyle.Render(f.Help))
 	if f.Err != "" {
@@ -147,7 +254,7 @@ func RunPopup(args []string) error {
 			if f.Value(0) == "" {
 				return errors.New("a work needs a summary")
 			}
-			w, err := c.Create(api.CreateWork{Summary: f.Value(0), JiraSpace: f.Value(1)})
+			w, err := CreateWithImages(c, api.CreateWork{Summary: f.Value(0), JiraSpace: f.Value(1)}, f.Images)
 			if err != nil {
 				return err
 			}
@@ -169,9 +276,59 @@ func RunPopup(args []string) error {
 			_, err := c.SetSummary(id, f.Value(0))
 			return err
 		}}
+	case "attach":
+		if len(args) < 2 {
+			return errors.New("usage: lasagna dialog attach <work id>")
+		}
+		id := args[1]
+		w, err := c.Get(id)
+		if err != nil {
+			return err
+		}
+		p = popup{form: AttachForm(w.Summary), submit: func(f Form) error {
+			if len(f.Images) == 0 {
+				return errors.New("nothing to attach: ctrl+v a screenshot or drop an image file")
+			}
+			for _, im := range f.Images {
+				if _, err := c.AttachImage(id, im.Name, im.Data); err != nil {
+					return err
+				}
+			}
+			return nil
+		}}
 	default:
-		return errors.New("usage: lasagna dialog new | edit <work id>")
+		return errors.New("usage: lasagna dialog new | edit <work id> | attach <work id>")
 	}
 	_, err = tea.NewProgram(p).Run()
 	return err
+}
+
+// Creator is the part of the daemon's API that starts a work with images.
+type Creator interface {
+	Create(api.CreateWork) (api.Work, error)
+	AttachImage(id, name string, data []byte) (api.Attachment, error)
+	Start(id string) (api.Work, error)
+}
+
+// CreateWithImages starts a work. With images, the work is made held, the
+// images are uploaded, and only then is its agent started, so its first
+// prompt can name them.
+func CreateWithImages(c Creator, req api.CreateWork, images []Image) (api.Work, error) {
+	if len(images) == 0 {
+		return c.Create(req)
+	}
+	req.Hold = true
+	w, err := c.Create(req)
+	if err != nil {
+		return api.Work{}, err
+	}
+	for _, im := range images {
+		if _, err := c.AttachImage(w.ID, im.Name, im.Data); err != nil {
+			// Start it anyway: the work exists, and the error says which
+			// image is missing.
+			_, _ = c.Start(w.ID)
+			return w, err
+		}
+	}
+	return c.Start(w.ID)
 }

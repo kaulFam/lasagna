@@ -51,6 +51,14 @@ CREATE TABLE IF NOT EXISTS work_repos (
 	prs      TEXT NOT NULL DEFAULT '[]',
 	seq      INTEGER NOT NULL,
 	PRIMARY KEY (work_id, name)
+);
+CREATE TABLE IF NOT EXISTS work_attachments (
+	work_id TEXT NOT NULL REFERENCES works(id) ON DELETE CASCADE,
+	n       INTEGER NOT NULL,
+	name    TEXT NOT NULL,
+	path    TEXT NOT NULL,
+	size    INTEGER NOT NULL,
+	PRIMARY KEY (work_id, n)
 );`
 
 // Open opens (and if needed creates) the database at path.
@@ -102,7 +110,7 @@ func (s *Store) Get(id string) (api.Work, error) {
 }
 
 func (s *Store) fill(w *api.Work) error {
-	w.Tickets, w.Repos = []api.Ticket{}, []api.WorkRepo{}
+	w.Tickets, w.Repos, w.Attachments = []api.Ticket{}, []api.WorkRepo{}, []api.Attachment{}
 	rows, err := s.db.Query(`SELECT key, how, title, status, url FROM work_tickets WHERE work_id = ? ORDER BY seq`, w.ID)
 	if err != nil {
 		return err
@@ -120,17 +128,44 @@ func (s *Store) fill(w *api.Work) error {
 	if err != nil {
 		return err
 	}
-	defer rows.Close()
 	for rows.Next() {
 		var r api.WorkRepo
 		var prs string
 		if err := rows.Scan(&r.Name, &r.Path, &r.Worktree, &r.Branch, &prs); err != nil {
+			rows.Close()
 			return err
 		}
 		_ = json.Unmarshal([]byte(prs), &r.PRs)
 		w.Repos = append(w.Repos, r)
 	}
+	rows.Close()
+	rows, err = s.db.Query(`SELECT n, name, path, size FROM work_attachments WHERE work_id = ? ORDER BY n`, w.ID)
+	if err != nil {
+		return err
+	}
+	defer rows.Close()
+	for rows.Next() {
+		var a api.Attachment
+		if err := rows.Scan(&a.N, &a.Name, &a.Path, &a.Size); err != nil {
+			return err
+		}
+		w.Attachments = append(w.Attachments, a)
+	}
 	return rows.Err()
+}
+
+// NextAttachment is the number the work's next attachment gets.
+func (s *Store) NextAttachment(id string) (int, error) {
+	var n int
+	err := s.db.QueryRow(`SELECT COALESCE(MAX(n), 0) + 1 FROM work_attachments WHERE work_id = ?`, id).Scan(&n)
+	return n, err
+}
+
+// AddAttachment records an image saved in the work's folder.
+func (s *Store) AddAttachment(id string, a api.Attachment) error {
+	_, err := s.db.Exec(`INSERT INTO work_attachments (work_id, n, name, path, size) VALUES (?, ?, ?, ?, ?)`,
+		id, a.N, a.Name, a.Path, a.Size)
+	return err
 }
 
 // List returns every work, oldest first.
@@ -255,6 +290,9 @@ func (s *Store) Delete(id string) error {
 		return err
 	}
 	if _, err := s.db.Exec(`DELETE FROM work_repos WHERE work_id = ?`, id); err != nil {
+		return err
+	}
+	if _, err := s.db.Exec(`DELETE FROM work_attachments WHERE work_id = ?`, id); err != nil {
 		return err
 	}
 	return s.exec(`DELETE FROM works WHERE id = ?`, id)

@@ -23,6 +23,8 @@ type Work struct {
 	Created int64      `json:"created"`
 	Tickets []Ticket   `json:"tickets"`
 	Repos   []WorkRepo `json:"repos"`
+	// Attachments are images added to the work, oldest first.
+	Attachments []Attachment `json:"attachments"`
 	// Error is the last problem refreshing the work's tickets or PRs.
 	Error string `json:"error,omitempty"`
 }
@@ -63,6 +65,14 @@ type PR struct {
 	Review string `json:"review,omitempty"` // APPROVED, CHANGES_REQUESTED, REVIEW_REQUIRED
 }
 
+// Attachment is an image added to a work, kept in its folder.
+type Attachment struct {
+	N    int    `json:"n"`
+	Name string `json:"name"` // what the user called it
+	Path string `json:"path"` // relative to the work's folder, e.g. attachments/1-shot.png
+	Size int64  `json:"size"`
+}
+
 // CreateWork is the body of POST /works. Keys in the summary are linked; with
 // none, JiraSpace (a Jira project key) gets a new ticket.
 type CreateWork struct {
@@ -70,6 +80,10 @@ type CreateWork struct {
 	JiraSpace string `json:"jira_space,omitempty"`
 	// Command runs in the work's folder; empty means claude.
 	Command string `json:"command,omitempty"`
+	// Hold makes the work without starting its agent, so images can be
+	// uploaded first and named in its first prompt. POST /works/{id}/start
+	// starts it.
+	Hold bool `json:"hold,omitempty"`
 }
 
 // Patch is the body of PATCH /works/{id}.

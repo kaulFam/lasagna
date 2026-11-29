@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"os"
 	"os/exec"
+	"path/filepath"
 	"runtime"
 	"strings"
 
@@ -55,7 +56,9 @@ func (m Model) work() (api.Work, bool) {
 	return api.Work{}, false
 }
 
-// links lists the work's openable things in the order they're drawn.
+// links lists the work's openable things in the order they're drawn. An
+// attachment opens as the file in the work's folder: the pane runs on the
+// node that holds it.
 func links(w api.Work) []link {
 	var out []link
 	for _, t := range w.Tickets {
@@ -65,6 +68,9 @@ func links(w api.Work) []link {
 		for _, p := range r.PRs {
 			out = append(out, link{fmt.Sprintf("%s#%d", r.Name, p.Number), p.URL})
 		}
+	}
+	for _, a := range w.Attachments {
+		out = append(out, link{a.Path, filepath.Join(w.Folder, a.Path)})
 	}
 	return out
 }
@@ -101,6 +107,8 @@ func (m Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 			}
 		case "e":
 			rail.Popup(m.exe, 9, "dialog", "edit", w.ID)
+		case "a":
+			rail.Popup(m.exe, 11, "dialog", "attach", w.ID)
 		}
 	}
 	return m, nil
@@ -206,13 +214,19 @@ func (m Model) View() string {
 	if !any {
 		b.WriteString(dimStyle.Render("  none yet") + "\n")
 	}
+	if len(w.Attachments) > 0 {
+		b.WriteString("\n" + sectStyle.Render("Attachments") + "\n")
+		for _, a := range w.Attachments {
+			b.WriteString("  " + mark(rail.Truncate(filepath.Base(a.Path), width-2)) + "\n")
+		}
+	}
 	if w.Error != "" {
 		b.WriteString("\n" + errStyle.Render(wrap(w.Error, width)) + "\n")
 	}
 	if m.err != "" {
 		b.WriteString("\n" + errStyle.Render(m.err) + "\n")
 	}
-	b.WriteString("\n" + dimStyle.Render("j/k select · o open · e edit summary"))
+	b.WriteString("\n" + dimStyle.Render("j/k select · o open · e edit summary\na attach image"))
 	return b.String()
 }
 

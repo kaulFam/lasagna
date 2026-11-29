@@ -7,8 +7,12 @@ import (
 	"os"
 	"strings"
 
+	"path/filepath"
+
 	"github.com/vaibhavkaul/lasagna/internal/api"
+	"github.com/vaibhavkaul/lasagna/internal/attach"
 	"github.com/vaibhavkaul/lasagna/internal/client"
+	"github.com/vaibhavkaul/lasagna/internal/dialog"
 )
 
 // workArgs splits a work subcommand's arguments into positional words and
@@ -33,9 +37,32 @@ func workArgs(args []string, valued ...string) (pos []string, flags map[string]s
 			i++
 			value = args[i]
 		}
+		if name == "attach" && flags[name] != "" {
+			// --attach can be given more than once.
+			value = flags[name] + "\x00" + value
+		}
 		flags[name] = value
 	}
 	return pos, flags, nil
+}
+
+// readImages reads image files for upload, checking each one first.
+func readImages(paths []string) ([]dialog.Image, error) {
+	var images []dialog.Image
+	for _, p := range paths {
+		if p == "" {
+			continue
+		}
+		data, err := os.ReadFile(p)
+		if err != nil {
+			return nil, err
+		}
+		if err := attach.Check(data); err != nil {
+			return nil, fmt.Errorf("%s: %w", p, err)
+		}
+		images = append(images, dialog.Image{Name: filepath.Base(p), Data: data})
+	}
+	return images, nil
 }
 
 // workID is the work a command is about: --work, else $LASAGNA_WORK (set in
@@ -60,7 +87,7 @@ func runWork(args []string) error {
 		return err
 	}
 	sub, rest := args[0], args[1:]
-	pos, flags, err := workArgs(rest, "jira", "command", "work")
+	pos, flags, err := workArgs(rest, "jira", "command", "work", "attach")
 	if err != nil {
 		return err
 	}
@@ -69,11 +96,37 @@ func runWork(args []string) error {
 		if len(pos) == 0 {
 			return errors.New(`usage: lasagna work new "<summary>" [--jira SPACE]`)
 		}
-		w, err := c.Create(api.CreateWork{Summary: strings.Join(pos, " "), JiraSpace: flags["jira"], Command: flags["command"]})
+		images, err := readImages(strings.Split(flags["attach"], "\x00"))
 		if err != nil {
 			return err
 		}
+		w, err := dialog.CreateWithImages(c, api.CreateWork{Summary: strings.Join(pos, " "), JiraSpace: flags["jira"], Command: flags["command"]}, images)
+		if err != nil {
+			return err
+		}
+		if w, err = c.Get(w.ID); err != nil {
+			return err
+		}
 		printWork(w)
+	case "attach":
+		id, err := workID(flags["work"])
+		if err != nil {
+			return err
+		}
+		if len(pos) == 0 {
+			return errors.New("usage: lasagna work attach <image>... [--work ID]")
+		}
+		images, err := readImages(pos)
+		if err != nil {
+			return err
+		}
+		for _, im := range images {
+			a, err := c.AttachImage(id, im.Name, im.Data)
+			if err != nil {
+				return err
+			}
+			fmt.Printf("attached %s as %s\n", im.Name, a.Path)
+		}
 	case "list":
 		works, err := c.List()
 		if err != nil {
@@ -174,6 +227,9 @@ func printWork(w api.Work) {
 			line += " " + t.Title
 		}
 		fmt.Println(line)
+	}
+	for _, a := range w.Attachments {
+		fmt.Printf("  image:  %s\n", a.Path)
 	}
 	for _, r := range w.Repos {
 		fmt.Printf("  repo:   %s  branch %s\n", r.Name, r.Branch)

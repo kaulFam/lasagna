@@ -116,6 +116,14 @@ func ClaudeMD(w api.Work, repos []RepoRef, workdirClaude string) string {
 		b.WriteString("\n")
 	}
 
+	if len(w.Attachments) > 0 {
+		b.WriteString("## Attachments\n\nImages added to this work, in this folder. Read them when they bear on what you're doing.\n\n")
+		for _, a := range w.Attachments {
+			fmt.Fprintf(&b, "- `%s`\n", a.Path)
+		}
+		b.WriteString("\n")
+	}
+
 	b.WriteString("## Repos you can add\n\n")
 	for _, r := range repos {
 		fmt.Fprintf(&b, "- %s: %s\n", r.Name, r.Path)
@@ -145,4 +153,24 @@ func WriteClaudeMD(w api.Work, repos []RepoRef, workdir string) error {
 		}
 	}
 	return os.WriteFile(filepath.Join(w.Folder, "CLAUDE.md"), []byte(ClaudeMD(w, repos, own)), 0o644)
+}
+
+// FirstPrompt is what the lead agent is asked first: the summary, and the
+// images it should look at before anything else.
+func FirstPrompt(w api.Work) string {
+	p := w.Summary
+	if len(w.Attachments) > 0 {
+		paths := make([]string, 0, len(w.Attachments))
+		for _, a := range w.Attachments {
+			paths = append(paths, a.Path)
+		}
+		p += "\n\nScreenshots attached for this work: " + strings.Join(paths, ", ") + ". Read them first."
+	}
+	return p
+}
+
+// AttachedMessage is what is typed into a running agent when an image is
+// added to its work.
+func AttachedMessage(a api.Attachment) string {
+	return "New screenshot attached: " + a.Path
 }

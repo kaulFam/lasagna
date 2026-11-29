@@ -101,3 +101,17 @@ func TestClaudeMD(t *testing.T) {
 		}
 	}
 }
+
+func TestAttachmentsInClaudeMDAndFirstPrompt(t *testing.T) {
+	w := api.Work{ID: "w-1", Summary: "Login is cut off"}
+	if got := FirstPrompt(w); got != "Login is cut off" {
+		t.Fatalf("FirstPrompt without images = %q", got)
+	}
+	w.Attachments = []api.Attachment{{N: 1, Path: "attachments/1-shot.png"}, {N: 2, Path: "attachments/2-more.png"}}
+	if got := FirstPrompt(w); !strings.Contains(got, "Screenshots attached for this work: attachments/1-shot.png, attachments/2-more.png. Read them first.") {
+		t.Fatalf("FirstPrompt = %q", got)
+	}
+	if md := ClaudeMD(w, nil, ""); !strings.Contains(md, "## Attachments") || !strings.Contains(md, "`attachments/2-more.png`") {
+		t.Fatalf("CLAUDE.md does not list the attachments:\n%s", md)
+	}
+}

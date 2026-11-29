@@ -28,6 +28,14 @@ import (
 // real server. It returns the API client and the daemon's local socket.
 func start(t *testing.T) (*client.Client, string) {
 	t.Helper()
+	c, sock, _ := startServer(t)
+	return c, sock
+}
+
+// startServer is start that also returns the daemon, for tests that reach
+// into it.
+func startServer(t *testing.T) (*client.Client, string, *daemon.Server) {
+	t.Helper()
 	if _, err := exec.LookPath("tmux"); err != nil {
 		t.Skip("tmux not installed")
 	}
@@ -69,7 +77,7 @@ func start(t *testing.T) (*client.Client, string) {
 		_ = db.Close()
 		_ = os.RemoveAll(dir)
 	})
-	return &client.Client{Base: hs.URL, Token: "test-token"}, sock
+	return &client.Client{Base: hs.URL, Token: "test-token"}, sock, srv
 }
 
 // stubs puts fake acli and gh first on PATH. acli knows B2B-1 and nothing
@@ -94,6 +102,12 @@ case "$*" in
   *) echo '[]' ;;
 esac
 `
+	// claude records its arguments, then waits like an agent at its prompt.
+	claude := `#!/bin/sh
+printf '%s\n' "$@" > "` + dir + `/claude-args"
+exec sleep 300
+`
+	os.WriteFile(filepath.Join(bin, "claude"), []byte(claude), 0o755)
 	os.WriteFile(filepath.Join(bin, "acli"), []byte(acli), 0o755)
 	os.WriteFile(filepath.Join(bin, "gh"), []byte(gh), 0o755)
 	t.Setenv("PATH", bin+string(os.PathListSeparator)+os.Getenv("PATH"))

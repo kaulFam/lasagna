@@ -1,0 +1,98 @@
+package daemon_test
+
+import (
+	"bytes"
+	"image"
+	"image/png"
+	"os"
+	"path/filepath"
+	"strings"
+	"sync"
+	"testing"
+	"time"
+
+	"github.com/vaibhavkaul/lasagna/internal/api"
+	"github.com/vaibhavkaul/lasagna/internal/dialog"
+)
+
+func pngBytes(t *testing.T) []byte {
+	t.Helper()
+	var b bytes.Buffer
+	if err := png.Encode(&b, image.NewRGBA(image.Rect(0, 0, 4, 4))); err != nil {
+		t.Fatal(err)
+	}
+	return b.Bytes()
+}
+
+// A new work with images is held until they're uploaded, so the agent's
+// first prompt names them and CLAUDE.md lists them.
+func TestNewWorkWithImagesFirstPrompt(t *testing.T) {
+	c, _ := start(t)
+	w, err := dialog.CreateWithImages(c, api.CreateWork{Summary: "Login button is cut off", Command: "claude"},
+		[]dialog.Image{{Name: "my shot.png", Data: pngBytes(t)}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	saved := filepath.Join(w.Folder, "attachments", "1-my-shot.png")
+	if _, err := os.Stat(saved); err != nil {
+		t.Fatalf("image not saved: %v", err)
+	}
+	md, _ := os.ReadFile(filepath.Join(w.Folder, "CLAUDE.md"))
+	if !strings.Contains(string(md), "`attachments/1-my-shot.png`") {
+		t.Fatalf("CLAUDE.md does not list the image:\n%s", md)
+	}
+	argsFile := filepath.Join(stateDir[c.Base], "claude-args")
+	var args []byte
+	for i := 0; i < 50; i++ {
+		if args, _ = os.ReadFile(argsFile); len(args) > 0 {
+			break
+		}
+		time.Sleep(100 * time.Millisecond)
+	}
+	got := string(args)
+	if !strings.Contains(got, "--settings") || !strings.Contains(got, "Login button is cut off") ||
+		!strings.Contains(got, "Screenshots attached for this work: attachments/1-my-shot.png. Read them first.") {
+		t.Fatalf("first prompt missing the image:\n%s", got)
+	}
+}
+
+// An image added to a working agent is typed in only once it is idle, and
+// an upload that is not an image is refused.
+func TestAttachToRunningWork(t *testing.T) {
+	c, _, srv := startServer(t)
+	var mu sync.Mutex
+	var typed []string
+	srv.TypeInto = func(w api.Work, text string) error {
+		mu.Lock()
+		defer mu.Unlock()
+		typed = append(typed, text)
+		return nil
+	}
+	w, err := c.Create(api.CreateWork{Summary: "Fix PIN OTP", Command: "claude"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := c.AttachImage(w.ID, "notes.txt", []byte("just text")); err == nil {
+		t.Fatal("a text file was accepted as an image")
+	}
+	if err := srv.Hook(api.Hook{Work: w.ID, Event: "UserPromptSubmit"}); err != nil {
+		t.Fatal(err)
+	}
+	a, err := c.AttachImage(w.ID, "shot.png", pngBytes(t))
+	if err != nil {
+		t.Fatal(err)
+	}
+	mu.Lock()
+	if len(typed) != 0 {
+		t.Fatalf("typed into a working agent: %q", typed)
+	}
+	mu.Unlock()
+	if err := srv.Hook(api.Hook{Work: w.ID, Event: "Stop"}); err != nil {
+		t.Fatal(err)
+	}
+	mu.Lock()
+	defer mu.Unlock()
+	if len(typed) != 1 || typed[0] != "New screenshot attached: "+a.Path {
+		t.Fatalf("typed %q, want the attachment message once", typed)
+	}
+}

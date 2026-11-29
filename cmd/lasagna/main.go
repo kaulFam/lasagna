@@ -47,13 +47,16 @@ const usage = `lasagna
   lasagna work summary "<text>" [--work ID]
   lasagna work add-repo <repo> [--work ID] add a worktree of a work dir repo to the work
   lasagna work link-ticket <KEY> [--work ID]
+  lasagna work attach <image>... [--work ID]
+                                           add screenshots to a work; its agent is told once idle
+                                           (work new takes --attach <image>, more than once)
   lasagna work end [ID] [--remove]         stop the agent; --remove also deletes the folder and worktrees
                                            (--work and ID default to $LASAGNA_WORK)
   lasagna daemon [--addr 127.0.0.1:7433]   run this machine's daemon
   lasagna bench [--cols 273 --rows 123 --reps 5]
                                            compare repaint cost with the old nested design
 
-internal: rail, workpane, dialog new|edit <id>, mockrail, hook
+internal: rail, workpane, dialog new|edit <id>|attach <id>, mockrail, hook
 `
 
 func main() {
@@ -148,6 +151,9 @@ func runDaemon(args []string) error {
 		// The agent runs `lasagna work ...`, so this binary goes first on PATH.
 		PaneEnv: []string{"LASAGNA_SPIKE_HOME=" + home, "LASAGNA_SPIKE_SOCKET=" + config.Socket(),
 			"PATH=" + filepath.Dir(exe) + string(os.PathListSeparator) + os.Getenv("PATH")},
+		// Where work folders are pre-trusted: Claude Code's ~/.claude.json
+		// unless a test points it elsewhere.
+		ClaudeConfig: os.Getenv("LASAGNA_CLAUDE_CONFIG"),
 	}
 	go srv.Watch(context.Background())
 	go srv.Poll(context.Background())

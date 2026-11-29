@@ -1,0 +1,133 @@
+package dialog_test
+
+import (
+	"bytes"
+	"image"
+	"image/png"
+	"os"
+	"path/filepath"
+	"testing"
+
+	tea "github.com/charmbracelet/bubbletea"
+
+	"github.com/vaibhavkaul/lasagna/internal/api"
+	"github.com/vaibhavkaul/lasagna/internal/attach"
+	"github.com/vaibhavkaul/lasagna/internal/dialog"
+)
+
+type fakeClip struct {
+	image []byte
+	text  string
+}
+
+func (f fakeClip) Image() ([]byte, error) {
+	if f.image == nil {
+		return nil, attach.ErrNoImage
+	}
+	return f.image, nil
+}
+func (f fakeClip) Text() (string, error) { return f.text, nil }
+
+func pngBytes(t *testing.T) []byte {
+	t.Helper()
+	var b bytes.Buffer
+	if err := png.Encode(&b, image.NewRGBA(image.Rect(0, 0, 2, 2))); err != nil {
+		t.Fatal(err)
+	}
+	return b.Bytes()
+}
+
+func typeText(f *dialog.Form, s string) {
+	f.Key(tea.KeyMsg{Type: tea.KeyRunes, Runes: []rune(s)})
+}
+
+// Ctrl+V attaches the clipboard's image; with no image it pastes the text.
+// Backspace on an empty field takes the last image back off.
+func TestPasteImageOrText(t *testing.T) {
+	f := dialog.NewWorkForm("")
+	f.Clip = fakeClip{image: pngBytes(t)}
+	f.Key(tea.KeyMsg{Type: tea.KeyCtrlV})
+	f.Key(tea.KeyMsg{Type: tea.KeyCtrlV})
+	if len(f.Images) != 2 || f.Images[1].Name != "screenshot-2.png" {
+		t.Fatalf("images = %d (%v), want 2 screenshots", len(f.Images), f.Images)
+	}
+	f.Key(tea.KeyMsg{Type: tea.KeyBackspace})
+	if len(f.Images) != 1 {
+		t.Fatalf("backspace on an empty field left %d images, want 1", len(f.Images))
+	}
+
+	f.Clip = fakeClip{text: "B2B-3720 login\n"}
+	f.Key(tea.KeyMsg{Type: tea.KeyCtrlV})
+	if f.Value(0) != "B2B-3720 login" || len(f.Images) != 1 {
+		t.Fatalf("text paste gave %q and %d images", f.Value(0), len(f.Images))
+	}
+}
+
+// A dropped file (a bracketed paste of its path) and a typed path both
+// become images, not summary text.
+func TestDroppedAndTypedPaths(t *testing.T) {
+	dir := t.TempDir()
+	shot := filepath.Join(dir, "My Shot.png")
+	if err := os.WriteFile(shot, pngBytes(t), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	f := dialog.NewWorkForm("")
+	typeText(&f, "Login is cut off ")
+	f.Key(tea.KeyMsg{Type: tea.KeyRunes, Runes: []rune(filepath.Join(dir, `My\ Shot.png`)), Paste: true})
+	if len(f.Images) != 1 || f.Images[0].Name != "My Shot.png" || f.Value(0) != "Login is cut off" {
+		t.Fatalf("drop gave %d images, summary %q", len(f.Images), f.Value(0))
+	}
+
+	g := dialog.AttachForm("x")
+	typeText(&g, shot)
+	if submit, _ := g.Key(tea.KeyMsg{Type: tea.KeyEnter}); !submit || len(g.Images) != 1 || g.Value(0) != "" {
+		t.Fatalf("typed path: submit=%v images=%d field=%q", submit, len(g.Images), g.Value(0))
+	}
+}
+
+type fakeCreator struct{ calls []string }
+
+func (c *fakeCreator) Create(r api.CreateWork) (api.Work, error) {
+	if r.Hold {
+		c.calls = append(c.calls, "create held")
+	} else {
+		c.calls = append(c.calls, "create")
+	}
+	return api.Work{ID: "w-1"}, nil
+}
+func (c *fakeCreator) AttachImage(id, name string, _ []byte) (api.Attachment, error) {
+	c.calls = append(c.calls, "attach "+name)
+	return api.Attachment{}, nil
+}
+func (c *fakeCreator) Start(string) (api.Work, error) {
+	c.calls = append(c.calls, "start")
+	return api.Work{ID: "w-1"}, nil
+}
+
+// With images, the agent starts only after they're uploaded.
+func TestCreateWithImagesOrder(t *testing.T) {
+	c := &fakeCreator{}
+	if _, err := dialog.CreateWithImages(c, api.CreateWork{Summary: "s"}, []dialog.Image{{Name: "a.png"}, {Name: "b.png"}}); err != nil {
+		t.Fatal(err)
+	}
+	want := "create held,attach a.png,attach b.png,start"
+	if got := join(c.calls); got != want {
+		t.Fatalf("calls = %s, want %s", got, want)
+	}
+	c = &fakeCreator{}
+	_, _ = dialog.CreateWithImages(c, api.CreateWork{Summary: "s"}, nil)
+	if got := join(c.calls); got != "create" {
+		t.Fatalf("without images calls = %s, want create", got)
+	}
+}
+
+func join(s []string) string {
+	out := ""
+	for i, x := range s {
+		if i > 0 {
+			out += ","
+		}
+		out += x
+	}
+	return out
+}
