@@ -211,7 +211,12 @@ func (s *Server) remoteWork(ctx context.Context, id string) (api.Work, bool) {
 		}
 	}
 	nodeWorksMu.Unlock()
-	if !ok || found.Offline {
+	if !ok {
+		// Just made there, say, and the node's list of its works hasn't
+		// come yet: ask it.
+		return s.fetchRemoteWork(ctx, id)
+	}
+	if found.Offline {
 		return found, ok
 	}
 	local := strings.TrimPrefix(id, found.Node+api.RemoteSep)
@@ -226,6 +231,56 @@ func (s *Server) remoteWork(ctx context.Context, id string) (api.Work, bool) {
 		return found, true
 	}
 	return asRemote(found.Node, w), true
+}
+
+// fetchRemoteWork asks a connected node for one of its works the main
+// hasn't heard of yet, and keeps it.
+func (s *Server) fetchRemoteWork(ctx context.Context, id string) (api.Work, bool) {
+	name, local := splitRemote(id)
+	n, on, err := s.nodeNamed(name)
+	if err != nil || !on || local == "" {
+		return api.Work{}, false
+	}
+	ctx, cancel := context.WithTimeout(ctx, 10*time.Second)
+	defer cancel()
+	body, err := s.Call(ctx, n.ID, "work.get", map[string]string{"id": local})
+	if err != nil {
+		return api.Work{}, false
+	}
+	var w api.Work
+	if json.Unmarshal(body, &w) != nil || w.ID == "" {
+		return api.Work{}, false
+	}
+	tagged := asRemote(n.Name, w)
+	s.keepNodeWork(n, tagged)
+	return tagged, true
+}
+
+// keepNodeWork puts one of a node's works, already tagged, into what the
+// main knows of it, so it can be opened before the node's next list comes.
+func (s *Server) keepNodeWork(n api.Node, w api.Work) {
+	nodeWorksMu.Lock()
+	m := s.nodeWorksLocked()
+	cur := m[n.ID]
+	if cur == nil {
+		cur = &nodeWorks{name: n.Name}
+		m[n.ID] = cur
+	}
+	old := cur.works
+	next := make([]api.Work, 0, len(old)+1)
+	replaced := false
+	for _, o := range old {
+		if o.ID == w.ID {
+			o, replaced = w, true
+		}
+		next = append(next, o)
+	}
+	if !replaced {
+		next = append(next, w)
+	}
+	cur.works = next
+	nodeWorksMu.Unlock()
+	s.publishDiff(old, next)
 }
 
 // ---- the node side ----

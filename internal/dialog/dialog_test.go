@@ -165,7 +165,7 @@ func TestRunOnChoice(t *testing.T) {
 	if strings.Contains(ansi.Strip(f.WithRunOn(nil).View()), "run on") {
 		t.Fatal("run on shown with no joined machines")
 	}
-	f = f.WithRunOn([]api.Node{{Name: "away"}, {Name: "mini", Connected: true}})
+	f = f.WithRunOn([]api.Node{{Name: "away"}, {Name: "mini", Connected: true, Logins: []string{api.ClaudeLoggedOut}}})
 	if v := ansi.Strip(f.View()); !strings.Contains(v, "run on:") || !strings.Contains(v, "away (offline)") || f.RunOn() != "" {
 		t.Fatalf("default: %q\n%s", f.RunOn(), v)
 	}
@@ -176,9 +176,32 @@ func TestRunOnChoice(t *testing.T) {
 	if f.RunOn() != "mini" {
 		t.Fatalf("after right: %q", f.RunOn())
 	}
+	if v := ansi.Strip(f.View()); !strings.Contains(v, "Claude is logged out on mini: type /login in its agent pane") {
+		t.Fatalf("no note that mini's Claude is logged out:\n%s", v)
+	}
 	key(tea.KeyMsg{Type: tea.KeyRunes, Runes: []rune("x")})
 	key(tea.KeyMsg{Type: tea.KeyLeft})
 	if f.RunOn() != "" || f.Value(0) != "" {
 		t.Fatalf("after left: %q, summary %q", f.RunOn(), f.Value(0))
+	}
+}
+
+// Once a work is made, a failure opening it closes the popup with the
+// message shown outside it: Enter again would make a second work.
+func TestPopupClosesWhenMadeButNotOpened(t *testing.T) {
+	made := 0
+	var shown string
+	f := dialog.NewWorkForm("")
+	f.Key(tea.KeyMsg{Type: tea.KeyRunes, Runes: []rune("a work")})
+	m := dialog.Popup(f, func(dialog.Form) error {
+		made++
+		return dialog.DoneError{Msg: "Made mini:w-1, but couldn't open it here"}
+	}, func(s string) { shown = s })
+	_, cmd := m.Update(tea.KeyMsg{Type: tea.KeyEnter})
+	if cmd == nil {
+		t.Fatal("the popup stayed open")
+	}
+	if _, quit := cmd().(tea.QuitMsg); !quit || made != 1 || !strings.Contains(shown, "mini:w-1") {
+		t.Fatalf("quit %v, made %d, shown %q", quit, made, shown)
 	}
 }

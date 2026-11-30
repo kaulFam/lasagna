@@ -129,6 +129,14 @@ func (s *Server) forward(w http.ResponseWriter, ctx context.Context, n api.Node,
 	out := res.Body
 	if res.Status < 300 {
 		out = remoteAnswer(n.Name, kind, res.Body)
+		if kind == answerWork {
+			// The node's list of its works comes a moment later; keep this
+			// one now, so a work just made there can be opened at once.
+			var wk api.Work
+			if json.Unmarshal(out, &wk) == nil && wk.ID != "" {
+				s.keepNodeWork(n, wk)
+			}
+		}
 	}
 	if res.ContentType != "" {
 		w.Header().Set("Content-Type", res.ContentType)

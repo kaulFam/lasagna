@@ -28,6 +28,7 @@ var (
 	errStyle   = lipgloss.NewStyle().Foreground(lipgloss.Color("9"))
 	boxStyle   = lipgloss.NewStyle().Border(lipgloss.RoundedBorder()).Padding(0, 1)
 	clipStyle  = lipgloss.NewStyle().Foreground(lipgloss.Color("13"))
+	warnStyle  = lipgloss.NewStyle().Foreground(lipgloss.Color("11"))
 )
 
 // Image is a screenshot waiting to be uploaded with the form.
@@ -58,6 +59,9 @@ type Form struct {
 	runOn   []string
 	runOnOK []bool
 	pick    int
+	// runOnNote is a note per machine to show while it's picked, such as
+	// its Claude being logged out.
+	runOnNote []string
 }
 
 // thisMachine is how the "run on" choice names the machine it runs on.
@@ -77,9 +81,18 @@ func (f Form) WithRunOn(nodes []api.Node) Form {
 	}
 	f.runOn = []string{thisMachine()}
 	f.runOnOK = []bool{true}
+	f.runOnNote = []string{""}
 	for _, n := range nodes {
 		f.runOn = append(f.runOn, n.Name)
 		f.runOnOK = append(f.runOnOK, n.Connected)
+		note := ""
+		for _, l := range n.Logins {
+			if l == api.ClaudeLoggedOut {
+				// The work still starts; its agent waits for a login.
+				note = "Claude is logged out on " + n.Name + ": type /login in its agent pane"
+			}
+		}
+		f.runOnNote = append(f.runOnNote, note)
 	}
 	f.pick = 0
 	f.Help += "\n←/→ on run on: which machine runs it"
@@ -325,6 +338,15 @@ func (f Form) View() string {
 			}
 		}
 		b.WriteString(cursor + " " + labelStyle.Render("run on:") + " " + strings.Join(opts, "  ") + "\n")
+		if f.pick < len(f.runOnNote) && f.runOnNote[f.pick] != "" {
+			w := 0
+			if inner > 0 {
+				w = max(inner-2, 10)
+			}
+			for _, line := range wrap(f.runOnNote[f.pick], w) {
+				b.WriteString("  " + warnStyle.Render(strings.TrimRight(line, " ")) + "\n")
+			}
+		}
 	}
 	if len(f.Images) > 0 {
 		names := make([]string, 0, len(f.Images))
@@ -364,6 +386,26 @@ func lastSpaceFile() string { return filepath.Join(config.Home(), "last-jira-spa
 type popup struct {
 	form   Form
 	submit func(Form) error
+	// notify shows a message once the popup has closed; nil shows it on
+	// the tmux client.
+	notify func(string)
+}
+
+// DoneError is what a submit returns when the thing was done but a step
+// after it failed, such as opening a work just made. The popup closes
+// anyway, so Enter can't do it twice, and the message shows outside it.
+type DoneError struct{ Msg string }
+
+func (e DoneError) Error() string { return e.Msg }
+
+// Popup is the model of a form popup: submit runs on Enter.
+func Popup(form Form, submit func(Form) error, notify func(string)) tea.Model {
+	return popup{form: form, submit: submit, notify: notify}
+}
+
+// tmuxNotify shows msg on the tmux client the popup was opened from.
+func tmuxNotify(msg string) {
+	_ = tmux.Tmux{Socket: config.Socket()}.Command("display-message", "-d", "10000", msg).Run()
 }
 
 func (p popup) Init() tea.Cmd { return nil }
@@ -384,6 +426,15 @@ func (p popup) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 	if submit {
 		p.form.Err = "working…"
 		if err := p.submit(p.form); err != nil {
+			var done DoneError
+			if errors.As(err, &done) {
+				notify := p.notify
+				if notify == nil {
+					notify = tmuxNotify
+				}
+				notify(done.Msg)
+				return p, tea.Quit
+			}
 			p.form.Err = err.Error()
 			return p, nil
 		}
@@ -418,10 +469,12 @@ func RunPopup(args []string) error {
 				return err
 			}
 			_ = os.WriteFile(lastSpaceFile(), []byte(strings.ToUpper(f.Value(1))+"\n"), 0o600)
-			// Show the new work in the client that opened the popup.
+			// Show the new work in the client that opened the popup. It is
+			// made by now, so a failure here mustn't leave the popup open
+			// for Enter to make it again.
 			session, err := c.SessionFor(w)
 			if err != nil {
-				return err
+				return DoneError{Msg: fmt.Sprintf("Made %s, but couldn't open it here: %v. Open it from the rail.", w.ID, err)}
 			}
 			_ = tmux.Tmux{Socket: config.Socket()}.Command("switch-client", "-t", "="+session).Run()
 			return nil

@@ -4,6 +4,7 @@ import (
 	"errors"
 	"flag"
 	"fmt"
+	"strings"
 	"time"
 
 	"github.com/vaibhavkaul/lasagna/internal/api"
@@ -86,6 +87,9 @@ func printNodes(nodes []api.Node) {
 		fmt.Printf("%-20s %-10s %-14s%s\n", n.Name, state, v, seen)
 		if n.Warning != "" {
 			fmt.Printf("%-20s warning: %s\n", "", n.Warning)
+		}
+		if len(n.Logins) > 0 {
+			fmt.Printf("%-20s warning: %s (type /login in one of its agent panes, or log in on it)\n", "", strings.Join(n.Logins, ", "))
 		}
 	}
 }
