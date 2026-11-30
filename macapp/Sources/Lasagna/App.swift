@@ -11,7 +11,10 @@ struct LasagnaApp: App {
             RootView()
                 .environment(store)
                 .frame(minWidth: 900, minHeight: 560)
-                .onAppear { store.launch() }
+                .onAppear {
+                    delegate.store = store
+                    store.launch()
+                }
         }
         .windowStyle(.hiddenTitleBar)
         .defaultSize(width: 1360, height: 860)
@@ -42,6 +45,18 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
 
     // The menu bar item stays when the window is closed.
     func applicationShouldTerminateAfterLastWindowClosed(_ sender: NSApplication) -> Bool { false }
+
+    /// Set by the window when it first appears.
+    weak var store: AppStore?
+
+    /// Clicking the app in the Dock or opening it again from Finder brings
+    /// the window back after it was closed.
+    func applicationShouldHandleReopen(_ sender: NSApplication, hasVisibleWindows: Bool) -> Bool {
+        if !hasVisibleWindows {
+            MainActor.assumeIsolated { store?.openMainWindow?() }
+        }
+        return true
+    }
 }
 
 struct LasagnaCommands: Commands {
