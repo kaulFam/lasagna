@@ -1,0 +1,272 @@
+package daemon
+
+import (
+	"context"
+	"encoding/json"
+	"reflect"
+	"sort"
+	"strings"
+	"sync"
+	"time"
+
+	"github.com/coder/websocket"
+	"github.com/coder/websocket/wsjson"
+
+	"github.com/vaibhavkaul/lasagna/internal/api"
+)
+
+// The works of joined machines, as the main shows them: each node sends
+// its works when it connects and again whenever they change, and the main
+// keeps the last list it heard. They are read-only here; a node's own
+// daemon is the only one that changes them.
+
+// nodeWorks is what the main last heard from one node, under nodeWorksMu.
+type nodeWorks struct {
+	name    string
+	offline bool
+	works   []api.Work // ids already "<node>:<id>"
+}
+
+var (
+	nodeWorksMu sync.Mutex
+	nodeWorksBy = map[*Server]map[string]*nodeWorks{} // by node id
+)
+
+func (s *Server) nodeWorksLocked() map[string]*nodeWorks {
+	m := nodeWorksBy[s]
+	if m == nil {
+		m = map[string]*nodeWorks{}
+		nodeWorksBy[s] = m
+	}
+	return m
+}
+
+// RemoteID is the id the main knows a node's work by.
+func RemoteID(node, id string) string { return node + api.RemoteSep + id }
+
+// isRemote reports whether id names a joined machine's work.
+func isRemote(id string) bool { return strings.Contains(id, api.RemoteSep) }
+
+// asRemote tags a node's work for the main: its node, and ids that can't
+// collide with this machine's or another node's.
+func asRemote(node string, w api.Work) api.Work {
+	w.Node = node
+	w.ID = RemoteID(node, w.ID)
+	if w.ParentID != "" {
+		w.ParentID = RemoteID(node, w.ParentID)
+	}
+	for i := range w.Approvals {
+		w.Approvals[i].Work = w.ID
+		w.Approvals[i].ID = RemoteID(node, w.Approvals[i].ID)
+	}
+	return w
+}
+
+// fetchNodeWorks asks a node that just connected for its works.
+func (s *Server) fetchNodeWorks(n api.Node) {
+	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
+	defer cancel()
+	body, err := s.Call(ctx, n.ID, "works.list", nil)
+	if err != nil {
+		return
+	}
+	var works []api.Work
+	if json.Unmarshal(body, &works) == nil {
+		s.setNodeWorks(n, works)
+	}
+}
+
+// setNodeWorks keeps a connected node's works and tells the clients what
+// changed.
+func (s *Server) setNodeWorks(n api.Node, works []api.Work) {
+	h := s.hub()
+	h.mu.Lock()
+	_, connected := h.conns[n.ID]
+	h.mu.Unlock()
+	if !connected {
+		// Removed meanwhile: what it said no longer counts.
+		return
+	}
+	tagged := make([]api.Work, 0, len(works))
+	for _, w := range works {
+		tagged = append(tagged, asRemote(n.Name, w))
+	}
+	nodeWorksMu.Lock()
+	m := s.nodeWorksLocked()
+	var old []api.Work
+	if cur := m[n.ID]; cur != nil {
+		old = cur.works
+	}
+	m[n.ID] = &nodeWorks{name: n.Name, works: tagged}
+	nodeWorksMu.Unlock()
+	s.publishDiff(old, tagged)
+}
+
+// nodeOffline marks a node's works offline when its connection drops; they
+// stay listed as it last described them.
+func (s *Server) nodeOffline(nodeID string) {
+	nodeWorksMu.Lock()
+	cur := s.nodeWorksLocked()[nodeID]
+	if cur == nil || cur.offline {
+		nodeWorksMu.Unlock()
+		return
+	}
+	old := cur.works
+	next := make([]api.Work, len(old))
+	for i, w := range old {
+		w.Offline = true
+		next[i] = w
+	}
+	cur.works, cur.offline = next, true
+	nodeWorksMu.Unlock()
+	s.publishDiff(old, next)
+}
+
+// forgetNodeWorks drops a removed node's works.
+func (s *Server) forgetNodeWorks(nodeID string) {
+	nodeWorksMu.Lock()
+	m := s.nodeWorksLocked()
+	var old []api.Work
+	if cur := m[nodeID]; cur != nil {
+		old = cur.works
+	}
+	delete(m, nodeID)
+	nodeWorksMu.Unlock()
+	s.publishDiff(old, nil)
+}
+
+// publishDiff sends clients the works that are new or changed, and the ones
+// gone.
+func (s *Server) publishDiff(old, next []api.Work) {
+	was := map[string]api.Work{}
+	for _, w := range old {
+		was[w.ID] = w
+	}
+	var evs []api.Event
+	for i := range next {
+		w := next[i]
+		if o, ok := was[w.ID]; !ok || !reflect.DeepEqual(o, w) {
+			evs = append(evs, api.Event{Type: "updated", Work: &w})
+		}
+		delete(was, w.ID)
+	}
+	for id := range was {
+		evs = append(evs, api.Event{Type: "removed", ID: id})
+	}
+	if len(evs) == 0 {
+		return
+	}
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	for _, ev := range evs {
+		s.broadcast(ev)
+	}
+}
+
+// RemoteWorks lists the joined machines' works, by node name then as each
+// node listed them.
+func (s *Server) RemoteWorks() []api.Work {
+	nodeWorksMu.Lock()
+	defer nodeWorksMu.Unlock()
+	m := s.nodeWorksLocked()
+	ids := make([]string, 0, len(m))
+	for id := range m {
+		ids = append(ids, id)
+	}
+	sort.Slice(ids, func(i, j int) bool { return m[ids[i]].name < m[ids[j]].name })
+	var out []api.Work
+	for _, id := range ids {
+		out = append(out, m[id].works...)
+	}
+	return out
+}
+
+// AllWorks is this machine's works, then the joined machines'.
+func (s *Server) AllWorks() ([]api.Work, error) {
+	works, err := s.Works()
+	if err != nil {
+		return nil, err
+	}
+	return append(works, s.RemoteWorks()...), nil
+}
+
+// remoteWork finds a joined machine's work by the main's id for it, asking
+// the node for it fresh when it is connected.
+func (s *Server) remoteWork(ctx context.Context, id string) (api.Work, bool) {
+	nodeWorksMu.Lock()
+	var (
+		found  api.Work
+		ok     bool
+		nodeID string
+	)
+	for nid, nw := range s.nodeWorksLocked() {
+		for _, w := range nw.works {
+			if w.ID == id {
+				found, ok, nodeID = w, true, nid
+			}
+		}
+	}
+	nodeWorksMu.Unlock()
+	if !ok || found.Offline {
+		return found, ok
+	}
+	local := strings.TrimPrefix(id, found.Node+api.RemoteSep)
+	ctx, cancel := context.WithTimeout(ctx, 10*time.Second)
+	defer cancel()
+	body, err := s.Call(ctx, nodeID, "work.get", map[string]string{"id": local})
+	if err != nil {
+		return found, true
+	}
+	var w api.Work
+	if json.Unmarshal(body, &w) != nil {
+		return found, true
+	}
+	return asRemote(found.Node, w), true
+}
+
+// ---- the node side ----
+
+// worksChangedDelay gathers a burst of changes into one message to the
+// main.
+const worksChangedDelay = 200 * time.Millisecond
+
+// pushWorks sends the main this machine's works whenever they change,
+// until ctx ends.
+func (s *Server) pushWorks(ctx context.Context, c *websocket.Conn) {
+	ch := make(chan api.Event, 64)
+	s.mu.Lock()
+	if s.subs == nil {
+		s.subs = map[chan api.Event]struct{}{}
+	}
+	s.subs[ch] = struct{}{}
+	s.mu.Unlock()
+	defer func() {
+		s.mu.Lock()
+		delete(s.subs, ch)
+		s.mu.Unlock()
+	}()
+	var fire <-chan time.Time
+	for {
+		select {
+		case <-ctx.Done():
+			return
+		case ev := <-ch:
+			switch ev.Type {
+			case "created", "updated", "removed", "status":
+				if fire == nil {
+					fire = time.After(worksChangedDelay)
+				}
+			}
+		case <-fire:
+			fire = nil
+			works, err := s.Works()
+			if err != nil {
+				continue
+			}
+			body, _ := json.Marshal(works)
+			if err := wsjson.Write(ctx, c, api.NodeMsg{Type: "event", Method: "works.changed", Body: body}); err != nil {
+				return
+			}
+		}
+	}
+}

@@ -1181,7 +1181,7 @@ func (s *Server) reap() {
 }
 
 func (s *Server) listHandler(w http.ResponseWriter, r *http.Request) {
-	works, err := s.Works()
+	works, err := s.AllWorks()
 	if r.URL.Query().Get("status") == api.StatusCompleted {
 		works, err = s.Store.Completed()
 	}
@@ -1193,6 +1193,15 @@ func (s *Server) listHandler(w http.ResponseWriter, r *http.Request) {
 }
 
 func (s *Server) getHandler(w http.ResponseWriter, r *http.Request) {
+	if id := r.PathValue("id"); isRemote(id) {
+		wk, ok := s.remoteWork(r.Context(), id)
+		if !ok {
+			http.Error(w, "no such work", http.StatusNotFound)
+			return
+		}
+		writeJSON(w, http.StatusOK, wk)
+		return
+	}
 	wk, err := s.Get(r.PathValue("id"))
 	reply(w, http.StatusOK, wk, err)
 }
@@ -1356,7 +1365,7 @@ func (s *Server) eventsHandler(w http.ResponseWriter, r *http.Request) {
 		s.mu.Unlock()
 	}()
 
-	works, err := s.Works()
+	works, err := s.AllWorks()
 	if err != nil {
 		return
 	}

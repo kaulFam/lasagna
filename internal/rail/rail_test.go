@@ -230,3 +230,32 @@ func TestRailShowsWeb(t *testing.T) {
 		t.Fatalf("off again:\n%s", v)
 	}
 }
+
+// Another machine's work shows whose it is, greys out when that machine is
+// offline, and Enter shows its details instead of switching to it.
+func TestRemoteCard(t *testing.T) {
+	var popped [][]string
+	shown := 0
+	m := model{width: 34, height: 30, works: []api.Work{
+		{ID: "w-1", Summary: "Here", Status: api.StatusIdle},
+		{ID: "mini:w-1", Node: "mini", Summary: "There", Status: api.StatusWorking},
+	}, cursor: 1,
+		open:  func(api.Work) error { shown++; return nil },
+		popup: func(_ int, args ...string) { popped = append(popped, args) }}
+	plain := ansi.Strip(m.View())
+	if !strings.Contains(plain, "✻ working ⇢ mini") {
+		t.Fatalf("no node badge:\n%s", plain)
+	}
+	next, _ := m.Update(tea.KeyMsg{Type: tea.KeyEnter})
+	m = next.(model)
+	if shown != 0 || len(popped) != 1 || strings.Join(popped[0], " ") != "workpane mini:w-1" {
+		t.Fatalf("enter on a remote work: shown %d, popups %v", shown, popped)
+	}
+	if !strings.Contains(m.err, "on mini, driving it from here comes next") {
+		t.Fatalf("message %q", m.err)
+	}
+	m.works[1].Offline = true
+	if plain := ansi.Strip(m.View()); !strings.Contains(plain, "○ offline ⇢ mini") {
+		t.Fatalf("offline card:\n%s", plain)
+	}
+}
