@@ -185,3 +185,23 @@ func TestRunOnChoice(t *testing.T) {
 		t.Fatalf("after left: %q, summary %q", f.RunOn(), f.Value(0))
 	}
 }
+
+// Once a work is made, a failure opening it closes the popup with the
+// message shown outside it: Enter again would make a second work.
+func TestPopupClosesWhenMadeButNotOpened(t *testing.T) {
+	made := 0
+	var shown string
+	f := dialog.NewWorkForm("")
+	f.Key(tea.KeyMsg{Type: tea.KeyRunes, Runes: []rune("a work")})
+	m := dialog.Popup(f, func(dialog.Form) error {
+		made++
+		return dialog.DoneError{Msg: "Made mini:w-1, but couldn't open it here"}
+	}, func(s string) { shown = s })
+	_, cmd := m.Update(tea.KeyMsg{Type: tea.KeyEnter})
+	if cmd == nil {
+		t.Fatal("the popup stayed open")
+	}
+	if _, quit := cmd().(tea.QuitMsg); !quit || made != 1 || !strings.Contains(shown, "mini:w-1") {
+		t.Fatalf("quit %v, made %d, shown %q", quit, made, shown)
+	}
+}

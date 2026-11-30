@@ -386,6 +386,26 @@ func lastSpaceFile() string { return filepath.Join(config.Home(), "last-jira-spa
 type popup struct {
 	form   Form
 	submit func(Form) error
+	// notify shows a message once the popup has closed; nil shows it on
+	// the tmux client.
+	notify func(string)
+}
+
+// DoneError is what a submit returns when the thing was done but a step
+// after it failed, such as opening a work just made. The popup closes
+// anyway, so Enter can't do it twice, and the message shows outside it.
+type DoneError struct{ Msg string }
+
+func (e DoneError) Error() string { return e.Msg }
+
+// Popup is the model of a form popup: submit runs on Enter.
+func Popup(form Form, submit func(Form) error, notify func(string)) tea.Model {
+	return popup{form: form, submit: submit, notify: notify}
+}
+
+// tmuxNotify shows msg on the tmux client the popup was opened from.
+func tmuxNotify(msg string) {
+	_ = tmux.Tmux{Socket: config.Socket()}.Command("display-message", "-d", "10000", msg).Run()
 }
 
 func (p popup) Init() tea.Cmd { return nil }
@@ -406,6 +426,15 @@ func (p popup) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 	if submit {
 		p.form.Err = "working…"
 		if err := p.submit(p.form); err != nil {
+			var done DoneError
+			if errors.As(err, &done) {
+				notify := p.notify
+				if notify == nil {
+					notify = tmuxNotify
+				}
+				notify(done.Msg)
+				return p, tea.Quit
+			}
 			p.form.Err = err.Error()
 			return p, nil
 		}
@@ -440,10 +469,12 @@ func RunPopup(args []string) error {
 				return err
 			}
 			_ = os.WriteFile(lastSpaceFile(), []byte(strings.ToUpper(f.Value(1))+"\n"), 0o600)
-			// Show the new work in the client that opened the popup.
+			// Show the new work in the client that opened the popup. It is
+			// made by now, so a failure here mustn't leave the popup open
+			// for Enter to make it again.
 			session, err := c.SessionFor(w)
 			if err != nil {
-				return err
+				return DoneError{Msg: fmt.Sprintf("Made %s, but couldn't open it here: %v. Open it from the rail.", w.ID, err)}
 			}
 			_ = tmux.Tmux{Socket: config.Socket()}.Command("switch-client", "-t", "="+session).Run()
 			return nil
