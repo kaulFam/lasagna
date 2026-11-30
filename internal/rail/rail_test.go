@@ -72,3 +72,28 @@ func TestRailScrollsToTheCursor(t *testing.T) {
 		t.Fatalf("rail drew %d lines in a 20-line pane", n)
 	}
 }
+
+// A work whose PRs are all merged or closed says it's ready to complete,
+// unless it needs the user; one with an open PR, or none, doesn't.
+func TestReadyToComplete(t *testing.T) {
+	repo := func(states ...string) []api.WorkRepo {
+		r := api.WorkRepo{Name: "tb"}
+		for i, s := range states {
+			r.PRs = append(r.PRs, api.PR{Number: i + 1, State: s})
+		}
+		return []api.WorkRepo{r}
+	}
+	for _, tc := range []struct {
+		w    api.Work
+		want string
+	}{
+		{api.Work{Status: api.StatusIdle, Repos: repo("MERGED", "CLOSED")}, "✓ ready to complete"},
+		{api.Work{Status: api.StatusNeedsInput, Repos: repo("MERGED")}, "? needs you"},
+		{api.Work{Status: api.StatusIdle, Repos: repo("MERGED", "OPEN")}, "● done"},
+		{api.Work{Status: api.StatusIdle}, "● done"},
+	} {
+		if got := Label(tc.w); got != tc.want {
+			t.Errorf("Label(%+v) = %q, want %q", tc.w.Repos, got, tc.want)
+		}
+	}
+}

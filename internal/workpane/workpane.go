@@ -153,6 +153,8 @@ func (m Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 			rail.Popup(m.exe, 13, "dialog", "attach", w.ID)
 		case "l":
 			rail.Popup(m.exe, 14, "dialog", "link", w.ID)
+		case "x":
+			rail.Popup(m.exe, 20, "dialog", "complete", w.ID)
 		case "d":
 			if m.cursor < len(ls) && ls[m.cursor].doc != 0 {
 				m.confirm = ls[m.cursor].doc

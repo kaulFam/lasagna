@@ -10,6 +10,9 @@ const (
 	StatusNeedsInput = "needs_input" // Claude asked for permission or input
 	StatusEnded      = "ended"       // the agent or its session is gone
 	StatusRunning    = "running"     // not an agent Lasagna can hear from
+	// StatusCompleted is a finished work's record: its agent stopped, its
+	// worktrees and folder removed, its summary, tickets, PRs and docs kept.
+	StatusCompleted = "completed"
 )
 
 // Work is one piece of work on a node: a summary, the tickets and repos it
@@ -22,10 +25,12 @@ type Work struct {
 	Status  string `json:"status"`
 	// StatusDetail says what a work needing input is waiting on ("asks
 	// permission: Bash", "has a question for you"). Empty otherwise.
-	StatusDetail string     `json:"status_detail,omitempty"`
-	Created      int64      `json:"created"`
-	Tickets      []Ticket   `json:"tickets"`
-	Repos        []WorkRepo `json:"repos"`
+	StatusDetail string `json:"status_detail,omitempty"`
+	Created      int64  `json:"created"`
+	// Completed is when the work was completed (unix seconds), or 0.
+	Completed int64      `json:"completed,omitempty"`
+	Tickets   []Ticket   `json:"tickets"`
+	Repos     []WorkRepo `json:"repos"`
 	// Attachments are images added to the work, oldest first.
 	Attachments []Attachment `json:"attachments"`
 	// Links are the docs the work produced or uses: Claude artifacts, wiki
@@ -231,4 +236,23 @@ type Guard struct {
 type GuardDecision struct {
 	Decision string `json:"decision,omitempty"` // "deny" or ""
 	Reason   string `json:"reason,omitempty"`
+}
+
+// Unsaved is work in a repo's worktree that completing would lose:
+// uncommitted changes, or commits no remote and no other branch has.
+type Unsaved struct {
+	Repo   string `json:"repo"`
+	Branch string `json:"branch"`
+	Reason string `json:"reason"`
+}
+
+// Complete is the body of POST /works/{id}/complete. Discard says to throw
+// away unsaved work rather than refuse.
+type Complete struct {
+	Discard bool `json:"discard,omitempty"`
+}
+
+// CompleteRefused is the 409 answer when a work holds unsaved work.
+type CompleteRefused struct {
+	Unsaved []Unsaved `json:"unsaved"`
 }

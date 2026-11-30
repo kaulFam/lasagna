@@ -12,7 +12,6 @@ import (
 	"io"
 	"net/http"
 	"os"
-	"os/exec"
 	"path/filepath"
 	"strings"
 	"sync"
@@ -102,6 +101,8 @@ func (s *Server) routes(guard func(http.HandlerFunc) http.HandlerFunc) http.Hand
 	mux.HandleFunc("GET /works/{id}", guard(s.getHandler))
 	mux.HandleFunc("PATCH /works/{id}", guard(s.patchHandler))
 	mux.HandleFunc("DELETE /works/{id}", guard(s.deleteHandler))
+	mux.HandleFunc("POST /works/{id}/complete", guard(s.completeHandler))
+	mux.HandleFunc("GET /works/{id}/unsaved", guard(s.unsavedHandler))
 	mux.HandleFunc("POST /works/{id}/repos", guard(s.addRepoHandler))
 	mux.HandleFunc("POST /works/{id}/tickets", guard(s.linkTicketHandler))
 	mux.HandleFunc("POST /works/{id}/tickets/new", guard(s.newTicketHandler))
@@ -750,6 +751,11 @@ func (s *Server) EnsureHome() error {
 // Delete ends a work's session and forgets it. Its folder and worktrees
 // stay unless remove, which also deletes each branch git calls merged.
 func (s *Server) Delete(id string, remove bool) error {
+	if remove {
+		// Removing a work's worktrees and folder is completing it.
+		_, _, err := s.Complete(id, false)
+		return err
+	}
 	s.changing.Lock()
 	defer s.changing.Unlock()
 	w, err := s.Store.Get(id)
@@ -758,22 +764,6 @@ func (s *Server) Delete(id string, remove bool) error {
 	}
 	if _, err := s.Tmux.Run("kill-session", "-t", "="+w.Session); err != nil && !strings.Contains(err.Error(), "can't find") && !tmux.NoServer(err) {
 		return err
-	}
-	if remove {
-		for _, r := range w.Repos {
-			repo, err := worktree.Open(r.Path)
-			if err != nil {
-				continue
-			}
-			if err := repo.Remove(r.Worktree); err != nil {
-				return err
-			}
-			// -d, not -D: a branch with commits nowhere else is kept.
-			_ = exec.Command("git", "-C", repo.Root, "branch", "-d", r.Branch).Run()
-		}
-		if err := os.RemoveAll(w.Folder); err != nil {
-			return err
-		}
 	}
 	if err := s.Store.Delete(id); err != nil {
 		return err
@@ -807,8 +797,11 @@ func (s *Server) reap() {
 	}
 }
 
-func (s *Server) listHandler(w http.ResponseWriter, _ *http.Request) {
+func (s *Server) listHandler(w http.ResponseWriter, r *http.Request) {
 	works, err := s.Works()
+	if r.URL.Query().Get("status") == api.StatusCompleted {
+		works, err = s.Store.Completed()
+	}
 	if err != nil {
 		http.Error(w, err.Error(), http.StatusInternalServerError)
 		return
@@ -896,7 +889,21 @@ func (s *Server) attachmentFileHandler(w http.ResponseWriter, r *http.Request) {
 }
 
 func (s *Server) deleteHandler(w http.ResponseWriter, r *http.Request) {
-	err := s.Delete(r.PathValue("id"), r.URL.Query().Get("remove") == "1")
+	if r.URL.Query().Get("remove") == "1" {
+		// The old way to complete a work, kept for scripts.
+		_, unsaved, err := s.Complete(r.PathValue("id"), false)
+		if errors.Is(err, ErrUnsaved) {
+			writeJSON(w, http.StatusConflict, api.CompleteRefused{Unsaved: unsaved})
+			return
+		}
+		if err != nil {
+			reply(w, 0, nil, err)
+			return
+		}
+		w.WriteHeader(http.StatusNoContent)
+		return
+	}
+	err := s.Delete(r.PathValue("id"), false)
 	if err != nil {
 		reply(w, 0, nil, err)
 		return

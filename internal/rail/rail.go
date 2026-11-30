@@ -113,11 +113,12 @@ func (m model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 				Popup(m.exe, 14, "dialog", "link", w.ID)
 			}
 		case "x":
-			if w, ok := m.selected(); ok && w.ID != m.current {
-				if c, err := client.Local(); err == nil {
-					_ = c.Delete(w.ID, false)
-				}
+			// Completing asks first, and says what it removes.
+			if w, ok := m.selected(); ok {
+				Popup(m.exe, 20, "dialog", "complete", w.ID)
 			}
+		case "h":
+			Popup(m.exe, 24, "dialog", "history")
 		case "q":
 			_ = tmuxHere("detach-client").Run()
 		}
@@ -182,7 +183,7 @@ func Truncate(s string, n int) string {
 // summaryLines is the most a card shows of a summary.
 const summaryLines = 5
 
-const railHelp = "↵ switch · n new · e edit · a image · l link · x end · q quit"
+const railHelp = "↵ switch · n new · e edit · a image · l link · x complete · h history · q quit"
 
 // View draws one bordered card per work, coloured by what its agent is
 // doing, and scrolls so the selected card is always in view.
@@ -276,9 +277,28 @@ func statusColor(status string) lipgloss.Color {
 	return lipgloss.Color("8")
 }
 
+// ReadyToComplete reports whether every PR a work opened is merged or
+// closed, and it has at least one.
+func ReadyToComplete(w api.Work) bool {
+	n := 0
+	for _, r := range w.Repos {
+		for _, p := range r.PRs {
+			if p.State != "MERGED" && p.State != "CLOSED" {
+				return false
+			}
+			n++
+		}
+	}
+	return n > 0
+}
+
 // Label is a work's status in words, with what it waits on when it needs
-// the user: "✻ working", "? asks permission: Bash", "● done".
+// the user: "✻ working", "? asks permission: Bash", "● done". A work whose
+// PRs are all merged or closed says so, unless it needs the user.
 func Label(w api.Work) string {
+	if w.Status != api.StatusNeedsInput && ReadyToComplete(w) {
+		return "✓ ready to complete"
+	}
 	switch w.Status {
 	case api.StatusWorking:
 		return "✻ working"
@@ -311,6 +331,9 @@ func StatusLine(w api.Work, width int) string {
 	label := Label(w)
 	if width > 0 {
 		label = Truncate(label, width)
+	}
+	if w.Status != api.StatusNeedsInput && ReadyToComplete(w) {
+		return statusStyle(api.StatusIdle).Render(label)
 	}
 	return statusStyle(w.Status).Render(label)
 }

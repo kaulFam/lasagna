@@ -82,6 +82,12 @@ func (c *Client) do(method, path string, body any, out any) error {
 	defer resp.Body.Close()
 	if resp.StatusCode >= 300 {
 		msg, _ := io.ReadAll(resp.Body)
+		if resp.StatusCode == http.StatusConflict {
+			var refused api.CompleteRefused
+			if json.Unmarshal(msg, &refused) == nil && len(refused.Unsaved) > 0 {
+				return &UnsavedError{Unsaved: refused.Unsaved}
+			}
+		}
 		if resp.StatusCode == http.StatusForbidden {
 			// The user's no (or no answer): the reason alone is the message.
 			return errors.New(strings.TrimSpace(string(msg)))
@@ -185,6 +191,37 @@ func (c *Client) AttachImage(id, name string, data []byte) (api.Attachment, erro
 }
 
 // Delete ends a work. Its folder and worktrees stay unless remove.
+// UnsavedError is a work that wasn't completed because it holds work no
+// remote has.
+type UnsavedError struct{ Unsaved []api.Unsaved }
+
+func (e *UnsavedError) Error() string {
+	var parts []string
+	for _, u := range e.Unsaved {
+		parts = append(parts, fmt.Sprintf("%s (%s): %s", u.Repo, u.Branch, u.Reason))
+	}
+	return "not completed, unsaved work: " + strings.Join(parts, "; ")
+}
+
+// Complete completes a work and returns its record. A work holding unsaved
+// work fails with *UnsavedError unless discard.
+func (c *Client) Complete(id string, discard bool) (api.Work, error) {
+	var w api.Work
+	return w, c.do("POST", "/works/"+url.PathEscape(id)+"/complete", api.Complete{Discard: discard}, &w)
+}
+
+// Unsaved lists what completing a work would lose.
+func (c *Client) Unsaved(id string) ([]api.Unsaved, error) {
+	var out []api.Unsaved
+	return out, c.do("GET", "/works/"+url.PathEscape(id)+"/unsaved", nil, &out)
+}
+
+// History returns the records of completed works, most recent first.
+func (c *Client) History() ([]api.Work, error) {
+	var works []api.Work
+	return works, c.do("GET", "/works?status="+api.StatusCompleted, nil, &works)
+}
+
 func (c *Client) Delete(id string, remove bool) error {
 	q := ""
 	if remove {

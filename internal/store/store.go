@@ -30,6 +30,7 @@ CREATE TABLE IF NOT EXISTS works (
 	session    TEXT NOT NULL,
 	status     TEXT NOT NULL DEFAULT 'starting',
 	status_detail TEXT NOT NULL DEFAULT '',
+	completed_at INTEGER NOT NULL DEFAULT 0,
 	error      TEXT NOT NULL DEFAULT '',
 	created_at INTEGER NOT NULL
 );
@@ -87,9 +88,14 @@ func Open(path string) (*Store, error) {
 		db.Close()
 		return nil, fmt.Errorf("creating schema: %w", err)
 	}
-	if err := addColumn(db, "works", "status_detail", "TEXT NOT NULL DEFAULT ''"); err != nil {
-		db.Close()
-		return nil, fmt.Errorf("adding works.status_detail: %w", err)
+	for _, c := range []struct{ name, decl string }{
+		{"status_detail", "TEXT NOT NULL DEFAULT ''"},
+		{"completed_at", "INTEGER NOT NULL DEFAULT 0"},
+	} {
+		if err := addColumn(db, "works", c.name, c.decl); err != nil {
+			db.Close()
+			return nil, fmt.Errorf("adding works.%s: %w", c.name, err)
+		}
 	}
 	return &Store{db: db}, nil
 }
@@ -139,8 +145,8 @@ func (s *Store) Insert(w api.Work) (api.Work, error) {
 // Get returns one work with its tickets and repos.
 func (s *Store) Get(id string) (api.Work, error) {
 	var w api.Work
-	err := s.db.QueryRow(`SELECT id, summary, folder, session, status, status_detail, error, created_at FROM works WHERE id = ?`, id).
-		Scan(&w.ID, &w.Summary, &w.Folder, &w.Session, &w.Status, &w.StatusDetail, &w.Error, &w.Created)
+	err := s.db.QueryRow(`SELECT id, summary, folder, session, status, status_detail, error, created_at, completed_at FROM works WHERE id = ?`, id).
+		Scan(&w.ID, &w.Summary, &w.Folder, &w.Session, &w.Status, &w.StatusDetail, &w.Error, &w.Created, &w.Completed)
 	if errors.Is(err, sql.ErrNoRows) {
 		return api.Work{}, ErrNotFound
 	}
@@ -253,7 +259,31 @@ func (s *Store) AddAttachment(id string, a api.Attachment) error {
 
 // List returns every work, oldest first.
 func (s *Store) List() ([]api.Work, error) {
-	rows, err := s.db.Query(`SELECT id FROM works ORDER BY created_at, id`)
+	return s.query(`SELECT id FROM works WHERE status != ? ORDER BY created_at, id`, api.StatusCompleted)
+}
+
+// Completed returns the record of every completed work, most recent first.
+func (s *Store) Completed() ([]api.Work, error) {
+	return s.query(`SELECT id FROM works WHERE status = ? ORDER BY completed_at DESC, id`, api.StatusCompleted)
+}
+
+// MarkCompleted turns a work into its record: completed at at, with no
+// folder, worktrees or attachments left. Its summary, tickets, repos'
+// branches and PRs, and docs stay.
+func (s *Store) MarkCompleted(id string, at int64) error {
+	if _, err := s.db.Exec(`UPDATE work_repos SET worktree = '' WHERE work_id = ?`, id); err != nil {
+		return err
+	}
+	if _, err := s.db.Exec(`DELETE FROM work_attachments WHERE work_id = ?`, id); err != nil {
+		return err
+	}
+	return s.exec(`UPDATE works SET status = ?, status_detail = '', completed_at = ?, folder = '' WHERE id = ?`,
+		api.StatusCompleted, at, id)
+}
+
+// query returns the works whose ids q selects, in its order.
+func (s *Store) query(q string, args ...any) ([]api.Work, error) {
+	rows, err := s.db.Query(q, args...)
 	if err != nil {
 		return nil, err
 	}

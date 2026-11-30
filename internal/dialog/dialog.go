@@ -246,7 +246,12 @@ func (f Form) View() string {
 	for _, line := range strings.Split(f.Help, "\n") {
 		help = append(help, wrap(line, inner)...)
 	}
-	b.WriteString("\n" + labelStyle.Render(strings.Join(help, "\n")))
+	// A form with no fields (a confirmation) has its text right under the
+	// title's blank line.
+	if len(f.labels) > 0 || len(f.Images) > 0 {
+		b.WriteString("\n")
+	}
+	b.WriteString(labelStyle.Render(strings.Join(help, "\n")))
 	if f.Err != "" {
 		b.WriteString("\n" + errStyle.Render(strings.Join(wrap(f.Err, inner), "\n")))
 	}
@@ -369,8 +374,29 @@ func RunPopup(args []string) error {
 			_, err := c.AddLink(id, api.AddLink{URL: f.Value(0), Title: f.Value(1), Source: api.SourceUser})
 			return err
 		}}
+	case "complete":
+		if len(args) < 2 {
+			return errors.New("usage: lasagna dialog complete <work id>")
+		}
+		w, err := c.Get(args[1])
+		if err != nil {
+			return err
+		}
+		unsaved, err := c.Unsaved(args[1])
+		if err != nil {
+			return err
+		}
+		_, err = tea.NewProgram(completeModel{c: c, w: w, unsaved: unsaved}).Run()
+		return err
+	case "history":
+		works, err := c.History()
+		if err != nil {
+			return err
+		}
+		_, err = tea.NewProgram(historyModel{works: works}).Run()
+		return err
 	default:
-		return errors.New("usage: lasagna dialog new | edit <work id> | attach <work id> | link <work id>")
+		return errors.New("usage: lasagna dialog new | edit <work id> | attach <work id> | link <work id> | complete <work id> | history")
 	}
 	_, err = tea.NewProgram(p).Run()
 	return err

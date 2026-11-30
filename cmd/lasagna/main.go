@@ -47,6 +47,7 @@ const usage = `lasagna
   lasagna uninstall [--yes] [--keep-works] [--force]
                                            remove Lasagna from this machine; refuses while a work
                                            holds changes found nowhere else
+  lasagna history [--json]                 completed works, most recent first
   lasagna bench [--cols 273 --rows 123 --reps 5]
                                            compare repaint cost with the old nested design
 
@@ -62,7 +63,10 @@ for scripts and agents (the UI does all of this for you):
   lasagna work attach <image>... [--work ID]
                                            add screenshots to a work; its agent is told once idle
                                            (work new takes --attach <image>, more than once)
-  lasagna work end [ID] [--remove]         stop the agent; --remove also deletes the folder and worktrees
+  lasagna work complete [ID] [--discard]   stop the agent, remove its worktrees, local branches and
+                                           folder, and keep a record; refuses while it holds unsaved
+                                           work unless --discard
+  lasagna work end [ID] [--remove]         stop the agent; --remove is work complete
                                            (--work and ID default to $LASAGNA_WORK)
 
 internal: rail, workpane, dialog new|edit <id>|attach <id>, mockrail, hook, mcp
@@ -118,6 +122,8 @@ func main() {
 	case "hook":
 		hook.Run(os.Args[2:])
 		return
+	case "history":
+		err = runHistory(os.Args[2:])
 	case "mcp":
 		err = mcpserver.Run(context.Background())
 	default:

@@ -48,6 +48,8 @@ lasagna
 
 A bare `lasagna` on a machine with no config runs setup first, in the current folder. Then it opens the UI. `n` opens a popup for a summary and an optional Jira space: keys in the summary are linked, and with none a ticket is created in the space. The daemon makes the work's folder, pre-trusts it for Claude, starts the lead agent there and switches you to it. You don't run any other commands.
 
+When a work is finished, `x` completes it. A popup says exactly what goes: the agent stops, each repo's worktree and local branch are removed (the remote branch and PRs stay), and the work's folder goes. A work whose worktrees hold uncommitted changes, or commits no remote has, isn't completed: the popup lists them, and `D` discards them only if you mean to. A completed work leaves the rail but keeps a record of its summary, tickets, PRs and docs: `h` on the rail, or `lasagna history`, lists them. A work whose PRs are all merged or closed says "ready to complete" on its card.
+
 **What the agent gets, without a plugin.** The daemon starts each lead agent with three flags, for that one process, so your own settings and other Claude sessions are untouched:
 
 - `--add-dir <work dir>`: it can read every repo, and the work dir's own `CLAUDE.md` is loaded.

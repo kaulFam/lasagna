@@ -169,3 +169,32 @@ func (r Repo) Remove(path string) error {
 	_, err := git(r.Root, "worktree", "remove", "--force", path)
 	return err
 }
+
+// Unsaved says why removing a work's worktree of a repo would lose work,
+// or "" when it wouldn't: uncommitted changes in the worktree, or commits
+// on its branch that no remote and no other local branch has. A branch
+// that is pushed, or merged into another branch, loses nothing. main is the
+// repo's main checkout.
+func Unsaved(main, path, branch string) string {
+	if path != "" {
+		if _, err := os.Stat(path); err == nil {
+			if out, _ := git(path, "status", "--porcelain"); strings.TrimSpace(out) != "" {
+				return "uncommitted changes"
+			}
+		}
+	}
+	if out, err := git(main, "rev-parse", "--verify", "--quiet", "refs/heads/"+branch); err != nil || strings.TrimSpace(out) == "" {
+		return "" // no branch, nothing on it to lose
+	}
+	refs, _ := git(main, "for-each-ref", "--format=%(refname)", "refs/heads", "refs/remotes")
+	args := []string{"rev-list", "--count", "refs/heads/" + branch, "--not"}
+	for _, ref := range strings.Fields(refs) {
+		if ref != "refs/heads/"+branch {
+			args = append(args, ref)
+		}
+	}
+	if n, err := git(main, args...); err == nil && strings.TrimSpace(n) != "0" {
+		return strings.TrimSpace(n) + " commit(s) not pushed or on any other branch"
+	}
+	return ""
+}
