@@ -24,7 +24,13 @@ func ClaudeConfigPath() string {
 // an agent started there doesn't stop at "Do you trust this folder?". Only
 // that one entry changes: the rest of the file keeps its bytes. If the file
 // changes while this runs (Claude Code writes it too), it starts over.
+// Claude looks folders up by their real path, so a folder reached through a
+// symlink (/tmp is /private/tmp on macOS) is trusted under both names.
 func PreTrust(path, folder string) error {
+	folders := []string{folder}
+	if real, err := filepath.EvalSymlinks(folder); err == nil && real != folder {
+		folders = append(folders, real)
+	}
 	for attempt := 0; attempt < 5; attempt++ {
 		before, err := os.Stat(path)
 		if err != nil && !errors.Is(err, os.ErrNotExist) {
@@ -34,9 +40,17 @@ func PreTrust(path, folder string) error {
 		if err != nil && !errors.Is(err, os.ErrNotExist) {
 			return err
 		}
-		out, changed, err := WithTrust(data, folder)
-		if err != nil || !changed {
-			return err
+		out, changed := data, false
+		for _, f := range folders {
+			var c bool
+			out, c, err = WithTrust(out, f)
+			if err != nil {
+				return err
+			}
+			changed = changed || c
+		}
+		if !changed {
+			return nil
 		}
 		mode := os.FileMode(0o600)
 		if before != nil {

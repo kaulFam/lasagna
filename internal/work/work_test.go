@@ -112,3 +112,29 @@ func TestAttachmentsInFirstPrompt(t *testing.T) {
 		t.Fatalf("FirstPrompt = %q", got)
 	}
 }
+
+// Claude looks a folder up by its real path, so one reached through a
+// symlink is trusted under both names.
+func TestPreTrustSymlinkedFolder(t *testing.T) {
+	dir := t.TempDir()
+	real := filepath.Join(dir, "real")
+	if err := os.MkdirAll(filepath.Join(real, "w-1"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	link := filepath.Join(dir, "link")
+	if err := os.Symlink(real, link); err != nil {
+		t.Fatal(err)
+	}
+	conf := filepath.Join(dir, "claude.json")
+	if err := PreTrust(conf, filepath.Join(link, "w-1")); err != nil {
+		t.Fatal(err)
+	}
+	b, _ := os.ReadFile(conf)
+	compact := strings.Join(strings.Fields(string(b)), "")
+	resolved, _ := filepath.EvalSymlinks(filepath.Join(real, "w-1"))
+	for _, want := range []string{filepath.Join(link, "w-1"), resolved} {
+		if !strings.Contains(compact, `"`+want+`":{"hasTrustDialogAccepted":true}`) {
+			t.Fatalf("%s not trusted:\n%s", want, b)
+		}
+	}
+}
