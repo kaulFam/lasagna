@@ -51,6 +51,7 @@ const usage = `lasagna
                                            remove Lasagna from this machine; refuses while a work
                                            holds changes found nowhere else
   lasagna history [--json]                 completed works, most recent first
+  lasagna web [--url URL]                  a link that signs a browser in to the web UI
   lasagna update [--force]                 install the latest release and restart Lasagna's own
                                            daemon and panes on it; agents keep running
   lasagna bench [--cols 273 --rows 123 --reps 5]
@@ -131,6 +132,8 @@ func main() {
 		return
 	case "history":
 		err = runHistory(os.Args[2:])
+	case "web":
+		err = runWeb(os.Args[2:])
 	case "update":
 		err = runUpdate(os.Args[2:])
 	case "mcp":

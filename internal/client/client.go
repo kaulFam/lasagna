@@ -329,3 +329,13 @@ func (c *Client) Guard(g api.Guard) (api.GuardDecision, error) {
 	err := c.do("POST", "/guard", g, &d)
 	return d, err
 }
+
+// LoginCode asks the daemon for a one-time code that signs a browser in to
+// the web UI at /login?code=.
+func (c *Client) LoginCode() (string, error) {
+	var out struct {
+		Code string `json:"code"`
+	}
+	err := c.do("POST", "/web/code", nil, &out)
+	return out.Code, err
+}
