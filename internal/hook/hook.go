@@ -1,0 +1,138 @@
+// Package hook is `lasagna hook <event>`, which Claude Code runs for each
+// hook event of a work's lead agent. It tells the daemon and gets out of the
+// way: a short timeout, and it never fails, so it can't slow Claude down or
+// stop it.
+package hook
+
+import (
+	"bytes"
+	"context"
+	"encoding/json"
+	"io"
+	"net"
+	"net/http"
+	"os"
+	"time"
+
+	"github.com/vaibhavkaul/lasagna/internal/api"
+)
+
+// Timeout bounds the whole hook.
+const Timeout = 300 * time.Millisecond
+
+// Send posts one event to the daemon on socket. Errors are returned for
+// tests; the command ignores them.
+func Send(ctx context.Context, socket, workID, event string, stdin io.Reader) error {
+	var payload map[string]any
+	if stdin != nil {
+		b, _ := io.ReadAll(io.LimitReader(stdin, 1<<20))
+		_ = json.Unmarshal(b, &payload)
+	}
+	body, err := json.Marshal(api.Hook{Work: workID, Event: event, Payload: payload})
+	if err != nil {
+		return err
+	}
+	c := unixClient(socket)
+	req, err := http.NewRequestWithContext(ctx, "POST", "http://lasagna/hooks", bytes.NewReader(body))
+	if err != nil {
+		return err
+	}
+	req.Header.Set("Content-Type", "application/json")
+	resp, err := c.Do(req)
+	if err != nil {
+		return err
+	}
+	resp.Body.Close()
+	return nil
+}
+
+// Run is the command. It always exits 0.
+func Run(args []string) {
+	socket, workID := os.Getenv("LASAGNA_HOOK_SOCKET"), os.Getenv("LASAGNA_WORK")
+	if len(args) < 1 || socket == "" || workID == "" {
+		return
+	}
+	if args[0] == "guard" {
+		Guard(socketAsker{socket}, workID, os.Stdin, os.Stdout)
+		return
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), Timeout)
+	defer cancel()
+	var in io.Reader = os.Stdin
+	if st, err := os.Stdin.Stat(); err == nil && st.Mode()&os.ModeCharDevice != 0 {
+		in = nil // run by hand from a terminal: no event JSON to read
+	}
+	_ = Send(ctx, socket, workID, args[0], in)
+}
+
+// GuardTimeout bounds `lasagna hook guard`. Making a worktree fetches the
+// repo first, so it gets longer than a status hook, but still less than the
+// 60 s Claude Code is told to wait.
+const GuardTimeout = 50 * time.Second
+
+// Asker is the daemon call the guard makes.
+type Asker interface {
+	Guard(api.Guard) (api.GuardDecision, error)
+}
+
+// Guard reads one PreToolUse event and writes what Claude Code should do
+// with the call: nothing (Claude decides as usual), or a refusal with the
+// path to use instead. Any failure says nothing, so Lasagna can't block the
+// agent by being down.
+func Guard(a Asker, workID string, stdin io.Reader, stdout io.Writer) {
+	var ev struct {
+		Tool  string         `json:"tool_name"`
+		Input map[string]any `json:"tool_input"`
+		Cwd   string         `json:"cwd"`
+	}
+	if err := json.NewDecoder(io.LimitReader(stdin, 1<<20)).Decode(&ev); err != nil || ev.Tool == "" {
+		return
+	}
+	d, err := a.Guard(api.Guard{Work: workID, Tool: ev.Tool, Input: ev.Input, Cwd: ev.Cwd})
+	if err != nil || d.Decision != "deny" {
+		return
+	}
+	_ = json.NewEncoder(stdout).Encode(map[string]any{"hookSpecificOutput": map[string]any{
+		"hookEventName":            "PreToolUse",
+		"permissionDecision":       "deny",
+		"permissionDecisionReason": d.Reason,
+	}})
+}
+
+type socketAsker struct {
+	socket string
+}
+
+func (s socketAsker) Guard(g api.Guard) (api.GuardDecision, error) {
+	ctx, cancel := context.WithTimeout(context.Background(), GuardTimeout)
+	defer cancel()
+	body, err := json.Marshal(g)
+	if err != nil {
+		return api.GuardDecision{}, err
+	}
+	req, err := http.NewRequestWithContext(ctx, "POST", "http://lasagna/guard", bytes.NewReader(body))
+	if err != nil {
+		return api.GuardDecision{}, err
+	}
+	req.Header.Set("Content-Type", "application/json")
+	resp, err := unixClient(s.socket).Do(req)
+	if err != nil {
+		return api.GuardDecision{}, err
+	}
+	defer resp.Body.Close()
+	var d api.GuardDecision
+	if resp.StatusCode >= 300 {
+		return d, nil
+	}
+	err = json.NewDecoder(resp.Body).Decode(&d)
+	return d, err
+}
+
+func unixClient(socket string) *http.Client {
+	return &http.Client{Transport: &http.Transport{
+		DialContext: func(ctx context.Context, _, _ string) (net.Conn, error) {
+			var d net.Dialer
+			return d.DialContext(ctx, "unix", socket)
+		},
+	}}
+}

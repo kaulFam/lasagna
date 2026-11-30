@@ -1,0 +1,125 @@
+// Package work holds the pieces of a piece of work that don't need the
+// daemon: reading ticket keys out of a summary, naming branches, writing the
+// work folder's CLAUDE.md, and pre-trusting the folder for Claude Code.
+package work
+
+import (
+	"crypto/rand"
+	"encoding/hex"
+	"fmt"
+	"os"
+	"path/filepath"
+	"regexp"
+	"strings"
+
+	"github.com/vaibhavkaul/lasagna/internal/api"
+)
+
+// keyPattern finds issue keys like B2B-3720 in free text.
+var keyPattern = regexp.MustCompile(`\b[A-Z][A-Z0-9]+-\d+\b`)
+
+// Keys returns the issue keys in text, in order, without repeats.
+func Keys(text string) []string {
+	var keys []string
+	seen := map[string]bool{}
+	for _, k := range keyPattern.FindAllString(text, -1) {
+		if !seen[k] {
+			seen[k] = true
+			keys = append(keys, k)
+		}
+	}
+	return keys
+}
+
+// IsKey reports whether s is exactly one issue key.
+func IsKey(s string) bool {
+	return keyPattern.MatchString(s) && keyPattern.FindString(s) == s
+}
+
+// NewID returns a short work id such as w-7f3a.
+func NewID() string {
+	b := make([]byte, 2)
+	_, _ = rand.Read(b)
+	return "w-" + hex.EncodeToString(b)
+}
+
+var nonSlug = regexp.MustCompile(`[^a-z0-9]+`)
+
+// Slug turns a summary into a branch-friendly word list: lowercase, dashes,
+// at most max characters, cut at a dash when it can be.
+func Slug(text string, max int) string {
+	s := strings.Trim(nonSlug.ReplaceAllString(strings.ToLower(text), "-"), "-")
+	if len(s) <= max {
+		return s
+	}
+	s = s[:max]
+	if i := strings.LastIndex(s, "-"); i > max/2 {
+		s = s[:i]
+	}
+	return strings.Trim(s, "-")
+}
+
+// Branch names the branch a work uses in every repo: the first ticket's key
+// and the summary, else the work id and the summary. The key or id is left
+// out of the slug so it isn't said twice.
+func Branch(w api.Work) string {
+	prefix := w.ID
+	summary := w.Summary
+	if len(w.Tickets) > 0 {
+		prefix = w.Tickets[0].Key
+	}
+	summary = strings.ReplaceAll(summary, prefix, " ")
+	slug := Slug(summary, 40)
+	if slug == "" {
+		return prefix
+	}
+	return prefix + "-" + slug
+}
+
+// RepoRef is a repo the work dir has, for CLAUDE.md.
+type RepoRef struct {
+	Name string `json:"name"`
+	Path string `json:"path"`
+}
+
+// ClaudeMD is the work folder's CLAUDE.md: a short pointer. What the work
+// is (its tickets, repos, PRs and images) comes from the lasagna tools, so
+// nothing here goes stale, and the work dir's own CLAUDE.md is loaded
+// directly through --add-dir.
+func ClaudeMD(w api.Work) string {
+	var b strings.Builder
+	fmt.Fprintf(&b, "# Lasagna work %s\n\n", w.ID)
+	b.WriteString("You are the lead agent for one piece of work in Lasagna. Its summary: " + w.Summary + "\n\n")
+	b.WriteString("- Call the lasagna `work_get` tool to see the work: its tickets, the repos it touches, their branches and worktrees, PRs, docs, and the screenshots attached to it.\n")
+	b.WriteString("- You can read every repo of the work dir. Edits never go to a repo's main checkout: the first time you edit one, Lasagna makes this work's worktree of that repo in this folder, on the work's branch, and tells you the path to edit instead. Run git (commit, push) inside those worktrees too.\n")
+	b.WriteString("- Tickets: `ticket_link` links an existing ticket; `ticket_create` creates one in a Jira space and links it. Keep the summary current with `work_set_summary` when the work becomes clearer.\n")
+	b.WriteString("- PRs: commit in the repo's worktree, then open one PR per repo with the `pr_create` tool (it pushes the work's branch), with the ticket key at the start of the title. `gh pr create` is blocked. Lasagna finds PRs by branch, so there is nothing to link.\n")
+	b.WriteString("- Docs: artifacts and wiki pages you publish for this work are recorded automatically; use `link_add` for anything else (a doc made some other way, or one the work relies on).\n")
+	b.WriteString("- `ticket_create` and `pr_create` wait while Lasagna asks the user in its work pane. That is expected; if the user declines, don't look for a way around it.\n")
+	return b.String()
+}
+
+// WriteClaudeMD writes CLAUDE.md into the work's folder.
+func WriteClaudeMD(w api.Work) error {
+	return os.WriteFile(filepath.Join(w.Folder, "CLAUDE.md"), []byte(ClaudeMD(w)), 0o644)
+}
+
+// FirstPrompt is what the lead agent is asked first: the summary, and the
+// images it should look at before anything else.
+func FirstPrompt(w api.Work) string {
+	p := w.Summary
+	if len(w.Attachments) > 0 {
+		paths := make([]string, 0, len(w.Attachments))
+		for _, a := range w.Attachments {
+			paths = append(paths, a.Path)
+		}
+		p += "\n\nScreenshots attached for this work: " + strings.Join(paths, ", ") + ". Read them first."
+	}
+	return p + "\n\nUse the lasagna tools (work_get) to see this work's tickets and repos. Artifacts and wiki pages you publish for this work are recorded automatically; use link_add for anything else."
+}
+
+// AttachedMessage is what is typed into a running agent when an image is
+// added to its work.
+func AttachedMessage(a api.Attachment) string {
+	return "New screenshot attached: " + a.Path
+}

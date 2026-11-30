@@ -1,0 +1,94 @@
+// Package installsh tests install.sh against a fake release server.
+package installsh
+
+import (
+	"net/http"
+	"net/http/httptest"
+	"os"
+	"os/exec"
+	"path/filepath"
+	"runtime"
+	"strings"
+	"testing"
+)
+
+// fakeLasagna answers `version`, and records `setup` with the folder it ran
+// in and the first line it read, so a test sees setup got the terminal.
+const fakeLasagna = `#!/bin/sh
+case "$1" in
+version) echo "lasagna v9.9.9" ;;
+setup) IFS= read -r line || true; echo "setup in $(pwd) read:$line" >> "$MARK" ;;
+esac
+`
+
+func install(t *testing.T, answer *string) (string, string) {
+	t.Helper()
+	arch := map[string]string{"arm64": "arm64", "amd64": "amd64"}[runtime.GOARCH]
+	asset := "/latest/download/lasagna-" + runtime.GOOS + "-" + arch
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path != asset {
+			http.NotFound(w, r)
+			return
+		}
+		_, _ = w.Write([]byte(fakeLasagna))
+	}))
+	t.Cleanup(srv.Close)
+
+	dir := t.TempDir()
+	mark := filepath.Join(dir, "mark")
+	work := filepath.Join(dir, "workdir")
+	if err := os.MkdirAll(work, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	script, err := filepath.Abs("../../install.sh")
+	if err != nil {
+		t.Fatal(err)
+	}
+	cmd := exec.Command("sh", script)
+	cmd.Dir = work
+	cmd.Env = []string{
+		"HOME=" + dir, "PATH=/usr/bin:/bin", "SHELL=/bin/zsh", "MARK=" + mark,
+		"LASAGNA_RELEASES_URL=" + srv.URL, "LASAGNA_BIN_DIR=" + filepath.Join(dir, "bin"),
+	}
+	if answer != nil {
+		tty := filepath.Join(dir, "tty")
+		if err := os.WriteFile(tty, []byte(*answer), 0o644); err != nil {
+			t.Fatal(err)
+		}
+		cmd.Env = append(cmd.Env, "LASAGNA_INSTALL_TTY="+tty)
+	}
+	out, err := cmd.CombinedOutput()
+	if err != nil {
+		t.Fatalf("install.sh: %v\n%s", err, out)
+	}
+	b, _ := os.ReadFile(mark)
+	return string(out), string(b)
+}
+
+func TestInstallOffersSetupAtATerminal(t *testing.T) {
+	yes := "\nfirst-setup-answer\n"
+	out, mark := install(t, &yes)
+	if !strings.Contains(out, "Installed lasagna v9.9.9") || !strings.Contains(out, "Run lasagna setup now in") {
+		t.Fatalf("output:\n%s", out)
+	}
+	if !strings.Contains(mark, "/workdir read:first-setup-answer") {
+		t.Fatalf("setup didn't run in the current folder with the terminal: %q", mark)
+	}
+	// ~/.local/bin isn't on this PATH, so the script says how to add it.
+	if !strings.Contains(out, "is not on your PATH") || !strings.Contains(out, ".zshrc") {
+		t.Fatalf("no PATH guidance:\n%s", out)
+	}
+}
+
+func TestInstallSkipsSetupWhenDeclinedOrNoTerminal(t *testing.T) {
+	no := "n\n"
+	for name, answer := range map[string]*string{"declined": &no, "no terminal": nil} {
+		out, mark := install(t, answer)
+		if mark != "" {
+			t.Fatalf("%s: setup ran: %q", name, mark)
+		}
+		if !strings.Contains(out, "Next: cd into the folder that holds your repos and run: lasagna setup") {
+			t.Fatalf("%s: no next step:\n%s", name, out)
+		}
+	}
+}

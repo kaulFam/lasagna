@@ -1,0 +1,64 @@
+// Package setup is onboarding: find the repos in a work dir, check that the
+// machine can run agents in them, and write the node's config.
+package setup
+
+import (
+	"os"
+	"path/filepath"
+
+	"gopkg.in/yaml.v3"
+)
+
+// Repo is one main checkout in the work dir.
+type Repo struct {
+	Name string `yaml:"name"`
+	Path string `yaml:"path"`
+}
+
+// Config is the node's config file.
+type Config struct {
+	Workdir string `yaml:"workdir"`
+	Repos   []Repo `yaml:"repos"`
+	Jira    Jira   `yaml:"jira,omitempty"`
+}
+
+// Jira says how new tickets are made.
+type Jira struct {
+	// IssueType is the type a new work's ticket gets; empty means Task.
+	IssueType string `yaml:"issue_type,omitempty"`
+}
+
+// Repo returns the repo called name.
+func (c Config) Repo(name string) (Repo, bool) {
+	for _, r := range c.Repos {
+		if r.Name == name {
+			return r, true
+		}
+	}
+	return Repo{}, false
+}
+
+// ConfigPath is the config file in the state dir.
+func ConfigPath(home string) string { return filepath.Join(home, "config.yaml") }
+
+// Load reads the config. A missing file is os.ErrNotExist.
+func Load(home string) (Config, error) {
+	var c Config
+	b, err := os.ReadFile(ConfigPath(home))
+	if err != nil {
+		return c, err
+	}
+	return c, yaml.Unmarshal(b, &c)
+}
+
+// Save writes the config.
+func Save(home string, c Config) error {
+	b, err := yaml.Marshal(c)
+	if err != nil {
+		return err
+	}
+	if err := os.MkdirAll(home, 0o700); err != nil {
+		return err
+	}
+	return os.WriteFile(ConfigPath(home), append([]byte("# Written by `lasagna setup`. Run it again to refresh the repo list.\n"), b...), 0o600)
+}

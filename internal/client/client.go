@@ -1,0 +1,264 @@
+// Package client talks to a node daemon's API.
+package client
+
+import (
+	"bytes"
+	"context"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"io"
+	"net"
+	"net/http"
+	"net/url"
+	"strconv"
+	"strings"
+
+	"github.com/coder/websocket"
+	"github.com/coder/websocket/wsjson"
+
+	"github.com/vaibhavkaul/lasagna/internal/api"
+	"github.com/vaibhavkaul/lasagna/internal/config"
+	"github.com/vaibhavkaul/lasagna/internal/work"
+)
+
+// Client is one daemon's API.
+type Client struct {
+	Base  string // http://host:port
+	Token string
+	// HTTP is used when set; the default client otherwise.
+	HTTP *http.Client
+}
+
+// Socket returns a client for a daemon's unix socket, which needs no token:
+// what a work's agent and its hooks use.
+func Socket(path string) *Client {
+	return &Client{Base: "http://lasagna", HTTP: &http.Client{Transport: &http.Transport{
+		DialContext: func(ctx context.Context, _, _ string) (net.Conn, error) {
+			var d net.Dialer
+			return d.DialContext(ctx, "unix", path)
+		},
+	}}}
+}
+
+// Local returns a client for the daemon that recorded its address in the
+// Lasagna home directory.
+func Local() (*Client, error) {
+	home := config.Home()
+	addr, err := config.ReadAddr(home)
+	if err != nil {
+		return nil, fmt.Errorf("no daemon address in %s (is `lasagna daemon` running?): %w", home, err)
+	}
+	token, err := config.ReadToken(home)
+	if err != nil {
+		return nil, err
+	}
+	return &Client{Base: "http://" + addr, Token: token}, nil
+}
+
+func (c *Client) do(method, path string, body any, out any) error {
+	var r io.Reader
+	if body != nil {
+		b, err := json.Marshal(body)
+		if err != nil {
+			return err
+		}
+		r = bytes.NewReader(b)
+	}
+	req, err := http.NewRequest(method, c.Base+path, r)
+	if err != nil {
+		return err
+	}
+	req.Header.Set("Authorization", "Bearer "+c.Token)
+	req.Header.Set("Content-Type", "application/json")
+	hc := c.HTTP
+	if hc == nil {
+		hc = http.DefaultClient
+	}
+	resp, err := hc.Do(req)
+	if err != nil {
+		return err
+	}
+	defer resp.Body.Close()
+	if resp.StatusCode >= 300 {
+		msg, _ := io.ReadAll(resp.Body)
+		if resp.StatusCode == http.StatusForbidden {
+			// The user's no (or no answer): the reason alone is the message.
+			return errors.New(strings.TrimSpace(string(msg)))
+		}
+		return fmt.Errorf("%s %s: %s: %s", method, path, resp.Status, strings.TrimSpace(string(msg)))
+	}
+	if out != nil {
+		return json.NewDecoder(resp.Body).Decode(out)
+	}
+	return nil
+}
+
+// Health checks the daemon answers.
+func (c *Client) Health() error { return c.do("GET", "/health", nil, nil) }
+
+// Home makes sure the node's home session exists and returns its name.
+func (c *Client) Home() (string, error) {
+	var out struct {
+		Session string `json:"session"`
+	}
+	return out.Session, c.do("POST", "/home", nil, &out)
+}
+
+// List returns the node's works.
+func (c *Client) List() ([]api.Work, error) {
+	var works []api.Work
+	return works, c.do("GET", "/works", nil, &works)
+}
+
+// Get returns one work.
+func (c *Client) Get(id string) (api.Work, error) {
+	var w api.Work
+	return w, c.do("GET", "/works/"+url.PathEscape(id), nil, &w)
+}
+
+// Create starts a new piece of work.
+func (c *Client) Create(req api.CreateWork) (api.Work, error) {
+	var w api.Work
+	return w, c.do("POST", "/works", req, &w)
+}
+
+// SetSummary changes a work's summary.
+func (c *Client) SetSummary(id, summary string) (api.Work, error) {
+	var w api.Work
+	return w, c.do("PATCH", "/works/"+url.PathEscape(id), api.Patch{Summary: summary}, &w)
+}
+
+// AddRepo makes a worktree of a repo inside the work.
+func (c *Client) AddRepo(id, repo string) (api.Work, error) {
+	var w api.Work
+	return w, c.do("POST", "/works/"+url.PathEscape(id)+"/repos", api.AddRepo{Repo: repo}, &w)
+}
+
+// LinkTicket links a ticket to the work.
+func (c *Client) LinkTicket(id, key string) (api.Work, error) {
+	var w api.Work
+	return w, c.do("POST", "/works/"+url.PathEscape(id)+"/tickets", api.LinkTicket{Key: key}, &w)
+}
+
+// AddLink records a doc for a work.
+func (c *Client) AddLink(id string, req api.AddLink) (api.Work, error) {
+	var w api.Work
+	return w, c.do("POST", "/works/"+url.PathEscape(id)+"/links", req, &w)
+}
+
+// DeleteLink forgets link n of a work.
+func (c *Client) DeleteLink(id string, n int) (api.Work, error) {
+	var w api.Work
+	return w, c.do("DELETE", "/works/"+url.PathEscape(id)+"/links/"+strconv.Itoa(n), nil, &w)
+}
+
+// Start starts the agent of a work made with Hold.
+func (c *Client) Start(id string) (api.Work, error) {
+	var w api.Work
+	return w, c.do("POST", "/works/"+url.PathEscape(id)+"/start", nil, &w)
+}
+
+// AttachImage uploads an image to a work. name is what the user called it.
+func (c *Client) AttachImage(id, name string, data []byte) (api.Attachment, error) {
+	req, err := http.NewRequest("POST", c.Base+"/works/"+url.PathEscape(id)+"/attachments?name="+url.QueryEscape(name), bytes.NewReader(data))
+	if err != nil {
+		return api.Attachment{}, err
+	}
+	req.Header.Set("Authorization", "Bearer "+c.Token)
+	req.Header.Set("Content-Type", "application/octet-stream")
+	hc := c.HTTP
+	if hc == nil {
+		hc = http.DefaultClient
+	}
+	resp, err := hc.Do(req)
+	if err != nil {
+		return api.Attachment{}, err
+	}
+	defer resp.Body.Close()
+	if resp.StatusCode >= 300 {
+		msg, _ := io.ReadAll(resp.Body)
+		return api.Attachment{}, fmt.Errorf("attaching %s: %s: %s", name, resp.Status, strings.TrimSpace(string(msg)))
+	}
+	var a api.Attachment
+	return a, json.NewDecoder(resp.Body).Decode(&a)
+}
+
+// Delete ends a work. Its folder and worktrees stay unless remove.
+func (c *Client) Delete(id string, remove bool) error {
+	q := ""
+	if remove {
+		q = "?remove=1"
+	}
+	return c.do("DELETE", "/works/"+url.PathEscape(id)+q, nil, nil)
+}
+
+func (c *Client) wsURL(path string) string {
+	return "ws" + strings.TrimPrefix(c.Base, "http") + path
+}
+
+func (c *Client) dial(ctx context.Context, path string) (*websocket.Conn, error) {
+	conn, _, err := websocket.Dial(ctx, c.wsURL(path), &websocket.DialOptions{
+		HTTPHeader: http.Header{"Authorization": {"Bearer " + c.Token}},
+	})
+	if err != nil {
+		return nil, err
+	}
+	conn.SetReadLimit(1 << 20)
+	return conn, nil
+}
+
+// Events calls fn for every event until ctx ends or the stream breaks.
+func (c *Client) Events(ctx context.Context, fn func(api.Event)) error {
+	conn, err := c.dial(ctx, "/events")
+	if err != nil {
+		return err
+	}
+	defer conn.CloseNow()
+	for {
+		var ev api.Event
+		if err := wsjson.Read(ctx, conn, &ev); err != nil {
+			return err
+		}
+		fn(ev)
+	}
+}
+
+// Attach opens a work's terminal stream.
+func (c *Client) Attach(ctx context.Context, id string) (*websocket.Conn, error) {
+	return c.dial(ctx, "/works/"+url.PathEscape(id)+"/attach")
+}
+
+// CreateTicket creates a ticket in a Jira space and links it to the work.
+func (c *Client) CreateTicket(id string, req api.NewTicket) (api.Work, error) {
+	var w api.Work
+	err := c.do("POST", "/works/"+url.PathEscape(id)+"/tickets/new", req, &w)
+	return w, err
+}
+
+// OpenPR asks to open a PR from the work's branch of a repo. It waits for
+// the user's yes or no in Lasagna.
+func (c *Client) OpenPR(id string, req api.NewPR) (api.OpenedPR, error) {
+	var pr api.OpenedPR
+	err := c.do("POST", "/works/"+url.PathEscape(id)+"/prs", req, &pr)
+	return pr, err
+}
+
+// Decide answers a waiting approval.
+func (c *Client) Decide(approvalID string, approve bool) error {
+	return c.do("POST", "/approvals/"+url.PathEscape(approvalID), api.Decision{Approve: approve}, nil)
+}
+
+// Repos lists the work dir's repos.
+func (c *Client) Repos() ([]work.RepoRef, error) {
+	var r []work.RepoRef
+	err := c.do("GET", "/repos", nil, &r)
+	return r, err
+}
+
+// Guard asks the daemon about one tool call of a work's agent.
+func (c *Client) Guard(g api.Guard) (api.GuardDecision, error) {
+	var d api.GuardDecision
+	err := c.do("POST", "/guard", g, &d)
+	return d, err
+}

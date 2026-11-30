@@ -1,0 +1,228 @@
+// Package api holds the types the daemon and its clients exchange.
+package api
+
+// Statuses a work's agent can be in. They come from Claude Code hooks, not
+// from reading the terminal.
+const (
+	StatusStarting   = "starting"    // session started, no hook heard yet
+	StatusIdle       = "idle"        // waiting for a prompt, or finished a turn
+	StatusWorking    = "working"     // a prompt or tool call is in progress
+	StatusNeedsInput = "needs_input" // Claude asked for permission or input
+	StatusEnded      = "ended"       // the agent or its session is gone
+	StatusRunning    = "running"     // not an agent Lasagna can hear from
+)
+
+// Work is one piece of work on a node: a summary, the tickets and repos it
+// is linked to, and one lead agent running in its folder.
+type Work struct {
+	ID      string     `json:"id"`
+	Summary string     `json:"summary"`
+	Folder  string     `json:"folder"`
+	Session string     `json:"session"`
+	Status  string     `json:"status"`
+	Created int64      `json:"created"`
+	Tickets []Ticket   `json:"tickets"`
+	Repos   []WorkRepo `json:"repos"`
+	// Attachments are images added to the work, oldest first.
+	Attachments []Attachment `json:"attachments"`
+	// Links are the docs the work produced or uses: Claude artifacts, wiki
+	// pages, Google docs and other links, oldest first.
+	Links []Link `json:"links"`
+	// Error is the last problem refreshing the work's tickets or PRs.
+	Error string `json:"error,omitempty"`
+	// Approvals are the outward actions the work's agent asked for that
+	// wait for the user's yes or no.
+	Approvals []Approval `json:"approvals,omitempty"`
+}
+
+// Kinds of approval.
+const (
+	ApprovalTicket = "ticket_create"
+	ApprovalPR     = "pr_create"
+)
+
+// Approval is something a work's agent asked to do that other people will
+// see (a new ticket, a PR), held until the user says yes or no.
+type Approval struct {
+	ID      string `json:"id"`
+	Work    string `json:"work"`
+	Kind    string `json:"kind"`
+	Summary string `json:"summary"` // what will happen, in a line
+	Created int64  `json:"created"`
+}
+
+// Decision is the user's answer to an approval.
+type Decision struct {
+	Approve bool `json:"approve"`
+}
+
+// NewPR asks to open a pull request from the work's branch of a repo.
+type NewPR struct {
+	Repo  string `json:"repo"`
+	Title string `json:"title"`
+	Body  string `json:"body,omitempty"`
+	Draft bool   `json:"draft,omitempty"`
+}
+
+// OpenedPR is the pull request a NewPR opened.
+type OpenedPR struct {
+	Repo string `json:"repo"`
+	URL  string `json:"url"`
+}
+
+// Ticket is an issue linked to a work.
+type Ticket struct {
+	Key    string `json:"key"`
+	How    string `json:"how"` // created or linked
+	Title  string `json:"title,omitempty"`
+	Status string `json:"status,omitempty"`
+	URL    string `json:"url,omitempty"`
+}
+
+// How a ticket came to be linked.
+const (
+	TicketCreated = "created"
+	TicketLinked  = "linked"
+)
+
+// WorkRepo is a repo a work touches: a worktree of it inside the work's
+// folder, on the work's branch.
+type WorkRepo struct {
+	Name     string `json:"name"`
+	Path     string `json:"path"` // the repo's main checkout
+	Worktree string `json:"worktree"`
+	Branch   string `json:"branch"`
+	PRs      []PR   `json:"prs,omitempty"`
+}
+
+// PR is a pull request from a work's branch.
+type PR struct {
+	Number int    `json:"number"`
+	Title  string `json:"title"`
+	State  string `json:"state"` // OPEN, MERGED, CLOSED
+	Draft  bool   `json:"draft,omitempty"`
+	URL    string `json:"url"`
+	CI     string `json:"ci,omitempty"`     // passing, failing, pending, or empty
+	Review string `json:"review,omitempty"` // APPROVED, CHANGES_REQUESTED, REVIEW_REQUIRED
+}
+
+// Attachment is an image added to a work, kept in its folder.
+type Attachment struct {
+	N    int    `json:"n"`
+	Name string `json:"name"` // what the user called it
+	Path string `json:"path"` // relative to the work's folder, e.g. attachments/1-shot.png
+	Size int64  `json:"size"`
+}
+
+// Link is a doc a work produced or uses, shown beside its PRs.
+type Link struct {
+	N       int    `json:"n"`
+	URL     string `json:"url"`
+	Title   string `json:"title"`
+	Kind    string `json:"kind"`   // artifact, wiki, doc or link
+	Source  string `json:"source"` // auto, agent or user
+	Created int64  `json:"created"`
+	Updated int64  `json:"updated"`
+}
+
+// Kinds of link.
+const (
+	LinkArtifact = "artifact" // a Claude artifact
+	LinkWiki     = "wiki"     // a Confluence page
+	LinkDoc      = "doc"      // a Google doc, sheet or slides
+	LinkOther    = "link"     // anything else
+)
+
+// Where a link came from: seen in a tool call of the agent, added by the
+// agent with link_add, or added by the user.
+const (
+	SourceAuto  = "auto"
+	SourceAgent = "agent"
+	SourceUser  = "user"
+)
+
+// AddLink is the body of POST /works/{id}/links.
+type AddLink struct {
+	URL    string `json:"url"`
+	Title  string `json:"title,omitempty"`
+	Kind   string `json:"kind,omitempty"`   // empty: worked out from the URL
+	Source string `json:"source,omitempty"` // empty: user
+}
+
+// CreateWork is the body of POST /works. Keys in the summary are linked; with
+// none, JiraSpace (a Jira project key) gets a new ticket.
+type CreateWork struct {
+	Summary   string `json:"summary"`
+	JiraSpace string `json:"jira_space,omitempty"`
+	// Command runs in the work's folder; empty means claude.
+	Command string `json:"command,omitempty"`
+	// Hold makes the work without starting its agent, so images can be
+	// uploaded first and named in its first prompt. POST /works/{id}/start
+	// starts it.
+	Hold bool `json:"hold,omitempty"`
+}
+
+// Patch is the body of PATCH /works/{id}.
+type Patch struct {
+	Summary string `json:"summary"`
+}
+
+// AddRepo is the body of POST /works/{id}/repos.
+type AddRepo struct {
+	Repo string `json:"repo"`
+}
+
+// LinkTicket is the body of POST /works/{id}/tickets.
+type LinkTicket struct {
+	Key string `json:"key"`
+}
+
+// Event is one message on GET /events. The first message is a snapshot.
+type Event struct {
+	Type   string `json:"type"` // snapshot, created, updated, removed, status
+	Works  []Work `json:"works,omitempty"`
+	Work   *Work  `json:"work,omitempty"`
+	ID     string `json:"id,omitempty"`
+	Status string `json:"status,omitempty"`
+}
+
+// Resize is the text message a client sends on an attach stream.
+type Resize struct {
+	Type string `json:"type"` // "resize"
+	Cols int    `json:"cols"`
+	Rows int    `json:"rows"`
+}
+
+// Hook is what `lasagna hook` posts for one Claude Code hook event.
+type Hook struct {
+	Work    string         `json:"work"`
+	Event   string         `json:"event"`
+	Payload map[string]any `json:"payload,omitempty"`
+}
+
+// NewTicket is the body of POST /works/{id}/tickets/new: a ticket to create
+// in a Jira space (project) and link to the work.
+type NewTicket struct {
+	Space       string `json:"space"`
+	Summary     string `json:"summary"`
+	Description string `json:"description,omitempty"`
+	// Type is the issue type; empty means the work dir's default.
+	Type string `json:"type,omitempty"`
+}
+
+// Guard is what the PreToolUse guard hook asks the daemon about one tool
+// call of a work's agent.
+type Guard struct {
+	Work  string         `json:"work"`
+	Tool  string         `json:"tool"`
+	Input map[string]any `json:"input,omitempty"`
+	// Cwd is the agent's working directory when it made the call.
+	Cwd string `json:"cwd,omitempty"`
+}
+
+// GuardDecision is the daemon's answer. Deny with a reason, or nothing to
+// say (empty Decision), which leaves the call to Claude's own permissions.
+type GuardDecision struct {
+	Decision string `json:"decision,omitempty"` // "deny" or ""
+	Reason   string `json:"reason,omitempty"`
+}

@@ -1,0 +1,201 @@
+package work
+
+import (
+	"encoding/json"
+	"os"
+	"path/filepath"
+	"strings"
+	"testing"
+
+	"github.com/vaibhavkaul/lasagna/internal/api"
+)
+
+func TestKeysAndBranch(t *testing.T) {
+	if got := Keys("B2B-3720 and PLAT-12, again B2B-3720, not utf-8 or UTF-8"); strings.Join(got, ",") != "B2B-3720,PLAT-12,UTF-8" {
+		t.Fatalf("Keys = %v", got)
+	}
+	w := api.Work{ID: "w-1a2b", Summary: "B2B-3720 Speed up the tts-business login!"}
+	if got := Branch(w); got != "w-1a2b-b2b-3720-speed-up-the-tts-business-login" {
+		t.Fatalf("Branch without a ticket = %q", got)
+	}
+	w.Tickets = []api.Ticket{{Key: "B2B-3720"}}
+	if got := Branch(w); got != "B2B-3720-speed-up-the-tts-business-login" {
+		t.Fatalf("Branch with a ticket = %q", got)
+	}
+	if got := Slug(strings.Repeat("word ", 20), 40); len(got) > 40 || strings.HasSuffix(got, "-") {
+		t.Fatalf("Slug = %q", got)
+	}
+}
+
+// Pre-trust changes only its own entry, keeps every other byte, and is a
+// no-op the second time.
+func TestPreTrustKeepsTheRestOfTheFile(t *testing.T) {
+	path := filepath.Join(t.TempDir(), ".claude.json")
+	orig := `{
+  "numStartups": 12,
+  "projects": {
+    "/existing": {
+      "allowedTools": ["Bash(ls:*)"],
+      "hasTrustDialogAccepted": true
+    },
+    "/half": {"hasTrustDialogAccepted": false, "x": "a\"}b"}
+  },
+  "tail": [1, {"projects": {}}]
+}
+`
+	os.WriteFile(path, []byte(orig), 0o600)
+
+	if err := PreTrust(path, "/w/new"); err != nil {
+		t.Fatal(err)
+	}
+	if err := PreTrust(path, "/half"); err != nil {
+		t.Fatal(err)
+	}
+	got, _ := os.ReadFile(path)
+	var doc struct {
+		Projects map[string]map[string]any `json:"projects"`
+	}
+	if err := json.Unmarshal(got, &doc); err != nil {
+		t.Fatalf("not JSON any more: %v\n%s", err, got)
+	}
+	for _, p := range []string{"/w/new", "/half", "/existing"} {
+		if doc.Projects[p]["hasTrustDialogAccepted"] != true {
+			t.Fatalf("%s not trusted:\n%s", p, got)
+		}
+	}
+	want := strings.Replace(orig, `"projects": {`, `"projects": {"/w/new": {"hasTrustDialogAccepted": true},`, 1)
+	want = strings.Replace(want, `"hasTrustDialogAccepted": false`, `"hasTrustDialogAccepted": true`, 1)
+	if string(got) != want {
+		t.Fatalf("other bytes changed:\n%s\nwant:\n%s", got, want)
+	}
+	if st, _ := os.Stat(path); st.Mode().Perm() != 0o600 {
+		t.Fatalf("mode = %v", st.Mode().Perm())
+	}
+	if out, changed, _ := WithTrust(got, "/w/new"); changed || string(out) != string(got) {
+		t.Fatal("second pre-trust changed the file")
+	}
+}
+
+func TestPreTrustNewFile(t *testing.T) {
+	path := filepath.Join(t.TempDir(), ".claude.json")
+	if err := PreTrust(path, "/w/a"); err != nil {
+		t.Fatal(err)
+	}
+	b, _ := os.ReadFile(path)
+	if !strings.Contains(string(b), `"/w/a":{"hasTrustDialogAccepted":true}`) {
+		t.Fatalf("new file = %s", b)
+	}
+	if _, _, err := WithTrust([]byte("not json"), "/w/a"); err == nil {
+		t.Fatal("invalid JSON was rewritten")
+	}
+}
+
+func TestClaudeMD(t *testing.T) {
+	md := ClaudeMD(api.Work{ID: "w-1", Summary: "Fix login"})
+	for _, want := range []string{"Lasagna work w-1", "Fix login", "`work_get`", "`ticket_create`", "`ticket_link`", "`work_set_summary`", "`pr_create`", "asks the user in its work pane"} {
+		if !strings.Contains(md, want) {
+			t.Fatalf("CLAUDE.md lacks %q:\n%s", want, md)
+		}
+	}
+	if strings.Contains(md, "lasagna work ") {
+		t.Fatalf("CLAUDE.md still tells the agent to run lasagna work commands:\n%s", md)
+	}
+}
+
+func TestAttachmentsInFirstPrompt(t *testing.T) {
+	w := api.Work{ID: "w-1", Summary: "Login is cut off"}
+	if got := FirstPrompt(w); got != "Login is cut off\n\nUse the lasagna tools (work_get) to see this work's tickets and repos. Artifacts and wiki pages you publish for this work are recorded automatically; use link_add for anything else." {
+		t.Fatalf("FirstPrompt without images = %q", got)
+	}
+	w.Attachments = []api.Attachment{{N: 1, Path: "attachments/1-shot.png"}, {N: 2, Path: "attachments/2-more.png"}}
+	if got := FirstPrompt(w); !strings.Contains(got, "Screenshots attached for this work: attachments/1-shot.png, attachments/2-more.png. Read them first.") {
+		t.Fatalf("FirstPrompt = %q", got)
+	}
+}
+
+// Claude looks a folder up by its real path, so one reached through a
+// symlink is trusted under both names.
+func TestPreTrustSymlinkedFolder(t *testing.T) {
+	dir := t.TempDir()
+	real := filepath.Join(dir, "real")
+	if err := os.MkdirAll(filepath.Join(real, "w-1"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	link := filepath.Join(dir, "link")
+	if err := os.Symlink(real, link); err != nil {
+		t.Fatal(err)
+	}
+	conf := filepath.Join(dir, "claude.json")
+	if err := PreTrust(conf, filepath.Join(link, "w-1")); err != nil {
+		t.Fatal(err)
+	}
+	b, _ := os.ReadFile(conf)
+	compact := strings.Join(strings.Fields(string(b)), "")
+	resolved, _ := filepath.EvalSymlinks(filepath.Join(real, "w-1"))
+	for _, want := range []string{filepath.Join(link, "w-1"), resolved} {
+		if !strings.Contains(compact, `"`+want+`":{"hasTrustDialogAccepted":true}`) {
+			t.Fatalf("%s not trusted:\n%s", want, b)
+		}
+	}
+}
+
+// Uninstall removes only the entries under Lasagna's state dir, wherever
+// they sit among the others, and leaves every other byte alone.
+func TestUnTrustUnderRemovesOnlyLasagnasEntries(t *testing.T) {
+	dir := t.TempDir()
+	path := filepath.Join(dir, "claude.json")
+	home := "/u/.lasagna"
+	in := `{
+  "numStartups": 3,
+  "projects": {
+    "/u/.lasagna/work/w-1": {
+      "hasTrustDialogAccepted": true
+    },
+    "/u/code/app": {
+      "allowedTools": ["Bash"],
+      "hasTrustDialogAccepted": true
+    },
+    "/u/.lasagna": {
+      "hasTrustDialogAccepted": true
+    },
+    "/u/.lasagnaother": {
+      "hasTrustDialogAccepted": false
+    },
+    "/u/.lasagna/work/w-2": {
+      "hasTrustDialogAccepted": true
+    }
+  },
+  "theme": "dark"
+}
+`
+	if err := os.WriteFile(path, []byte(in), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	removed, err := UnTrustUnder(path, home)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(removed) != 3 {
+		t.Fatalf("removed = %v, want the three entries under %s", removed, home)
+	}
+	b, _ := os.ReadFile(path)
+	var got map[string]any
+	if err := json.Unmarshal(b, &got); err != nil {
+		t.Fatalf("result is not JSON: %v\n%s", err, b)
+	}
+	projects := got["projects"].(map[string]any)
+	if len(projects) != 2 || projects["/u/code/app"] == nil || projects["/u/.lasagnaother"] == nil {
+		t.Fatalf("projects left = %v, want /u/code/app and /u/.lasagnaother", projects)
+	}
+	// The kept entry's own bytes are untouched.
+	if !strings.Contains(string(b), `"/u/code/app": {
+      "allowedTools": ["Bash"],
+      "hasTrustDialogAccepted": true
+    }`) || !strings.Contains(string(b), `"theme": "dark"`) {
+		t.Fatalf("other bytes changed:\n%s", b)
+	}
+	// Nothing left to remove: the file is not written again.
+	if removed, err := UnTrustUnder(path, home); err != nil || len(removed) != 0 {
+		t.Fatalf("second run: removed %v, err %v", removed, err)
+	}
+}
