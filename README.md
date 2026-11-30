@@ -32,7 +32,9 @@ Its daemon trades the code for a node token, keeps both in its `~/.lasagna/confi
 - `lasagna node remove <name>` forgets one: its token stops working and it disconnects.
 - `lasagna join` on the second machine says whether it is connected; `lasagna join --leave` disconnects and forgets the main.
 
-Inviting serves the main on its Tailscale address (as `lasagna web on` does) for the joins and connections; that alone doesn't turn the web UI on there. The main keeps only a hash of each node's token. This is the first step: the main's UI will next show the second machine's works, then drive them and start new ones there.
+Inviting serves the main on its Tailscale address (as `lasagna web on` does) for the joins and connections; that alone doesn't turn the web UI on there. The main keeps only a hash of each node's token.
+
+**Its works on the main.** The main's rail and web UI list the second machine's works after its own, each marked `⇢ mini`, with their status kept live (the second machine sends its works when it connects and whenever they change). On the main they're named `mini:<id>`, so they never clash with its own. While the second machine is offline its works stay listed, greyed, as `○ offline`, as it last described them. For now they're read-only on the main: Enter on one shows its details (tickets, repos, PRs, docs) over the panes, and the web UI shows the same details with its terminal still to come. Driving them from the main, and starting new works there, come next. The second machine's own rail shows only its own works.
 
 ## Install
 

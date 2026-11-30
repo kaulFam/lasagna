@@ -145,8 +145,8 @@ func (s *Server) joinHandler(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	name := strings.TrimSpace(req.Name)
-	if name == "" || len(name) > 64 {
-		http.Error(w, "a node needs a name of up to 64 characters", http.StatusBadRequest)
+	if name == "" || len(name) > 64 || strings.ContainsAny(name, api.RemoteSep+"/ \t") {
+		http.Error(w, "a node needs a name of up to 64 characters, without spaces, : or /", http.StatusBadRequest)
 		return
 	}
 	if !s.takeInvite(req.Code) {
@@ -156,6 +156,7 @@ func (s *Server) joinHandler(w http.ResponseWriter, r *http.Request) {
 	if old, err := s.Store.FindNode(name); err == nil {
 		// The same machine joining again: its old token stops working.
 		s.dropConn(old.ID)
+		s.forgetNodeWorks(old.ID)
 	}
 	n := api.Node{ID: "n-" + randomHex(4), Name: name, Version: req.Version, Created: time.Now().Unix()}
 	token := randomHex(24)
@@ -211,6 +212,7 @@ func (s *Server) connectHandler(w http.ResponseWriter, r *http.Request) {
 	}
 	_ = s.Store.SeenNode(n.ID, "", time.Now().Unix())
 	s.nodesChanged()
+	go s.fetchNodeWorks(n)
 
 	defer func() {
 		h.mu.Lock()
@@ -221,6 +223,9 @@ func (s *Server) connectHandler(w http.ResponseWriter, r *http.Request) {
 		nc.failPending()
 		_ = s.Store.SeenNode(n.ID, "", time.Now().Unix())
 		_ = c.CloseNow()
+		if !replaced(h, n.ID, nc) {
+			s.nodeOffline(n.ID)
+		}
 		s.nodesChanged()
 	}()
 	ctx := r.Context()
@@ -260,7 +265,21 @@ func (s *Server) nodeEvent(n api.Node, nc *nodeConn, m api.NodeMsg) {
 		_ = s.Store.SeenNode(n.ID, info.Version, time.Now().Unix())
 		s.warnVersion(n.Name, info.Version)
 		s.nodesChanged()
+	case "works.changed":
+		var works []api.Work
+		if json.Unmarshal(m.Body, &works) == nil {
+			s.setNodeWorks(n, works)
+		}
 	}
+}
+
+// replaced reports whether a newer connection of the node took over from
+// nc, so its works are still live.
+func replaced(h *nodeHub, id string, nc *nodeConn) bool {
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	cur := h.conns[id]
+	return cur != nil && cur != nc
 }
 
 func (nc *nodeConn) failPending() {
@@ -365,6 +384,7 @@ func (s *Server) RemoveNode(idOrName string) error {
 		return err
 	}
 	s.dropConn(n.ID)
+	s.forgetNodeWorks(n.ID)
 	// The tailnet listener was only up for nodes: with none left, and the
 	// web UI off, it goes.
 	s.wmu.Lock()

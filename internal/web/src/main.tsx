@@ -58,6 +58,7 @@ function needsYou(w: Work) {
 
 // label and tone mirror the TUI rail's Label.
 function label(w: Work): string {
+  if (w.offline) return '○ offline';
   if (w.status !== 'needs_input' && readyToComplete(w)) return '✓ ready to complete';
   switch (w.status) {
     case 'working': return '✻ working';
@@ -72,6 +73,7 @@ function label(w: Work): string {
 }
 
 function tone(w: Work): string {
+  if (w.offline) return 'ended';
   if (w.status !== 'needs_input' && readyToComplete(w)) return 'done';
   switch (w.status) {
     case 'working': case 'starting': return 'working';
@@ -180,6 +182,7 @@ function Card({ w, sel, onPick }: { w: Work; sel: boolean; onPick: () => void })
         <span class={'s-' + t}>{label(w)}</span>
         {(w.tickets || []).map((k: any) => <span class="muted" key={k.key}>{k.key}</span>)}
         {prs.length > 0 && <span class="muted">{prs.length} PR{prs.length > 1 ? 's' : ''}</span>}
+        {w.node && <span class="node">⇢ {w.node}</span>}
       </div>
     </button>
   );
@@ -358,7 +361,9 @@ function WorkPane({ w, works, onPick, onResume, onDialog }: any) {
   const [summary, setSummary] = useState(w.summary);
   useEffect(() => { setEditing(false); setSummary(w.summary); }, [w.id, w.summary]);
   const id = enc(w.id);
-  const done = w.status === 'completed';
+  // Another machine's work is only shown here, as it last said.
+  const remote = !!w.node;
+  const done = w.status === 'completed' || remote;
   const save = async () => {
     try { await api('/works/' + id, { method: 'PATCH', body: { summary } }); setEditing(false); } catch (e) { fail(e); }
   };
@@ -393,6 +398,7 @@ function WorkPane({ w, works, onPick, onResume, onDialog }: any) {
         </div>
       )}
       <div class={'s-' + tone(w)}>{label(w)}</div>
+      {remote && <div class="muted small">On {w.node} · {w.offline ? 'offline, as it last said' : 'read-only, driving it from here comes next'}</div>}
       {w.error && <div class="s-needs small">{w.error}</div>}
 
       {(w.approvals || []).length > 0 && (
@@ -401,18 +407,19 @@ function WorkPane({ w, works, onPick, onResume, onDialog }: any) {
             <div class="approval" key={a.id}>
               <div>{a.summary}</div>
               {a.detail && <pre>{a.detail}</pre>}
-              <div class="row"><button class="primary" onClick={() => decide(a.id, true)}>Approve</button><button class="danger" onClick={() => decide(a.id, false)}>Decline</button></div>
+              {remote ? <div class="muted small">Answer it on {w.node} for now.</div>
+                : <div class="row"><button class="primary" onClick={() => decide(a.id, true)}>Approve</button><button class="danger" onClick={() => decide(a.id, false)}>Decline</button></div>}
             </div>
           ))}
         </section>
       )}
 
-      <div class="actions">
+      {!remote && <div class="actions">
         {w.status === 'queued' && <button class="primary" onClick={() => api('/works/' + id + '/start', { method: 'POST' }).catch(fail)}>Start</button>}
         {w.status === 'ended' && <button class="primary" onClick={onResume}>Resume</button>}
         {!done && <button onClick={() => onDialog({ kind: 'link', w })}>Add link</button>}
         {!done && <button onClick={complete}>Complete</button>}
-      </div>
+      </div>}
 
       <Section title="Tickets" show={(w.tickets || []).length > 0}>
         <ul>{w.tickets?.map((t: any) => (
@@ -436,7 +443,7 @@ function WorkPane({ w, works, onPick, onResume, onDialog }: any) {
           </li>
         ))}</ul>
       </Section>
-      <Section title="Attachments" show={(w.attachments || []).length > 0}>
+      <Section title="Attachments" show={!remote && (w.attachments || []).length > 0}>
         <div class="thumbs">{w.attachments?.map((a: any) => (
           <a key={a.n} href={'/works/' + id + '/attachments/' + a.n} target="_blank" rel="noopener" title={a.name}>
             <img src={'/works/' + id + '/attachments/' + a.n} alt={a.name} loading="lazy" />
@@ -658,6 +665,14 @@ function Main({ onLogout }: { onLogout: () => void }) {
               <button class="ghost" onClick={() => { setView('work'); setOld(null); }}>Back</button>
             </div>
             <History sel={old?.id} onPick={(x: Work) => { setOld(x); if (isPhone()) setTab('details'); }} />
+          </Fragment>
+        ) : w && w.node ? (
+          <Fragment>
+            <div class="term-head">
+              <button class="ghost menu" onClick={() => setDrawer(true)} aria-label="Show works">☰</button>
+              <span class="title grow">{w.summary || w.id}</span>
+            </div>
+            <div style="position:relative;flex:1"><div class="term-empty"><p>On {w.node}: its terminal here is coming soon.</p></div></div>
           </Fragment>
         ) : w ? (
           <Fragment>

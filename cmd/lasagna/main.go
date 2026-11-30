@@ -118,7 +118,7 @@ func main() {
 	case "rail":
 		err = rail.Run()
 	case "workpane":
-		err = workpane.Run()
+		err = workpane.Run(os.Args[2:]...)
 	case "dialog":
 		err = dialog.RunPopup(os.Args[2:])
 	case "mockrail":

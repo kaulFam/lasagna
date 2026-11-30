@@ -254,6 +254,9 @@ func (s *Server) remoteOnce(ctx context.Context, r setup.Remote) error {
 		return err
 	}
 	s.setRemote(true, "")
+	pctx, stop := context.WithCancel(ctx)
+	defer stop()
+	go s.pushWorks(pctx, c)
 	for {
 		var m api.NodeMsg
 		if err := wsjson.Read(ctx, c, &m); err != nil {
@@ -280,12 +283,26 @@ func (s *Server) remoteOnce(ctx context.Context, r setup.Remote) error {
 }
 
 // serveMain answers one request from the main.
-func (s *Server) serveMain(method string, _ json.RawMessage, name string) (any, error) {
+func (s *Server) serveMain(method string, body json.RawMessage, name string) (any, error) {
 	switch method {
 	case "ping":
 		return map[string]bool{"pong": true}, nil
 	case "info":
 		return s.nodeInfo(name), nil
+	case "works.list":
+		works, err := s.Works()
+		if works == nil {
+			works = []api.Work{}
+		}
+		return works, err
+	case "work.get":
+		var req struct {
+			ID string `json:"id"`
+		}
+		if err := json.Unmarshal(body, &req); err != nil {
+			return nil, err
+		}
+		return s.Get(req.ID)
 	}
 	return nil, fmt.Errorf("unknown method %s", method)
 }

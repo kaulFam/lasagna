@@ -61,7 +61,18 @@ type Work struct {
 	// Approvals are the outward actions the work's agent asked for that
 	// wait for the user's yes or no.
 	Approvals []Approval `json:"approvals,omitempty"`
+	// Node is the name of the joined machine a work runs on, set on the
+	// main for another machine's works (their ids are "<node>:<id>").
+	// Empty means this machine.
+	Node string `json:"node,omitempty"`
+	// Offline is set on another machine's work while that machine isn't
+	// connected: what's shown is what it last said.
+	Offline bool `json:"offline,omitempty"`
 }
+
+// RemoteSep joins a node's name and its work's id into the id the main
+// knows that work by.
+const RemoteSep = ":"
 
 // Kinds of approval.
 const (
