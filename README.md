@@ -4,6 +4,14 @@ One place to run many Claude Code agents across the repos in your work dir. Each
 
 It's a terminal UI on top of tmux, with a small daemon behind it. It runs on one machine today; several machines in one UI, remote boxes and a Mac app are next.
 
+## Web UI
+
+The daemon also serves the UI to a browser, at the address it listens on. `lasagna web` prints a sign-in link with a one-time code (it works once, for 10 minutes); the browser then stays signed in for 30 days, or until you sign out. You can also sign in with the token in `~/.lasagna/token`.
+
+To reach it from another device, run the daemon on an address that device can reach (`lasagna daemon --addr 100.x.y.z:7433`, or `LASAGNA_ADDR`), and pass that address to `lasagna web --url http://100.x.y.z:7433`.
+
+On a wide screen it shows the rail, the agent's terminal and the work pane side by side; on a tablet the rail is a drawer. On a phone it has three tabs: Works (with a count of works that need you), Agent and Details. The Agent tab has the terminal, a box to type a message into, and keys a phone keyboard lacks (Esc, Ctrl-C, arrows, Tab, Enter, 1/2/3, y/n). Fit resizes the agent's window to the phone while it is open there.
+
 ## Install
 
 From the folder that holds your repos:
