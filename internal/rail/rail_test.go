@@ -7,6 +7,7 @@ import (
 
 	"github.com/charmbracelet/lipgloss"
 	"github.com/charmbracelet/x/ansi"
+	"github.com/muesli/termenv"
 
 	"github.com/vaibhavkaul/lasagna/internal/api"
 )
@@ -108,6 +109,32 @@ func TestQueuedCard(t *testing.T) {
 	for _, want := range []string{"▷ queued", "from: Lock down Parameter"} {
 		if !strings.Contains(plain, want) {
 			t.Fatalf("%q missing:\n%s", want, plain)
+		}
+	}
+}
+
+// The work on screen is a filled card with a heavy border, the cursor on
+// another card has a white double border, and the rest are thin, even when
+// every card needs the user.
+func TestCardShowsWhichWorkIsOnScreen(t *testing.T) {
+	lipgloss.SetColorProfile(termenv.ANSI256)
+	t.Cleanup(func() { lipgloss.SetColorProfile(termenv.Ascii) })
+	w := api.Work{ID: "w-1", Summary: "Drive the security PRs to merge", Status: api.StatusNeedsInput, StatusDetail: "waiting for your reply"}
+	shown := Card(w, 34, true, true, "")
+	cursor := Card(w, 34, true, false, "")
+	other := Card(w, 34, false, false, "")
+	if !strings.HasPrefix(ansi.Strip(shown), "┏") || !strings.Contains(shown, "48;5;236") {
+		t.Fatalf("the work on screen isn't a filled card with a heavy border:\n%s", shown)
+	}
+	if !strings.HasPrefix(ansi.Strip(cursor), "╔") {
+		t.Fatalf("the cursor's card isn't double:\n%s", ansi.Strip(cursor))
+	}
+	if !strings.HasPrefix(ansi.Strip(other), "╭") || strings.Contains(other, "48;5;236") {
+		t.Fatalf("another card isn't thin and plain:\n%s", ansi.Strip(other))
+	}
+	for _, line := range strings.Split(shown, "\n") {
+		if lipgloss.Width(line) != 34 {
+			t.Fatalf("a line of the filled card is %d cells, want 34", lipgloss.Width(line))
 		}
 	}
 }

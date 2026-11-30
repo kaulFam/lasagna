@@ -377,8 +377,9 @@ func StatusLine(w api.Work, width int) string {
 }
 
 // Card is one work in the rail, width cells wide: up to five lines of its
-// summary, then its status. A work that needs the user gets a heavy border;
-// the selected card a double one; ▸ marks the work this session shows. A
+// summary, then its status. The border's colour is the work's status. The
+// work this session shows (current) is a filled card with a heavy border
+// and ▸; the cursor, when it's on another card, a white double border. A
 // work spun off from another names that one (parent, its summary).
 func Card(w api.Work, width int, selected, current bool, parent string) string {
 	inner := max(width-4, 4) // border and padding, two cells each side
@@ -396,9 +397,11 @@ func Card(w api.Work, width int, selected, current bool, parent string) string {
 		}
 		lines[summaryLines-1] = strings.TrimRight(string(last), " ") + "…"
 	}
-	text := lipgloss.NewStyle()
-	if selected {
-		text = text.Bold(true)
+	// The work on screen stands out by a filled card and a bright summary;
+	// the others step back to a softer one.
+	text := lipgloss.NewStyle().Foreground(lipgloss.Color("250"))
+	if current {
+		text = lipgloss.NewStyle().Bold(true).Foreground(lipgloss.Color("15"))
 	}
 	var b strings.Builder
 	for i, line := range lines {
@@ -419,16 +422,32 @@ func Card(w api.Work, width int, selected, current bool, parent string) string {
 		}
 	}
 	b.WriteString(line)
-	border := lipgloss.RoundedBorder()
+	// The border's colour is always the work's status, so every card still
+	// says at a glance who's waiting. Its weight says which card is which:
+	// heavy for the work on screen, white double for where the cursor is
+	// when that's another card, thin for the rest.
+	style := lipgloss.NewStyle().Border(lipgloss.RoundedBorder()).BorderForeground(statusColor(w.Status)).
+		Padding(0, 1).Width(inner + 2)
+	content := b.String()
 	switch {
-	case w.Status == api.StatusNeedsInput:
-		border = lipgloss.ThickBorder()
+	case current:
+		style = style.Border(lipgloss.ThickBorder()).Background(currentBg)
+		// Styled pieces inside end with a reset, which would cut holes in
+		// the tint; start the tint again after each one.
+		content = strings.ReplaceAll(content, ansiReset, ansiReset+currentBgSeq)
 	case selected:
-		border = lipgloss.DoubleBorder()
+		style = style.Border(lipgloss.DoubleBorder()).BorderForeground(lipgloss.Color("15"))
 	}
-	return lipgloss.NewStyle().Border(border).BorderForeground(statusColor(w.Status)).
-		Padding(0, 1).Width(inner + 2).Render(b.String())
+	return style.Render(content)
 }
+
+// The work on screen sits on this tint. currentBgSeq is the same colour as
+// a raw escape, to restart it after a styled piece of text ends.
+var (
+	currentBg    = lipgloss.Color("236")
+	currentBgSeq = "\x1b[48;5;236m"
+	ansiReset    = "\x1b[0m"
+)
 
 // Glyph is a work's status at a glance.
 func Glyph(status string) string {
