@@ -22,7 +22,12 @@ On a wide screen it shows the rail, the agent's terminal and the work pane side 
 
 Another Mac can run works for this one. The second machine connects to this one, the main, and not the other way round, so set it up first while you are at it:
 
-1. On the second machine: install Lasagna and run `lasagna setup` there, so its Claude, gh, Jira and repos all work on their own.
+1. On the second machine, install Lasagna and run setup there, so its Claude, gh, Jira and repos all work on their own:
+
+   ```sh
+   curl -fsSL https://raw.githubusercontent.com/vaibhavkaul/lasagna/main/install.sh | sh
+   lasagna setup
+   ```
 2. On the main: `lasagna node invite` prints a command with a one-time code (it works once, for 10 minutes), for example `lasagna join mac.tail1234.ts.net:7433 3f9a1c2b7d04`.
 3. On the second machine: run that command (`--name mini` names it; its host name otherwise).
 
@@ -41,6 +46,8 @@ Inviting serves the main on its Tailscale address (as `lasagna web on` does) for
 - **Start one there:** `n` on the main's rail has a `run on:` row (shown once a machine has joined). It picks this Mac unless you change it with ←/→; an offline machine is listed but can't be picked. The work is made on the second machine exactly as if you'd pressed `n` there: its folder, its agent and its tmux session all live there, pasted screenshots included. The web UI's New work has the same "Run on" choice, `lasagna work new ... --node mini` does it from a script, and an agent's `work_create` takes `node`.
 - **Drive one:** Enter or a click on its card opens it like a local work. The main makes a session of its own for it: its rail, the work pane, and in the middle `lasagna attach mini:<id>`, which streams the second machine's agent pane (what's on screen comes down, your keys go up, and the second machine sizes that pane to yours). The work pane works as usual: edit the summary, add images and links, remove links, answer approvals with y/n, and `x` to complete (the second machine checks for unsaved work). The web UI's terminal and input bar work the same way.
 - **When it drops:** the agent pane says `mini is offline, reconnecting…` and picks up again once the second machine is back. Closing or detaching on the main never stops the agent there. While it's offline its works stay listed, greyed, as `○ offline`, as it last described them, and Enter only shows those details.
+
+**Logins live on the second machine.** Its agents use that Mac's own Claude, gh and Jira logins, not the main's. When one runs out, type `/login` in the work's agent pane from the main (open the URL it shows on any device and paste the code back), or run `claude auth login` or `gh auth login` on that Mac. The second machine checks its Claude and gh logins when it connects and every 10 minutes: `lasagna node ls` names the one that ran out, the rail's `nodes 1/1 !` turns yellow, and `n` notes it when you pick that machine. A work started there still starts; its agent waits for the login.
 
 The second machine only does what's on its allow-list for the main: its works' API calls (read, create, start, resume, edit, links, images, approvals, complete, typing into the agent) and the terminal stream. It always runs Claude in works the main starts there; the main can't choose another command. A machine on an older version answers that it needs `lasagna update`.
 
