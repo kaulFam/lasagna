@@ -67,6 +67,9 @@ type Model struct {
 	// openURL opens a link in the browser or app for it; nil means the
 	// system's open command. Tests replace it.
 	openURL func(url string)
+	// popup is a pane opened over the others for one work: q or esc closes
+	// it.
+	popup bool
 }
 
 // link is something in the pane the cursor can rest on: what `o` opens, or
@@ -265,9 +268,15 @@ func (m Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 			return m.Update(tea.KeyMsg{Type: tea.KeyRunes, Runes: []rune("o")})
 		}
 	case tea.KeyMsg:
+		if m.popup && (msg.String() == "q" || msg.String() == "esc") {
+			return m, tea.Quit
+		}
 		w, ok := m.work()
 		if !ok {
 			return m, nil
+		}
+		if w.Node != "" {
+			return m.readOnly(w, msg), nil
 		}
 		ls := m.allLinks(w)
 		if m.confirmStart != "" {
@@ -354,6 +363,31 @@ func (m Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		}
 	}
 	return m, nil
+}
+
+// readOnly handles a key on another machine's work, which this pane only
+// shows: moving, and opening its web links (its files are on that machine).
+func (m Model) readOnly(w api.Work, msg tea.KeyMsg) Model {
+	ls := m.allLinks(w)
+	switch msg.String() {
+	case "j", "down":
+		if m.cursor < len(ls)-1 {
+			m.cursor++
+		}
+	case "k", "up":
+		if m.cursor > 0 {
+			m.cursor--
+		}
+	case "o", "enter":
+		if m.cursor < len(ls) && strings.HasPrefix(ls[m.cursor].url, "http") {
+			if m.openURL != nil {
+				m.openURL(ls[m.cursor].url)
+			} else {
+				open(ls[m.cursor].url)
+			}
+		}
+	}
+	return m
 }
 
 func (m Model) answer(approvalID string, approve bool) error {
@@ -478,6 +512,13 @@ func (m Model) render() rendered {
 	}
 	var b strings.Builder
 	b.WriteString(headStyle.Render("Work "+w.ID) + "\n")
+	if w.Node != "" {
+		where := "on " + w.Node + " · read-only, driving it from here comes next"
+		if w.Offline {
+			where = "on " + w.Node + " · offline, as it last said"
+		}
+		b.WriteString(dimStyle.Render(wrap(where, width)) + "\n")
+	}
 	b.WriteString(wrap(w.Summary, width) + "\n")
 	// The same colour and words as the work's card in the rail.
 	b.WriteString(rail.StatusLine(w, width) + "\n")
@@ -526,7 +567,11 @@ func (m Model) render() rendered {
 		for _, a := range w.Approvals {
 			b.WriteString(item("  ", a.Summary))
 		}
-		b.WriteString(waitStyle.Render("  y approve · n decline") + "\n")
+		if w.Node != "" {
+			b.WriteString(waitStyle.Render("  answer it on "+w.Node+" for now") + "\n")
+		} else {
+			b.WriteString(waitStyle.Render("  y approve · n decline") + "\n")
+		}
 	}
 
 	b.WriteString("\n" + sectStyle.Render("Tickets") + "\n")
@@ -607,7 +652,14 @@ func (m Model) render() rendered {
 	if m.err != "" {
 		b.WriteString("\n" + errStyle.Render(m.err) + "\n")
 	}
-	help := dimStyle.Render(wrap("j/k move · o open · e edit · a image · l link · d remove · x complete", width))
+	keys := "j/k move · o open · e edit · a image · l link · d remove · x complete"
+	if w.Node != "" {
+		keys = "j/k move · o open"
+	}
+	if m.popup {
+		keys += " · q close"
+	}
+	help := dimStyle.Render(wrap(keys, width))
 	text, win := fit(strings.TrimRight(b.String(), "\n"), help, m.height, selFrom, selTo)
 	return rendered{text: text, spans: spans, win: win}
 }
@@ -683,15 +735,20 @@ func fit(body, footer string, height, from, to int) (string, window) {
 	return strings.Join(shown, "\n") + "\n\n" + footer, window{start: start, room: room, body: len(lines)}
 }
 
-// Run runs the pane for $LASAGNA_WORK until it is killed with its pane.
-func Run() error {
+// Run runs the pane for $LASAGNA_WORK until it is killed with its pane, or
+// with a work's id, as a popup for that work that q closes.
+func Run(args ...string) error {
 	exe, err := os.Executable()
 	if err != nil {
 		return err
 	}
 	// The alternate screen redraws the pane in place. Drawn inline, a view
 	// taller than the pane left its old header lines behind on each update.
-	p := tea.NewProgram(Model{id: os.Getenv("LASAGNA_WORK"), exe: exe}, tea.WithAltScreen(), tea.WithMouseCellMotion())
+	m := Model{id: os.Getenv("LASAGNA_WORK"), exe: exe}
+	if len(args) > 0 {
+		m.id, m.popup = args[0], true
+	}
+	p := tea.NewProgram(m, tea.WithAltScreen(), tea.WithMouseCellMotion())
 	go rail.Follow(p, func(ev api.Event) tea.Msg { return eventMsg(ev) }, func(s string) tea.Msg { return errMsg(s) })
 	_, err = p.Run()
 	return err

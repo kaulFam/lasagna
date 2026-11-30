@@ -23,6 +23,7 @@ var (
 	currentStyle = lipgloss.NewStyle().Foreground(lipgloss.Color("10"))
 	dimStyle     = lipgloss.NewStyle().Foreground(lipgloss.Color("8"))
 	webStyle     = lipgloss.NewStyle().Foreground(lipgloss.Color("10"))
+	nodeStyle    = lipgloss.NewStyle().Foreground(lipgloss.Color("13"))
 )
 
 type eventMsg api.Event
@@ -40,9 +41,29 @@ type model struct {
 	latest string
 	// web is whether the web UI is served on the tailnet.
 	web bool
+	// nodes is "connected/total" for the machines joined to this one, or
+	// empty when none have.
+	nodes string
 	// open shows a work in this client: nil means start it if it's queued,
 	// then switch to its session. Tests replace it.
 	open func(api.Work) error
+	// popup opens a lasagna dialog over the panes; nil means Popup. Tests
+	// replace it.
+	popup func(height int, args ...string)
+}
+
+func (m model) pop(height int, args ...string) {
+	if m.popup != nil {
+		m.popup(height, args...)
+		return
+	}
+	Popup(m.exe, height, args...)
+}
+
+// elsewhere is what the rail says about a work on another machine, which
+// this one can only show for now.
+func elsewhere(w api.Work) string {
+	return "on " + w.Node + ", driving it from here comes next"
 }
 
 // tmuxHere talks to the server the rail's pane belongs to. TMUX stays set,
@@ -95,6 +116,9 @@ func (m model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		case "web":
 			m.web = api.Event(msg).Status == "on"
 			return m, nil
+		case "nodes":
+			m.nodes = api.Event(msg).Status
+			return m, nil
 		}
 		m.works = Apply(m.works, api.Event(msg))
 		if api.Event(msg).Type == "snapshot" {
@@ -142,22 +166,21 @@ func (m model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 			}
 		case "n":
 			Popup(m.exe, 20, "dialog", "new")
-		case "a":
-			if w, ok := m.selected(); ok {
-				Popup(m.exe, 13, "dialog", "attach", w.ID)
-			}
-		case "e":
-			if w, ok := m.selected(); ok {
-				Popup(m.exe, 14, "dialog", "edit", w.ID)
-			}
-		case "l":
-			if w, ok := m.selected(); ok {
-				Popup(m.exe, 14, "dialog", "link", w.ID)
-			}
-		case "x":
-			// Completing asks first, and says what it removes.
-			if w, ok := m.selected(); ok {
-				Popup(m.exe, 20, "dialog", "complete", w.ID)
+		case "a", "e", "l", "x":
+			w, ok := m.selected()
+			switch {
+			case !ok:
+			case w.Node != "":
+				m.err = elsewhere(w)
+			case msg.String() == "a":
+				m.pop(13, "dialog", "attach", w.ID)
+			case msg.String() == "e":
+				m.pop(14, "dialog", "edit", w.ID)
+			case msg.String() == "l":
+				m.pop(14, "dialog", "link", w.ID)
+			default:
+				// Completing asks first, and says what it removes.
+				m.pop(20, "dialog", "complete", w.ID)
 			}
 		case "h":
 			Popup(m.exe, 24, "dialog", "history")
@@ -178,6 +201,12 @@ func (m model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 // queued (a queued work has no session yet) and restarting its agent when
 // it ended.
 func (m model) show(w api.Work) model {
+	if w.Node != "" {
+		// Another machine's work: its details, read-only, over the panes.
+		m.err = elsewhere(w)
+		m.pop(30, "workpane", w.ID)
+		return m
+	}
 	open := m.open
 	if open == nil {
 		open = func(w api.Work) error {
@@ -281,6 +310,9 @@ func (m model) layout() frame {
 	head := headStyle.Render("🍝 lasagna")
 	if m.web {
 		head += "  " + webStyle.Render("web ●")
+	}
+	if m.nodes != "" {
+		head += "  " + dimStyle.Render("nodes "+m.nodes)
 	}
 	head += "\n"
 	if m.latest != "" {
@@ -431,6 +463,9 @@ func ReadyToComplete(w api.Work) bool {
 // the user: "✻ working", "? asks permission: Bash", "● done". A work whose
 // PRs are all merged or closed says so, unless it needs the user.
 func Label(w api.Work) string {
+	if w.Offline {
+		return "○ offline"
+	}
 	if w.Status != api.StatusNeedsInput && ReadyToComplete(w) {
 		return "✓ ready to complete"
 	}
@@ -468,6 +503,9 @@ func StatusLine(w api.Work, width int) string {
 	label := Label(w)
 	if width > 0 {
 		label = Truncate(label, width)
+	}
+	if w.Offline {
+		return dimStyle.Render(label)
 	}
 	if w.Status != api.StatusNeedsInput && ReadyToComplete(w) {
 		return statusStyle(api.StatusIdle).Render(label)
@@ -514,6 +552,16 @@ func Card(w api.Work, width int, selected, current bool, parent string) string {
 		b.WriteString(dimStyle.Render(Truncate("from: "+parent, inner)) + "\n")
 	}
 	line := StatusLine(w, inner)
+	if w.Node != "" {
+		// Another machine's work says whose it is.
+		badge := " ⇢ " + w.Node
+		if lipgloss.Width(line)+lipgloss.Width(badge) > inner {
+			b.WriteString(line + "\n")
+			line = ""
+			badge = Truncate(strings.TrimSpace(badge), inner)
+		}
+		line += nodeStyle.Render(badge)
+	}
 	if len(w.Tickets) > 0 && !strings.Contains(w.Summary, w.Tickets[0].Key) {
 		key := " " + w.Tickets[0].Key
 		if lipgloss.Width(line)+len(key) <= inner {
@@ -525,7 +573,11 @@ func Card(w api.Work, width int, selected, current bool, parent string) string {
 	// says at a glance who's waiting. Its weight says which card is which:
 	// heavy for the work on screen, white double for where the cursor is
 	// when that's another card, thin for the rest.
-	style := lipgloss.NewStyle().Border(lipgloss.RoundedBorder()).BorderForeground(statusColor(w.Status)).
+	border := statusColor(w.Status)
+	if w.Offline {
+		border = lipgloss.Color("8")
+	}
+	style := lipgloss.NewStyle().Border(lipgloss.RoundedBorder()).BorderForeground(border).
 		Padding(0, 1).Width(inner + 2)
 	content := b.String()
 	switch {
@@ -593,6 +645,9 @@ func Run() error {
 			}
 			if st, err := c.WebStatus(); err == nil && st.Listening != "" {
 				p.Send(eventMsg(api.Event{Type: "web", Status: "on"}))
+			}
+			if nodes, err := c.Nodes(); err == nil && len(nodes) > 0 {
+				p.Send(eventMsg(api.Event{Type: "nodes", Status: api.NodeCount(nodes)}))
 			}
 		}
 	}()

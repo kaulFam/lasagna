@@ -71,6 +71,12 @@ type Server struct {
 	// Tailnet finds this machine's Tailscale address; nil means
 	// FindTailnet. Tests replace it.
 	Tailnet func() (Tailnet, error)
+	// InviteTTL is how long a node invite code works; zero means ten
+	// minutes.
+	InviteTTL time.Duration
+	// ReconnectMin and ReconnectMax bound the wait between a joined node's
+	// tries to reach its main; zero means one and thirty seconds.
+	ReconnectMin, ReconnectMax time.Duration
 
 	// web is the web UI's listener on the tailnet, under wmu.
 	wmu sync.Mutex
@@ -143,6 +149,16 @@ func (s *Server) routes(guard func(http.HandlerFunc) http.HandlerFunc) http.Hand
 	mux.HandleFunc("GET /events", guard(s.eventsHandler))
 	mux.HandleFunc("GET /works/{id}/attach", guard(s.attachHandler))
 	mux.HandleFunc("GET /view/{id}", guard(s.viewHandler))
+	// Other machines join and connect with their own proof (an invite
+	// code, a node token), not the daemon's token.
+	mux.HandleFunc("POST /nodes/join", s.joinHandler)
+	mux.HandleFunc("GET /nodes/connect", s.connectHandler)
+	mux.HandleFunc("GET /nodes", guard(s.nodesHandler))
+	mux.HandleFunc("POST /nodes/invite", guard(s.inviteHandler))
+	mux.HandleFunc("DELETE /nodes/{id}", guard(s.removeNodeHandler))
+	mux.HandleFunc("GET /remote", guard(s.remoteHandler))
+	mux.HandleFunc("POST /remote", guard(s.joinMainHandler))
+	mux.HandleFunc("DELETE /remote", guard(s.leaveMainHandler))
 	mux.HandleFunc("POST /home", guard(func(w http.ResponseWriter, _ *http.Request) {
 		if err := s.EnsureHome(); err != nil {
 			http.Error(w, err.Error(), http.StatusInternalServerError)
@@ -1165,7 +1181,7 @@ func (s *Server) reap() {
 }
 
 func (s *Server) listHandler(w http.ResponseWriter, r *http.Request) {
-	works, err := s.Works()
+	works, err := s.AllWorks()
 	if r.URL.Query().Get("status") == api.StatusCompleted {
 		works, err = s.Store.Completed()
 	}
@@ -1177,6 +1193,15 @@ func (s *Server) listHandler(w http.ResponseWriter, r *http.Request) {
 }
 
 func (s *Server) getHandler(w http.ResponseWriter, r *http.Request) {
+	if id := r.PathValue("id"); isRemote(id) {
+		wk, ok := s.remoteWork(r.Context(), id)
+		if !ok {
+			http.Error(w, "no such work", http.StatusNotFound)
+			return
+		}
+		writeJSON(w, http.StatusOK, wk)
+		return
+	}
 	wk, err := s.Get(r.PathValue("id"))
 	reply(w, http.StatusOK, wk, err)
 }
@@ -1340,7 +1365,7 @@ func (s *Server) eventsHandler(w http.ResponseWriter, r *http.Request) {
 		s.mu.Unlock()
 	}()
 
-	works, err := s.Works()
+	works, err := s.AllWorks()
 	if err != nil {
 		return
 	}

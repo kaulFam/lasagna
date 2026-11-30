@@ -1,0 +1,457 @@
+package daemon
+
+import (
+	"context"
+	"crypto/sha256"
+	"crypto/subtle"
+	"encoding/hex"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"log"
+	"net"
+	"net/http"
+	"strings"
+	"sync"
+	"time"
+
+	"github.com/coder/websocket"
+	"github.com/coder/websocket/wsjson"
+
+	"github.com/vaibhavkaul/lasagna/internal/api"
+	"github.com/vaibhavkaul/lasagna/internal/store"
+)
+
+// A second machine joins this one, its main: `lasagna node invite` here
+// makes a one-time code, `lasagna join` there trades it for a node token,
+// and the node's daemon then keeps one WebSocket open to this daemon. The
+// node always dials out; this daemon never connects to it or needs its
+// address. Requests from here to the node, and events from the node, travel
+// on that connection as api.NodeMsg.
+
+// ErrNodeOffline means the node isn't connected.
+var ErrNodeOffline = errors.New("node is offline")
+
+// inviteTTL is how long an invite code works.
+const inviteTTL = 10 * time.Minute
+
+// nodeHub is the main side: the invite codes not used yet and the nodes
+// connected now, under mu.
+type nodeHub struct {
+	mu      sync.Mutex
+	invites map[string]time.Time
+	conns   map[string]*nodeConn
+}
+
+// nodeConn is one connected node.
+type nodeConn struct {
+	id      string
+	c       *websocket.Conn
+	version string
+	mu      sync.Mutex
+	seq     int
+	pending map[string]chan api.NodeMsg
+}
+
+var nodeHubs sync.Map // *Server -> *nodeHub
+
+func (s *Server) hub() *nodeHub {
+	v, _ := nodeHubs.LoadOrStore(s, &nodeHub{invites: map[string]time.Time{}, conns: map[string]*nodeConn{}})
+	return v.(*nodeHub)
+}
+
+func (s *Server) inviteTTL() time.Duration {
+	if s.InviteTTL > 0 {
+		return s.InviteTTL
+	}
+	return inviteTTL
+}
+
+func hashToken(t string) string {
+	h := sha256.Sum256([]byte(t))
+	return hex.EncodeToString(h[:])
+}
+
+// nodesWant reports whether the tailnet listener must stay up for nodes:
+// some have joined, or an invite is waiting to be used.
+func (s *Server) nodesWant() bool {
+	h := s.hub()
+	h.mu.Lock()
+	now := time.Now()
+	for code, exp := range h.invites {
+		if now.After(exp) {
+			delete(h.invites, code)
+		}
+	}
+	waiting := len(h.invites) > 0
+	h.mu.Unlock()
+	if waiting {
+		return true
+	}
+	if s.Store == nil {
+		return false
+	}
+	nodes, err := s.Store.Nodes()
+	return err == nil && len(nodes) > 0
+}
+
+// Invite makes a one-time code another machine joins with. It serves this
+// daemon on the tailnet so the node can reach it; without Tailscale the
+// address is this daemon's own, which only works from this machine.
+func (s *Server) Invite() (api.NodeInvite, error) {
+	code := randomHex(6)
+	exp := time.Now().Add(s.inviteTTL())
+	h := s.hub()
+	h.mu.Lock()
+	h.invites[code] = exp
+	h.mu.Unlock()
+
+	inv := api.NodeInvite{Code: code, Expires: exp.Unix()}
+	s.wmu.Lock()
+	err := s.startWebLocked()
+	if err == nil {
+		_, port, _ := net.SplitHostPort(s.web.addr)
+		inv.Main = net.JoinHostPort(s.web.host, port)
+	}
+	s.wmu.Unlock()
+	if err != nil {
+		inv.Main = s.mainAddr()
+		inv.Warning = fmt.Sprintf("%v; this address only works from this machine", err)
+	}
+	inv.Command = "lasagna join " + inv.Main + " " + code
+	return inv, nil
+}
+
+// takeInvite uses up an invite code.
+func (s *Server) takeInvite(code string) bool {
+	h := s.hub()
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	for c, exp := range h.invites {
+		if subtle.ConstantTimeCompare([]byte(c), []byte(code)) == 1 {
+			delete(h.invites, c)
+			return time.Now().Before(exp)
+		}
+	}
+	return false
+}
+
+// joinHandler is POST /nodes/join: a node trades an invite code for its id
+// and token. It needs no other sign-in: the code is the proof.
+func (s *Server) joinHandler(w http.ResponseWriter, r *http.Request) {
+	var req api.NodeJoin
+	if err := json.NewDecoder(http.MaxBytesReader(w, r.Body, 1<<16)).Decode(&req); err != nil {
+		http.Error(w, err.Error(), http.StatusBadRequest)
+		return
+	}
+	name := strings.TrimSpace(req.Name)
+	if name == "" || len(name) > 64 || strings.ContainsAny(name, api.RemoteSep+"/ \t") {
+		http.Error(w, "a node needs a name of up to 64 characters, without spaces, : or /", http.StatusBadRequest)
+		return
+	}
+	if !s.takeInvite(req.Code) {
+		http.Error(w, "that invite code is wrong, used or expired: run `lasagna node invite` on the main machine for a new one", http.StatusForbidden)
+		return
+	}
+	if old, err := s.Store.FindNode(name); err == nil {
+		// The same machine joining again: its old token stops working.
+		s.dropConn(old.ID)
+		s.forgetNodeWorks(old.ID)
+	}
+	n := api.Node{ID: "n-" + randomHex(4), Name: name, Version: req.Version, Created: time.Now().Unix()}
+	token := randomHex(24)
+	if err := s.Store.AddNode(n, hashToken(token)); err != nil {
+		http.Error(w, err.Error(), http.StatusInternalServerError)
+		return
+	}
+	s.warnVersion(n.Name, req.Version)
+	s.nodesChanged()
+	writeJSON(w, http.StatusOK, api.NodeJoined{NodeID: n.ID, Token: token})
+}
+
+func (s *Server) warnVersion(name, v string) {
+	if w := s.versionWarning(v); w != "" {
+		log.Printf("node %s: %s", name, w)
+	}
+}
+
+func (s *Server) versionWarning(v string) string {
+	if v == "" || s.Version == "" || v == s.Version {
+		return ""
+	}
+	return fmt.Sprintf("runs %s, this machine %s", v, s.Version)
+}
+
+// connectHandler is GET /nodes/connect: a node's lasting connection,
+// signed in with its node token.
+func (s *Server) connectHandler(w http.ResponseWriter, r *http.Request) {
+	tok := strings.TrimPrefix(r.Header.Get("Authorization"), "Bearer ")
+	if tok == "" {
+		http.Error(w, "unauthorized", http.StatusUnauthorized)
+		return
+	}
+	n, err := s.Store.NodeByToken(hashToken(tok))
+	if err != nil {
+		http.Error(w, "unauthorized", http.StatusUnauthorized)
+		return
+	}
+	c, err := websocket.Accept(w, r, nil)
+	if err != nil {
+		return
+	}
+	c.SetReadLimit(16 << 20)
+	nc := &nodeConn{id: n.ID, c: c, version: n.Version, pending: map[string]chan api.NodeMsg{}}
+	h := s.hub()
+	h.mu.Lock()
+	old := h.conns[n.ID]
+	h.conns[n.ID] = nc
+	h.mu.Unlock()
+	if old != nil {
+		// A node that reconnected before its old connection timed out.
+		go old.c.Close(websocket.StatusGoingAway, "replaced by a newer connection")
+	}
+	_ = s.Store.SeenNode(n.ID, "", time.Now().Unix())
+	s.nodesChanged()
+	go s.fetchNodeWorks(n)
+
+	defer func() {
+		h.mu.Lock()
+		if h.conns[n.ID] == nc {
+			delete(h.conns, n.ID)
+		}
+		h.mu.Unlock()
+		nc.failPending()
+		_ = s.Store.SeenNode(n.ID, "", time.Now().Unix())
+		_ = c.CloseNow()
+		if !replaced(h, n.ID, nc) {
+			s.nodeOffline(n.ID)
+		}
+		s.nodesChanged()
+	}()
+	ctx := r.Context()
+	for {
+		var m api.NodeMsg
+		if err := wsjson.Read(ctx, c, &m); err != nil {
+			return
+		}
+		switch m.Type {
+		case "res":
+			nc.mu.Lock()
+			ch := nc.pending[m.ID]
+			delete(nc.pending, m.ID)
+			nc.mu.Unlock()
+			if ch != nil {
+				ch <- m
+			}
+		case "event":
+			s.nodeEvent(n, nc, m)
+		case "req":
+			_ = wsjson.Write(ctx, c, api.NodeMsg{ID: m.ID, Type: "res", Error: "unknown method " + m.Method})
+		}
+	}
+}
+
+// nodeEvent handles what a node tells this daemon unasked.
+func (s *Server) nodeEvent(n api.Node, nc *nodeConn, m api.NodeMsg) {
+	switch m.Method {
+	case "hello":
+		var info api.NodeInfo
+		if json.Unmarshal(m.Body, &info) != nil {
+			return
+		}
+		nc.mu.Lock()
+		nc.version = info.Version
+		nc.mu.Unlock()
+		_ = s.Store.SeenNode(n.ID, info.Version, time.Now().Unix())
+		s.warnVersion(n.Name, info.Version)
+		s.nodesChanged()
+	case "works.changed":
+		var works []api.Work
+		if json.Unmarshal(m.Body, &works) == nil {
+			s.setNodeWorks(n, works)
+		}
+	}
+}
+
+// replaced reports whether a newer connection of the node took over from
+// nc, so its works are still live.
+func replaced(h *nodeHub, id string, nc *nodeConn) bool {
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	cur := h.conns[id]
+	return cur != nil && cur != nc
+}
+
+func (nc *nodeConn) failPending() {
+	nc.mu.Lock()
+	defer nc.mu.Unlock()
+	for id, ch := range nc.pending {
+		ch <- api.NodeMsg{ID: id, Type: "res", Error: ErrNodeOffline.Error()}
+		delete(nc.pending, id)
+	}
+}
+
+// Call sends a request to a connected node and waits for its answer.
+func (s *Server) Call(ctx context.Context, nodeID, method string, body any) (json.RawMessage, error) {
+	h := s.hub()
+	h.mu.Lock()
+	nc := h.conns[nodeID]
+	h.mu.Unlock()
+	if nc == nil {
+		return nil, ErrNodeOffline
+	}
+	var raw json.RawMessage
+	if body != nil {
+		b, err := json.Marshal(body)
+		if err != nil {
+			return nil, err
+		}
+		raw = b
+	}
+	ch := make(chan api.NodeMsg, 1)
+	nc.mu.Lock()
+	nc.seq++
+	id := fmt.Sprint(nc.seq)
+	nc.pending[id] = ch
+	nc.mu.Unlock()
+	if err := wsjson.Write(ctx, nc.c, api.NodeMsg{ID: id, Type: "req", Method: method, Body: raw}); err != nil {
+		nc.mu.Lock()
+		delete(nc.pending, id)
+		nc.mu.Unlock()
+		return nil, ErrNodeOffline
+	}
+	select {
+	case m := <-ch:
+		if m.Error != "" {
+			if m.Error == ErrNodeOffline.Error() {
+				return nil, ErrNodeOffline
+			}
+			return nil, errors.New(m.Error)
+		}
+		return m.Body, nil
+	case <-ctx.Done():
+		nc.mu.Lock()
+		delete(nc.pending, id)
+		nc.mu.Unlock()
+		return nil, ctx.Err()
+	}
+}
+
+// dropConn closes a node's connection, if it has one.
+func (s *Server) dropConn(id string) {
+	h := s.hub()
+	h.mu.Lock()
+	nc := h.conns[id]
+	delete(h.conns, id)
+	h.mu.Unlock()
+	if nc != nil {
+		_ = nc.c.Close(websocket.StatusPolicyViolation, "this node was removed")
+		nc.failPending()
+	}
+}
+
+// Nodes lists the joined nodes and which are connected.
+func (s *Server) Nodes() ([]api.Node, error) {
+	nodes, err := s.Store.Nodes()
+	if err != nil {
+		return nil, err
+	}
+	h := s.hub()
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	for i := range nodes {
+		if nc := h.conns[nodes[i].ID]; nc != nil {
+			nodes[i].Connected = true
+			nc.mu.Lock()
+			if nc.version != "" {
+				nodes[i].Version = nc.version
+			}
+			nc.mu.Unlock()
+		}
+		nodes[i].Warning = s.versionWarning(nodes[i].Version)
+	}
+	return nodes, nil
+}
+
+// RemoveNode forgets a node by id or name: its token stops working and its
+// connection closes.
+func (s *Server) RemoveNode(idOrName string) error {
+	n, err := s.Store.FindNode(idOrName)
+	if err != nil {
+		return err
+	}
+	if err := s.Store.DeleteNode(n.ID); err != nil {
+		return err
+	}
+	s.dropConn(n.ID)
+	s.forgetNodeWorks(n.ID)
+	// The tailnet listener was only up for nodes: with none left, and the
+	// web UI off, it goes.
+	s.wmu.Lock()
+	if !s.web.enabled && !s.nodesWant() {
+		s.stopWebLocked()
+	}
+	s.wmu.Unlock()
+	s.nodesChanged()
+	return nil
+}
+
+// nodesChanged tells the rails how many nodes are connected, as
+// "connected/total".
+func (s *Server) nodesChanged() {
+	nodes, err := s.Nodes()
+	if err != nil {
+		return
+	}
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.broadcast(api.Event{Type: "nodes", Status: api.NodeCount(nodes)})
+}
+
+func (s *Server) nodesHandler(w http.ResponseWriter, _ *http.Request) {
+	nodes, err := s.Nodes()
+	if err != nil {
+		http.Error(w, err.Error(), http.StatusInternalServerError)
+		return
+	}
+	if nodes == nil {
+		nodes = []api.Node{}
+	}
+	writeJSON(w, http.StatusOK, nodes)
+}
+
+func (s *Server) inviteHandler(w http.ResponseWriter, _ *http.Request) {
+	inv, err := s.Invite()
+	if err != nil {
+		http.Error(w, err.Error(), http.StatusInternalServerError)
+		return
+	}
+	writeJSON(w, http.StatusOK, inv)
+}
+
+func (s *Server) removeNodeHandler(w http.ResponseWriter, r *http.Request) {
+	err := s.RemoveNode(r.PathValue("id"))
+	if errors.Is(err, store.ErrNoNode) {
+		http.Error(w, err.Error(), http.StatusNotFound)
+		return
+	}
+	if err != nil {
+		http.Error(w, err.Error(), http.StatusInternalServerError)
+		return
+	}
+	w.WriteHeader(http.StatusNoContent)
+}
+
+// CloseNodes closes every node's connection, for a daemon shutting down:
+// the nodes keep trying until it is back.
+func (s *Server) CloseNodes() {
+	h := s.hub()
+	h.mu.Lock()
+	conns := h.conns
+	h.conns = map[string]*nodeConn{}
+	h.mu.Unlock()
+	for _, nc := range conns {
+		_ = nc.c.Close(websocket.StatusGoingAway, "the main daemon is stopping")
+		nc.failPending()
+	}
+}

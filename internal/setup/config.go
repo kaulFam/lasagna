@@ -25,6 +25,8 @@ type Config struct {
 	Mouse *bool `yaml:"mouse,omitempty"`
 	// Web is the web UI on this machine's Tailscale address.
 	Web Web `yaml:"web,omitempty"`
+	// Remote is the main machine this one joined, if any.
+	Remote Remote `yaml:"remote,omitempty"`
 }
 
 // Web says whether the daemon serves the web UI on the tailnet, and on
@@ -92,4 +94,13 @@ func Save(home string, c Config) error {
 		return err
 	}
 	return os.WriteFile(ConfigPath(home), append([]byte("# Written by `lasagna setup`. Run it again to refresh the repo list.\n"), b...), 0o600)
+}
+
+// Remote is the main machine this one joined with `lasagna join`. Its daemon
+// keeps a connection open to the main's. Empty means it joined none.
+type Remote struct {
+	Main   string `yaml:"main,omitempty"`
+	NodeID string `yaml:"node_id,omitempty"`
+	Name   string `yaml:"name,omitempty"`
+	Token  string `yaml:"token,omitempty"`
 }

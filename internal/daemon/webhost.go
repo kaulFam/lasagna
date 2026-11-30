@@ -149,7 +149,9 @@ func (s *Server) webStatusLocked() api.WebStatus {
 		h = "127.0.0.1"
 	}
 	st := api.WebStatus{Enabled: s.web.enabled, URLLocal: s.link(h, p), Error: s.web.err}
-	if s.web.srv != nil {
+	// The listener may be up for joined nodes only; the web UI is served on
+	// it only when it is on.
+	if s.web.srv != nil && s.web.enabled {
 		st.Listening = s.web.addr
 		_, port, _ := net.SplitHostPort(s.web.addr)
 		st.URLTailnet = s.link(s.web.host, port)
@@ -165,7 +167,7 @@ func (s *Server) SetWeb(on bool) (api.WebStatus, error) {
 	var err error
 	if on {
 		err = s.startWebLocked()
-	} else {
+	} else if !s.nodesWant() {
 		s.stopWebLocked()
 	}
 	if err == nil {
@@ -179,16 +181,16 @@ func (s *Server) SetWeb(on bool) (api.WebStatus, error) {
 	return st, err
 }
 
-// RestoreWeb starts the web UI on the tailnet when the config says it was
-// on. Without a Tailscale address yet, it keeps looking until one appears
-// or the web UI is turned off.
+// RestoreWeb starts the tailnet listener when the config says the web UI
+// was on, or when other machines have joined this one. Without a Tailscale
+// address yet, it keeps looking until one appears or neither is wanted.
 func (s *Server) RestoreWeb(ctx context.Context) {
-	cfg, err := setup.Load(s.StateDir)
-	if err != nil || !cfg.Web.Enabled {
+	cfg, _ := setup.Load(s.StateDir)
+	if !cfg.Web.Enabled && !s.nodesWant() {
 		return
 	}
 	s.wmu.Lock()
-	s.web.enabled = true
+	s.web.enabled = cfg.Web.Enabled
 	if err := s.startWebLocked(); err != nil {
 		s.web.err = err.Error()
 		s.web.retrying = true
@@ -209,7 +211,7 @@ func (s *Server) retryWeb(ctx context.Context) {
 		case <-t.C:
 		}
 		s.wmu.Lock()
-		if !s.web.enabled || s.web.srv != nil {
+		if !(s.web.enabled || s.nodesWant()) || s.web.srv != nil {
 			s.web.retrying = false
 			s.wmu.Unlock()
 			return
@@ -264,10 +266,30 @@ func (s *Server) startWebLocked() error {
 	if err != nil {
 		return fmt.Errorf("serving on %s: %w", t.IP, err)
 	}
-	srv := &http.Server{Handler: s.Handler(), ReadHeaderTimeout: 10 * time.Second}
+	srv := &http.Server{Handler: s.tailnetHandler(), ReadHeaderTimeout: 10 * time.Second}
 	go func() { _ = srv.Serve(ln) }()
 	s.web.srv, s.web.addr, s.web.host = srv, ln.Addr().String(), t.Host()
 	return nil
+}
+
+// tailnetHandler is what the tailnet listener serves: the joined nodes'
+// routes always, and everything else only while the web UI is on.
+func (s *Server) tailnetHandler() http.Handler {
+	all := s.Handler()
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path == "/nodes/join" || r.URL.Path == "/nodes/connect" {
+			all.ServeHTTP(w, r)
+			return
+		}
+		s.wmu.Lock()
+		on := s.web.enabled
+		s.wmu.Unlock()
+		if !on {
+			http.Error(w, "the web UI is off on this machine (`lasagna web on`)", http.StatusNotFound)
+			return
+		}
+		all.ServeHTTP(w, r)
+	})
 }
 
 func (s *Server) stopWebLocked() {

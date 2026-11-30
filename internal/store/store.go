@@ -88,6 +88,14 @@ CREATE TABLE IF NOT EXISTS work_prs (
 	review  TEXT NOT NULL DEFAULT '',
 	seq     INTEGER NOT NULL,
 	PRIMARY KEY (work_id, url)
+);
+CREATE TABLE IF NOT EXISTS nodes (
+	id         TEXT PRIMARY KEY,
+	name       TEXT NOT NULL UNIQUE,
+	token_hash TEXT NOT NULL UNIQUE,
+	version    TEXT NOT NULL DEFAULT '',
+	last_seen  INTEGER NOT NULL DEFAULT 0,
+	created_at INTEGER NOT NULL
 );`
 
 // Open opens (and if needed creates) the database at path.
@@ -571,6 +579,84 @@ func (s *Store) RewritePrefix(from, to string) error {
 		if _, err := s.db.Exec(q, to, n, len(from), from); err != nil {
 			return err
 		}
+	}
+	return nil
+}
+
+// ErrNoNode means no node has that id, name or token.
+var ErrNoNode = errors.New("no such node")
+
+// AddNode keeps a joined node with its token's hash (never the token). A
+// node of the same name is replaced: it is the same machine joining again.
+func (s *Store) AddNode(n api.Node, tokenHash string) error {
+	tx, err := s.db.Begin()
+	if err != nil {
+		return err
+	}
+	defer tx.Rollback()
+	if _, err := tx.Exec(`DELETE FROM nodes WHERE name = ?`, n.Name); err != nil {
+		return err
+	}
+	if _, err := tx.Exec(`INSERT INTO nodes (id, name, token_hash, version, last_seen, created_at) VALUES (?, ?, ?, ?, ?, ?)`,
+		n.ID, n.Name, tokenHash, n.Version, n.LastSeen, n.Created); err != nil {
+		return err
+	}
+	return tx.Commit()
+}
+
+const nodeCols = `id, name, version, last_seen, created_at`
+
+func scanNode(row interface{ Scan(...any) error }) (api.Node, error) {
+	var n api.Node
+	err := row.Scan(&n.ID, &n.Name, &n.Version, &n.LastSeen, &n.Created)
+	if errors.Is(err, sql.ErrNoRows) {
+		return n, ErrNoNode
+	}
+	return n, err
+}
+
+// Nodes lists the joined nodes by name.
+func (s *Store) Nodes() ([]api.Node, error) {
+	rows, err := s.db.Query(`SELECT ` + nodeCols + ` FROM nodes ORDER BY name`)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var out []api.Node
+	for rows.Next() {
+		n, err := scanNode(rows)
+		if err != nil {
+			return nil, err
+		}
+		out = append(out, n)
+	}
+	return out, rows.Err()
+}
+
+// NodeByToken finds the node whose token hashes to tokenHash.
+func (s *Store) NodeByToken(tokenHash string) (api.Node, error) {
+	return scanNode(s.db.QueryRow(`SELECT `+nodeCols+` FROM nodes WHERE token_hash = ?`, tokenHash))
+}
+
+// FindNode finds a node by id or name.
+func (s *Store) FindNode(idOrName string) (api.Node, error) {
+	return scanNode(s.db.QueryRow(`SELECT `+nodeCols+` FROM nodes WHERE id = ? OR name = ?`, idOrName, idOrName))
+}
+
+// SeenNode records a node's version and when it was last connected.
+func (s *Store) SeenNode(id, version string, at int64) error {
+	_, err := s.db.Exec(`UPDATE nodes SET version = CASE WHEN ? = '' THEN version ELSE ? END, last_seen = ? WHERE id = ?`, version, version, at, id)
+	return err
+}
+
+// DeleteNode forgets a node, which revokes its token.
+func (s *Store) DeleteNode(id string) error {
+	res, err := s.db.Exec(`DELETE FROM nodes WHERE id = ?`, id)
+	if err != nil {
+		return err
+	}
+	if n, _ := res.RowsAffected(); n == 0 {
+		return ErrNoNode
 	}
 	return nil
 }

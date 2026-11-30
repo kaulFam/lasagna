@@ -18,6 +18,24 @@ Without Tailscale the web UI still works on the machine itself, at `http://127.0
 
 On a wide screen it shows the rail, the agent's terminal and the work pane side by side; on a tablet the rail is a drawer. On a phone it has three tabs: Works (with a count of works that need you), Agent and Details. The Agent tab has the terminal, a box to type a message into, and keys a phone keyboard lacks (Esc, Ctrl-C, arrows, Tab, Enter, 1/2/3, y/n). Fit resizes the agent's window to the phone while it is open there.
 
+## Second machine
+
+Another Mac can run works for this one. The second machine connects to this one, the main, and not the other way round, so set it up first while you are at it:
+
+1. On the second machine: install Lasagna and run `lasagna setup` there, so its Claude, gh, Jira and repos all work on their own.
+2. On the main: `lasagna node invite` prints a command with a one-time code (it works once, for 10 minutes), for example `lasagna join mac.tail1234.ts.net:7433 3f9a1c2b7d04`.
+3. On the second machine: run that command (`--name mini` names it; its host name otherwise).
+
+Its daemon trades the code for a node token, keeps both in its `~/.lasagna/config.yaml` (`remote:`), and from then on keeps one connection open to the main, trying again (from 1 up to every 30 seconds) whenever it drops, and again when either daemon restarts. The main never connects to it and doesn't need its address. The second machine works on its own whether or not the main is up.
+
+- `lasagna node ls` on the main lists the machines, connected or offline, with their version and when they were last seen; a version different from the main's is flagged. The rail's header shows `nodes 1/1` (connected/total).
+- `lasagna node remove <name>` forgets one: its token stops working and it disconnects.
+- `lasagna join` on the second machine says whether it is connected; `lasagna join --leave` disconnects and forgets the main.
+
+Inviting serves the main on its Tailscale address (as `lasagna web on` does) for the joins and connections; that alone doesn't turn the web UI on there. The main keeps only a hash of each node's token.
+
+**Its works on the main.** The main's rail and web UI list the second machine's works after its own, each marked `⇢ mini`, with their status kept live (the second machine sends its works when it connects and whenever they change). On the main they're named `mini:<id>`, so they never clash with its own. While the second machine is offline its works stay listed, greyed, as `○ offline`, as it last described them. For now they're read-only on the main: Enter on one shows its details (tickets, repos, PRs, docs) over the panes, and the web UI shows the same details with its terminal still to come. Driving them from the main, and starting new works there, come next. The second machine's own rail shows only its own works.
+
 ## Install
 
 From the folder that holds your repos:
@@ -188,7 +206,7 @@ Each work's Claude starts in its own folder, with:
 - **An API** (HTTP, plus a WebSocket for live events and for streaming a work's terminal) is what the UI and the CLI use, and what remote UIs and other agents will use.
 - **Claude Code hooks** report each agent's status to the daemon, and **`lasagna mcp`** serves the tools above. Both are passed per agent with `--settings` and `--mcp-config`.
 
-Next: one UI over several machines, works on remote boxes, and a Mac app on the same API.
+Next: the main's UI showing and driving a second machine's works (see Second machine), and a Mac app on the same API.
 
 For scripts and other agents, `lasagna work new|list|show|summary|link-ticket|attach|complete` drive the same API (`lasagna --help`).
 
