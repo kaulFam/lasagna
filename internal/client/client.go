@@ -184,6 +184,12 @@ func (c *Client) DeleteLink(id string, n int) (api.Work, error) {
 }
 
 // Start starts the agent of a work made with Hold.
+// Resume restarts the agent of a work whose agent ended.
+func (c *Client) Resume(id string) (api.Work, error) {
+	var w api.Work
+	return w, c.do("POST", "/works/"+url.PathEscape(id)+"/resume", nil, &w)
+}
+
 func (c *Client) Start(id string) (api.Work, error) {
 	var w api.Work
 	return w, c.do("POST", "/works/"+url.PathEscape(id)+"/start", nil, &w)

@@ -13,6 +13,7 @@ import (
 	"net/http"
 	"os"
 	"path/filepath"
+	"regexp"
 	"strings"
 	"sync"
 	"time"
@@ -120,6 +121,7 @@ func (s *Server) routes(guard func(http.HandlerFunc) http.HandlerFunc) http.Hand
 	mux.HandleFunc("GET /repos", guard(s.reposHandler))
 	mux.HandleFunc("POST /guard", guard(s.guardHandler))
 	mux.HandleFunc("POST /works/{id}/start", guard(s.startHandler))
+	mux.HandleFunc("POST /works/{id}/resume", guard(s.resumeHandler))
 	mux.HandleFunc("POST /works/{id}/attachments", guard(s.attachmentHandler))
 	mux.HandleFunc("GET /works/{id}/attachments/{n}", guard(s.attachmentFileHandler))
 	mux.HandleFunc("POST /works/{id}/links", guard(s.addLinkHandler))
@@ -373,6 +375,58 @@ func (s *Server) Start(id string) (api.Work, error) {
 	}
 	return w, err
 }
+
+// Resume restarts the agent of a work whose agent ended, in the work's
+// folder with the same settings. It carries on the last conversation there
+// when Claude kept one, and otherwise starts afresh with the first prompt.
+func (s *Server) Resume(id string) (api.Work, error) {
+	s.changing.Lock()
+	defer s.changing.Unlock()
+	w, err := s.Store.Get(id)
+	if err != nil {
+		return w, err
+	}
+	if w.Status != api.StatusEnded {
+		return w, fmt.Errorf("work %s is %s, not ended", id, w.Status)
+	}
+	// An ended agent's session is normally gone; make sure.
+	_, _ = s.Tmux.Run("kill-session", "-t", "="+w.Session)
+	command, prompt := "claude", s.firstPrompt(w)
+	if HasConversation(w.Folder) {
+		command, prompt = "claude --continue", ""
+	}
+	status := api.StatusRunning
+	if s.HookSocket != "" {
+		status = api.StatusStarting
+	}
+	if err := s.setStatus(id, status, ""); err != nil {
+		return w, err
+	}
+	if err := s.start(w, command, prompt); err != nil {
+		_ = s.setStatus(id, api.StatusEnded, "")
+		return api.Work{}, err
+	}
+	w, err = s.Store.Get(id)
+	if err == nil {
+		s.publish("updated", w)
+	}
+	return w, err
+}
+
+// HasConversation reports whether Claude kept a conversation for a folder:
+// a transcript in ~/.claude/projects/<the folder's path, with every
+// character but letters, digits and "-" turned into "-">.
+func HasConversation(folder string) bool {
+	home, err := os.UserHomeDir()
+	if err != nil {
+		return false
+	}
+	name := nonWord.ReplaceAllString(folder, "-")
+	found, _ := filepath.Glob(filepath.Join(home, ".claude", "projects", name, "*.jsonl"))
+	return len(found) > 0
+}
+
+var nonWord = regexp.MustCompile(`[^A-Za-z0-9-]`)
 
 // firstPrompt is what a work's agent is first asked: its summary, and for
 // a work spun off from another, that work and its handoff.
@@ -1140,6 +1194,11 @@ func (s *Server) linkTicketHandler(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	wk, err := s.LinkTicket(r.PathValue("id"), req)
+	reply(w, http.StatusOK, wk, err)
+}
+
+func (s *Server) resumeHandler(w http.ResponseWriter, r *http.Request) {
+	wk, err := s.Resume(r.PathValue("id"))
 	reply(w, http.StatusOK, wk, err)
 }
 

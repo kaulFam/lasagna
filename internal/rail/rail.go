@@ -166,15 +166,20 @@ func (m model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 }
 
 // show puts a work on screen in this client, starting it first when it's
-// queued (a queued work has no session yet).
+// queued (a queued work has no session yet) and restarting its agent when
+// it ended.
 func (m model) show(w api.Work) model {
 	open := m.open
 	if open == nil {
 		open = func(w api.Work) error {
-			if w.Status == api.StatusQueued {
+			if w.Status == api.StatusQueued || w.Status == api.StatusEnded {
 				c, err := client.Local()
 				if err == nil {
-					_, err = c.Start(w.ID)
+					if w.Status == api.StatusEnded {
+						_, err = c.Resume(w.ID)
+					} else {
+						_, err = c.Start(w.ID)
+					}
 				}
 				if err != nil {
 					return fmt.Errorf("starting %s: %w", w.ID, err)
@@ -246,7 +251,7 @@ func Truncate(s string, n int) string {
 // summaryLines is the most a card shows of a summary.
 const summaryLines = 5
 
-const railHelp = "↵ switch · n new · e edit · a image · l link · x complete · h history · q leave"
+const railHelp = "↵ switch (resumes an ended agent) · n new · e edit · a image · l link · x complete · h history · q leave · lasagna stop ends everything"
 
 // frame is the rail as drawn: the header, the blocks under it (cards and
 // "more" markers), which work each block is (-1 for a marker), and the help.
@@ -429,7 +434,7 @@ func Label(w api.Work) string {
 	case api.StatusStarting:
 		return "… starting"
 	case api.StatusEnded:
-		return "✕ ended"
+		return "✕ ended · enter resumes"
 	case api.StatusQueued:
 		return "▷ queued · enter starts it"
 	}
