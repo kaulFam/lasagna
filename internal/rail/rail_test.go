@@ -119,7 +119,7 @@ func TestQueuedCard(t *testing.T) {
 func TestCardShowsWhichWorkIsOnScreen(t *testing.T) {
 	lipgloss.SetColorProfile(termenv.ANSI256)
 	t.Cleanup(func() { lipgloss.SetColorProfile(termenv.Ascii) })
-	w := api.Work{ID: "w-1", Summary: "Drive the security PRs to merge", Status: api.StatusNeedsInput, StatusDetail: "waiting for your reply"}
+	w := api.Work{ID: "w-1", Summary: "Drive the security PRs to merge", Status: api.StatusNeedsInput, StatusDetail: "asked you something"}
 	shown := Card(w, 34, true, true, "")
 	cursor := Card(w, 34, true, false, "")
 	other := Card(w, 34, false, false, "")

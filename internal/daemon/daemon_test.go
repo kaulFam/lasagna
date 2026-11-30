@@ -9,6 +9,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"strconv"
 	"strings"
 	"testing"
 	"time"
@@ -456,16 +457,41 @@ func TestRefreshPRs(t *testing.T) {
 	}
 }
 
-// What a hook says the work waits on: Claude's permission and idle
-// notifications in words, a question asked with AskUserQuestion, and
-// nothing once a turn ends.
+// What a hook says the work waits on: a permission prompt in words, a
+// question asked with AskUserQuestion or as the last words of a turn, and
+// nothing for a turn that just ended or Claude idling at its prompt.
 func TestHookStatusDetail(t *testing.T) {
+	dir := t.TempDir()
+	transcript := func(name string, lines ...string) string {
+		p := filepath.Join(dir, name)
+		if err := os.WriteFile(p, []byte(strings.Join(lines, "\n")+"\n"), 0o600); err != nil {
+			t.Fatal(err)
+		}
+		return p
+	}
+	reply := func(text string) string {
+		return `{"type":"assistant","message":{"content":[{"type":"text","text":` + strconv.Quote(text) + `}]}}`
+	}
+	// The question is in the last reply with text; a later tool call and a
+	// subagent's question come after it and don't count.
+	asked := transcript("asked.jsonl", `{"type":"user","message":{"content":"go"}}`,
+		reply("I opened two PRs.\n\nWant me to merge them once CI passes?"),
+		`{"type":"assistant","message":{"content":[{"type":"tool_use","name":"Read"}]}}`,
+		`{"type":"assistant","isSidechain":true,"message":{"content":[{"type":"text","text":"Should I look?"}]}}`)
+	done := transcript("done.jsonl", reply("Both PRs are merged. Nothing left to do."))
+	// Offering choices is asking too, question mark or not.
+	choices := transcript("choices.jsonl", reply("This work has no tickets yet. I can do either of these next:\n1. Look up the signal in Datadog.\n2. Draft a Terraform change."))
 	for _, tc := range []struct {
 		hook           api.Hook
 		status, detail string
 	}{
 		{api.Hook{Event: "Notification", Payload: map[string]any{"message": "Claude needs your permission to use Bash"}}, api.StatusNeedsInput, "asks permission: Bash"},
-		{api.Hook{Event: "Notification", Payload: map[string]any{"message": "Claude is waiting for your input"}}, api.StatusNeedsInput, "waiting for your reply"},
+		{api.Hook{Event: "Notification", Payload: map[string]any{"message": "Claude is waiting for your input"}}, "", ""},
+		{api.Hook{Event: "Notification", Payload: map[string]any{"notification_type": "idle_prompt", "message": "Claude is idle"}}, "", ""},
+		{api.Hook{Event: "Notification", Payload: map[string]any{"notification_type": "elicitation_dialog", "message": "Pick one"}}, api.StatusNeedsInput, "has a question for you"},
+		{api.Hook{Event: "Stop", Payload: map[string]any{"transcript_path": asked}}, api.StatusNeedsInput, "asked you something"},
+		{api.Hook{Event: "Stop", Payload: map[string]any{"transcript_path": done}}, api.StatusIdle, ""},
+		{api.Hook{Event: "Stop", Payload: map[string]any{"transcript_path": choices}}, api.StatusNeedsInput, "asked you something"},
 		{api.Hook{Event: "PreToolUse", Payload: map[string]any{"tool_name": "AskUserQuestion"}}, api.StatusNeedsInput, "has a question for you"},
 		{api.Hook{Event: "PreToolUse", Payload: map[string]any{"tool_name": "Read"}}, api.StatusWorking, ""},
 		{api.Hook{Event: "Stop"}, api.StatusIdle, ""},
