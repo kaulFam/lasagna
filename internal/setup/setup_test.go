@@ -68,13 +68,17 @@ func TestChecks(t *testing.T) {
 			failing[c.Name] = c
 		}
 	}
-	for _, want := range []string{"tmux", "claude login", "mise trust (svc)"} {
+	// The fake run knows no acli command, so Jira reads as logged out.
+	for _, want := range []string{"tmux", "claude login", "mise trust (svc)", "Jira login"} {
 		if _, ok := failing[want]; !ok {
 			t.Errorf("%s did not fail; failing = %v", want, failing)
 		}
 	}
 	if _, ok := failing["gh login"]; ok {
 		t.Error("gh login failed though gh auth status succeeded")
+	}
+	if c := failing["Jira login"]; strings.Join(c.Run, " ") != "acli jira auth login --web" {
+		t.Errorf("Jira fix = %+v, want the acli web login", c)
 	}
 	if c := failing["mise trust (svc)"]; c.Dir != repo || strings.Join(c.Run, " ") != "mise trust" {
 		t.Errorf("mise fix = %+v, want `mise trust` run in the repo", c)

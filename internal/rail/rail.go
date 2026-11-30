@@ -246,7 +246,7 @@ func Truncate(s string, n int) string {
 // summaryLines is the most a card shows of a summary.
 const summaryLines = 5
 
-const railHelp = "↵ switch · n new · e edit · a image · l link · x complete · h history · q quit"
+const railHelp = "↵ switch · n new · e edit · a image · l link · x complete · h history · q leave"
 
 // frame is the rail as drawn: the header, the blocks under it (cards and
 // "more" markers), which work each block is (-1 for a marker), and the help.

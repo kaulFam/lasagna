@@ -88,6 +88,13 @@ func Checks(run Runner, repos []Repo) []Check {
 		_, err := run("", "gh", "auth", "status")
 		checks = append(checks, Check{Name: "gh login", OK: err == nil, Detail: "GitHub CLI is not logged in", Fix: "gh auth login", Run: []string{"gh", "auth", "login"}})
 	}
+	// Tickets are read, linked and created through acli.
+	if tool("acli", "brew tap atlassian/homebrew-acli && brew install acli") {
+		_, err := run("", "acli", "jira", "auth", "status")
+		checks = append(checks, Check{Name: "Jira login", OK: err == nil,
+			Detail: "acli is not logged in to Jira, so tickets can't be read or created",
+			Fix:    "acli jira auth login --web", Run: []string{"acli", "jira", "auth", "login", "--web"}})
+	}
 
 	_, miseErr := LookPath("mise")
 	for _, r := range repos {
