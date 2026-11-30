@@ -1,0 +1,28 @@
+{
+  "kind": "question",
+  "prompt": "Which pizza toppings do you want?",
+  "options": [
+    {
+      "key": "1",
+      "label": "Cheese",
+      "description": "Cheese topping"
+    },
+    {
+      "key": "2",
+      "label": "Olives",
+      "description": "Olives topping"
+    },
+    {
+      "key": "3",
+      "label": "Peppers",
+      "description": "Peppers topping"
+    },
+    {
+      "key": "4",
+      "label": "Onions",
+      "description": "Onions topping"
+    }
+  ],
+  "seen": "5963d06311218a4a",
+  "multi": true
+}

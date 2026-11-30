@@ -1,0 +1,415 @@
+import AppKit
+import Foundation
+import Observation
+
+/// One work's chat as far as it was loaded: the newest page first, older
+/// pages as the user scrolls up, and live items from events.
+struct ChatThread: Equatable {
+    var items: [ChatItem] = []
+    /// Pages further back start from here; nil when there is nothing older.
+    var cursor: String?
+    var loaded = false
+    var error: String?
+
+    /// Puts items from an event in: a known item is replaced (a group of
+    /// tool calls grew), a new one goes at the end.
+    mutating func merge(_ new: [ChatItem]) {
+        for item in new {
+            if let i = items.firstIndex(where: { $0.id == item.id }) {
+                items[i] = item
+            } else {
+                items.append(item)
+            }
+        }
+    }
+
+    /// Puts an older page in front.
+    mutating func prepend(_ page: ChatPage) {
+        let known = Set(items.map(\.id))
+        items = page.items.filter { !known.contains($0.id) } + items
+        cursor = page.cursor.isEmpty ? nil : page.cursor
+    }
+}
+
+/// What the app knows, and how each event changes it. Kept apart from the
+/// store's actions so it can be tested without a daemon.
+struct StoreState: Equatable {
+    var works: [Work] = []
+    var chats: [String: ChatThread] = [:]
+    var prompts: [String: Prompt] = [:]
+
+    mutating func apply(_ ev: Event) {
+        switch ev.type {
+        case "snapshot":
+            works = ev.works ?? []
+            let ids = Set(works.map(\.id))
+            prompts = prompts.filter { ids.contains($0.key) }
+        case "created", "updated":
+            guard let w = ev.work else { return }
+            if let i = works.firstIndex(where: { $0.id == w.id }) {
+                works[i] = w
+            } else {
+                works.append(w)
+            }
+        case "removed":
+            guard let id = ev.id else { return }
+            works.removeAll { $0.id == id }
+            chats[id] = nil
+            prompts[id] = nil
+        case "status":
+            guard let id = ev.id, let i = works.firstIndex(where: { $0.id == id }) else { return }
+            works[i].status = ev.status ?? works[i].status
+            works[i].statusDetail = ev.detail
+        case "chat":
+            // A chat not opened yet loads whole when it is.
+            guard let id = ev.id, var t = chats[id], t.loaded else { return }
+            t.merge(ev.items ?? [])
+            chats[id] = t
+        case "prompt":
+            guard let id = ev.id else { return }
+            if let p = ev.prompt, !p.isEmpty {
+                prompts[id] = p
+            } else {
+                prompts[id] = nil
+            }
+        default:
+            break // a newer daemon's event
+        }
+    }
+
+    /// The sidebar's order: works waiting on the user first, then working,
+    /// then the rest, each group in the rail's order.
+    static func sidebarOrder(_ works: [Work]) -> [Work] {
+        func group(_ w: Work) -> Int {
+            if w.isOffline { return 2 }
+            if w.waitsOnUser { return 0 }
+            if w.isWorking { return 1 }
+            return 2
+        }
+        return works.enumerated().sorted { a, b in
+            let (ga, gb) = (group(a.element), group(b.element))
+            return ga != gb ? ga < gb : a.offset < b.offset
+        }.map(\.element)
+    }
+
+    /// Works whose summary, tickets or PRs match the search.
+    static func filter(_ works: [Work], _ query: String) -> [Work] {
+        let q = query.trimmingCharacters(in: .whitespaces).lowercased()
+        guard !q.isEmpty else { return works }
+        return works.filter { w in
+            var hay = [w.summary, w.id]
+            for t in w.tickets ?? [] { hay += [t.key, t.title ?? ""] }
+            for (_, p) in w.allPRs { hay += ["#\(p.number)", p.title ?? "", p.url] }
+            return hay.contains { $0.lowercased().contains(q) }
+        }
+    }
+}
+
+enum SheetKind: Identifiable, Equatable {
+    case newWork
+    case complete(String)
+    case history
+    case addLink(String)
+
+    var id: String {
+        switch self {
+        case .newWork: return "new"
+        case .complete(let id): return "complete-" + id
+        case .history: return "history"
+        case .addLink(let id): return "link-" + id
+        }
+    }
+}
+
+@Observable
+@MainActor
+final class AppStore {
+    var state = StoreState()
+    var selectedID: String?
+    var connection: EventStream.State = .connecting
+    /// Set while the daemon can't be reached: the app shows its offline
+    /// state.
+    var daemonDown = false
+    var nodes: [Node] = []
+    var completedCount = 0
+    var search = ""
+    var showTerminal = false
+    var showDetails = true
+    var sheet: SheetKind?
+    var editingSummary = false
+    /// The last action's error, shown over the chat until dismissed.
+    var error: String?
+    var startingDaemon = false
+    /// When each work last did something the app heard of.
+    var activity: [String: Date] = [:]
+
+    @ObservationIgnored private(set) var client = DaemonClient()
+    @ObservationIgnored private var events: EventStream?
+    @ObservationIgnored private var health: Task<Void, Never>?
+
+    var works: [Work] { StoreState.sidebarOrder(state.works) }
+    var shownWorks: [Work] { StoreState.filter(works, search) }
+    var selected: Work? { state.works.first { $0.id == selectedID } }
+
+    func work(_ id: String) -> Work? { state.works.first { $0.id == id } }
+    func thread(_ id: String) -> ChatThread { state.chats[id] ?? ChatThread() }
+    func prompt(_ id: String) -> Prompt? { state.prompts[id] }
+
+    // MARK: connection
+
+    func connect() {
+        events?.stop()
+        let stream = EventStream(
+            client: { [weak self] in
+                let c = DaemonClient()
+                Task { @MainActor in self?.client = c }
+                return c
+            },
+            onEvent: { [weak self] ev in self?.receive(ev) },
+            onState: { [weak self] st in self?.connectionChanged(st) })
+        events = stream
+        stream.start()
+    }
+
+    func retry() { events?.retryNow() }
+
+    private func connectionChanged(_ st: EventStream.State) {
+        connection = st
+        switch st {
+        case .live:
+            daemonDown = false
+            Task { await refreshSide() }
+            if let id = selectedID {
+                // Missed while away: load the chat again.
+                state.chats[id]?.loaded = false
+                Task { await loadChat(id) }
+            }
+        case .down:
+            Task {
+                do {
+                    try await client.health()
+                } catch {
+                    daemonDown = true
+                }
+            }
+        case .connecting:
+            break
+        }
+    }
+
+    func receive(_ ev: Event) {
+        state.apply(ev)
+        if let id = ev.id ?? ev.work?.id, ["status", "chat", "prompt", "updated"].contains(ev.type) {
+            activity[id] = Date()
+        }
+        if ev.type == "snapshot", selectedID == nil || !state.works.contains(where: { $0.id == selectedID }) {
+            selectedID = works.first?.id
+            if let id = selectedID { Task { await opened(id) } }
+        }
+        if ev.type == "removed", ev.id == selectedID {
+            selectedID = works.first?.id
+        }
+        if ev.type == "status", let id = ev.id, id == selectedID, ev.status == Status.needsInput, state.prompts[id] == nil {
+            Task { await loadPrompt(id) }
+        }
+    }
+
+    func refreshSide() async {
+        nodes = (try? await client.nodes()) ?? []
+        completedCount = (try? await client.completed().count) ?? completedCount
+    }
+
+    /// Starts the daemon as `lasagna` does, detached, and tries to connect.
+    func startDaemon() {
+        startingDaemon = true
+        do {
+            try DaemonLauncher.start(home: client.config.home)
+        } catch {
+            self.error = error.localizedDescription
+        }
+        Task {
+            for _ in 0..<30 {
+                try? await Task.sleep(nanoseconds: 200_000_000)
+                if (try? await DaemonClient().health()) != nil { break }
+            }
+            startingDaemon = false
+            retry()
+        }
+    }
+
+    // MARK: selection and chat
+
+    func select(_ id: String?) {
+        guard id != selectedID else { return }
+        selectedID = id
+        editingSummary = false
+        if let id { Task { await opened(id) } }
+    }
+
+    func selectIndex(_ n: Int) {
+        let list = shownWorks
+        if n >= 0 && n < list.count { select(list[n].id) }
+    }
+
+    func selectNext(_ step: Int) {
+        let list = shownWorks
+        guard !list.isEmpty else { return }
+        let at = list.firstIndex { $0.id == selectedID } ?? -step
+        select(list[(at + step + list.count) % list.count].id)
+    }
+
+    private func opened(_ id: String) async {
+        await loadChat(id)
+        await loadPrompt(id)
+    }
+
+    func loadChat(_ id: String) async {
+        if state.chats[id]?.loaded == true { return }
+        do {
+            let page = try await client.chat(id)
+            var t = ChatThread()
+            t.items = page.items
+            t.cursor = page.cursor.isEmpty ? nil : page.cursor
+            t.loaded = true
+            // Items heard while it loaded.
+            if let live = state.chats[id] { t.merge(live.items) }
+            state.chats[id] = t
+        } catch {
+            var t = state.chats[id] ?? ChatThread()
+            t.error = error.localizedDescription
+            state.chats[id] = t
+        }
+    }
+
+    func loadOlder(_ id: String) async {
+        guard let t = state.chats[id], let cursor = t.cursor else { return }
+        do {
+            let page = try await client.chat(id, after: cursor)
+            state.chats[id]?.prepend(page)
+        } catch {
+            self.error = error.localizedDescription
+        }
+    }
+
+    func loadPrompt(_ id: String) async {
+        guard let p = try? await client.prompt(id) else { return }
+        state.prompts[id] = p.isEmpty ? nil : p
+    }
+
+    // MARK: actions
+
+    private func run(_ what: @escaping () async throws -> Void) {
+        Task {
+            do { try await what() } catch { self.error = error.localizedDescription }
+        }
+    }
+
+    func send(_ text: String) {
+        guard let id = selectedID else { return }
+        run { try await self.client.sendText(id, text) }
+    }
+
+    func interrupt() {
+        guard let id = selectedID else { return }
+        run { try await self.client.keys(id, ["Escape"]) }
+    }
+
+    /// Uploads an image and returns the path the agent reads it at.
+    func attach(name: String, data: Data) async -> String? {
+        guard let w = selected else { return nil }
+        do {
+            let a = try await client.attach(w.id, name: name, data: data)
+            if let folder = w.folder, !folder.isEmpty, !w.isRemote {
+                return (folder as NSString).appendingPathComponent(a.path)
+            }
+            return a.path
+        } catch {
+            self.error = error.localizedDescription
+            return nil
+        }
+    }
+
+    /// Answers the dialog of the selected work. A dialog that changed
+    /// meanwhile is read again.
+    func answer(_ id: String, choose: String? = nil, text: String? = nil) {
+        guard let p = state.prompts[id], let seen = p.seen else { return }
+        Task {
+            do {
+                try await client.answer(id, Answer(seen: seen, choose: choose, text: text))
+            } catch let e as DaemonError where e.status == 409 {
+                await loadPrompt(id)
+            } catch {
+                self.error = error.localizedDescription
+            }
+        }
+    }
+
+    func decide(_ approval: Approval, approve: Bool) {
+        run { try await self.client.decide(approval.id, approve: approve) }
+    }
+
+    func setSummary(_ id: String, _ summary: String) {
+        editingSummary = false
+        let s = summary.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !s.isEmpty, s != work(id)?.summary else { return }
+        run { _ = try await self.client.setSummary(id, s) }
+    }
+
+    func addLink(_ id: String, url: String, title: String) {
+        run { _ = try await self.client.addLink(id, url: url, title: title) }
+    }
+
+    func removeLink(_ id: String, _ link: Link) {
+        run { _ = try await self.client.deleteLink(id, n: link.n) }
+    }
+
+    func resume(_ id: String) {
+        run { _ = try await self.client.resume(id) }
+    }
+
+    func create(summary: String, jiraSpace: String, node: String?, images: [(String, Data)]) async throws {
+        let req = CreateWork(summary: summary, jiraSpace: jiraSpace.isEmpty ? nil : jiraSpace,
+                             hold: images.isEmpty ? nil : true, node: node)
+        var w = try await client.create(req)
+        if !images.isEmpty {
+            for (name, data) in images { _ = try await client.attach(w.id, name: name, data: data) }
+            w = try await client.start(w.id)
+        }
+        state.apply(Event(type: "created", work: w))
+        select(w.id)
+    }
+
+    func openFolder(_ w: Work) {
+        guard let f = w.folder, !f.isEmpty, !w.isRemote else { return }
+        NSWorkspace.shared.open(URL(fileURLWithPath: f))
+    }
+
+    func open(_ url: String) {
+        if let u = URL(string: url) { NSWorkspace.shared.open(u) }
+    }
+}
+
+/// Starts `lasagna daemon` in the background, as the CLI does, with its
+/// output in the state folder's daemon.log.
+enum DaemonLauncher {
+    static func binary(env: [String: String] = ProcessInfo.processInfo.environment) -> String? {
+        let home = FileManager.default.homeDirectoryForCurrentUser.path
+        var candidates = [env["LASAGNA_BIN"], "\(home)/.local/bin/lasagna", "/opt/homebrew/bin/lasagna", "/usr/local/bin/lasagna"]
+        for dir in (env["PATH"] ?? "").split(separator: ":") { candidates.append("\(dir)/lasagna") }
+        return candidates.compactMap { $0 }.first { FileManager.default.isExecutableFile(atPath: $0) }
+    }
+
+    static func start(home: URL) throws {
+        guard let bin = binary() else {
+            throw DaemonError.http(0, "Can't find the lasagna command. Install it with install.sh, or set LASAGNA_BIN.")
+        }
+        try FileManager.default.createDirectory(at: home, withIntermediateDirectories: true)
+        let log = home.appendingPathComponent("daemon.log").path
+        let p = Process()
+        p.executableURL = URL(fileURLWithPath: "/bin/sh")
+        // nohup and & leave it running on its own once the shell exits.
+        p.arguments = ["-c", "nohup \"$0\" daemon >>\"$1\" 2>&1 &", bin, log]
+        try p.run()
+        p.waitUntilExit()
+    }
+}

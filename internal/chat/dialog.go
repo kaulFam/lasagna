@@ -1,0 +1,339 @@
+package chat
+
+// Claude Code's dialogs as its screen shows them: the permission dialog
+// (a header, the command or file in a dashed box, "Do you want to …?" and
+// numbered options) and the AskUserQuestion selector. Everything that
+// depends on how Claude Code draws them is in this file, so a change to
+// its UI is fixed here. The fixtures in testdata/screens are captures of
+// real sessions.
+
+import (
+	"crypto/sha256"
+	"encoding/hex"
+	"encoding/json"
+	"regexp"
+	"strconv"
+	"strings"
+
+	"github.com/vaibhavkaul/lasagna/internal/api"
+)
+
+// Dialog is a dialog read off the screen: what clients are shown, and what
+// answering it needs to know.
+type Dialog struct {
+	Prompt api.Prompt
+	// Cursor is the key of the row the highlight is on, or "" (a question's
+	// Submit row).
+	Cursor string
+	// Last is the key of a question's last numbered row, its free-text row
+	// included; Submit sits under it.
+	Last string
+	// TextOpen says the question's free-text row is open for typing.
+	TextOpen bool
+	// Typed is what the free-text row holds.
+	Typed string
+}
+
+var (
+	// ansi matches the escapes in a `capture-pane -e` line: colours and
+	// styles, and OSC 8 hyperlinks.
+	ansi = regexp.MustCompile(`\x1b\[[0-9;:?]*[ -/]*[@-~]|\x1b\][^\x07\x1b]*(?:\x07|\x1b\\)`)
+
+	rule        = regexp.MustCompile(`^\s*[─━]{8,}`)
+	dashedRule  = regexp.MustCompile(`^\s*╌{8,}\s*$`)
+	askQuestion = regexp.MustCompile(`^\s*(?:Do you want to|Would you like to) .+\?\s*$`)
+	option      = regexp.MustCompile(`^\s*(❯\s*)?(\d+)\.\s+(.+?)\s*$`)
+	firstOption = regexp.MustCompile(`^\s*(?:❯\s*)?1\.\s`)
+	escFooter   = regexp.MustCompile(`^\s*Esc to cancel`)
+	// The question footer; typing into the free-text row puts
+	// "-- INSERT -- · " in front.
+	selectFooter = regexp.MustCompile(`^\s*(?:-- INSERT -- · )?Enter to select · `)
+	// The tab bar of a dialog of several questions, which stays up on its
+	// last step, "Review your answers".
+	tabBar     = regexp.MustCompile(`^\s*←.*✔ Submit\s+→\s*$`)
+	checkbox   = regexp.MustCompile(`^\[([ ✔])\]\s*`)
+	typeSome   = regexp.MustCompile(`^Type something\.?$`)
+	autoDecide = regexp.MustCompile(`will automatically (block|allow) this request`)
+)
+
+// Strip removes the terminal escapes from a captured line.
+func Strip(s string) string { return ansi.ReplaceAllString(s, "") }
+
+// ReadDialog reads the dialog a captured agent pane shows, or nil when it
+// shows none. Lines may hold escapes.
+func ReadDialog(screen []string) *Dialog {
+	lines := make([]string, len(screen))
+	for i, l := range screen {
+		lines[i] = strings.TrimRight(Strip(l), " ")
+	}
+	d := readPermission(lines)
+	if d == nil {
+		d = readQuestion(lines)
+	}
+	if d != nil {
+		d.Prompt.Seen = Seen(d.Prompt)
+	}
+	return d
+}
+
+// Seen identifies a dialog as shown: the same dialog gives the same Seen,
+// whatever else on the screen changes.
+func Seen(p api.Prompt) string {
+	p.Seen = ""
+	b, _ := json.Marshal(p)
+	sum := sha256.Sum256(b)
+	return hex.EncodeToString(sum[:8])
+}
+
+type row struct {
+	key      int
+	label    string
+	desc     []string
+	selected bool
+}
+
+// readRows reads numbered options from lines[from:] up to a footer. A line
+// that isn't an option continues the one before: a permission option's
+// label wraps onto it, a question option's description sits on it.
+func readRows(lines []string, from int, wrapped bool) []row {
+	var rows []row
+	for _, l := range lines[from:] {
+		if selectFooter.MatchString(l) || escFooter.MatchString(l) {
+			break
+		}
+		m := option.FindStringSubmatch(l)
+		if m == nil {
+			if n := len(rows); n > 0 && strings.TrimSpace(l) != "" && !rule.MatchString(l) {
+				if wrapped {
+					rows[n-1].label += " " + strings.TrimSpace(l)
+				} else {
+					rows[n-1].desc = append(rows[n-1].desc, strings.TrimSpace(l))
+				}
+			}
+			continue
+		}
+		k, _ := strconv.Atoi(m[2])
+		rows = append(rows, row{key: k, label: m[3], selected: m[1] != ""})
+	}
+	return rows
+}
+
+func lastIndex(lines []string, ok func(string) bool) int {
+	for i := len(lines) - 1; i >= 0; i-- {
+		if ok(lines[i]) {
+			return i
+		}
+	}
+	return -1
+}
+
+// tools are the permission dialog's headers, by the tool they ask for.
+var tools = map[string]string{
+	"Bash command":   "Bash",
+	"Edit file":      "Edit",
+	"Create file":    "Write",
+	"Write file":     "Write",
+	"Overwrite file": "Write",
+	"Read file":      "Read",
+	"Edit notebook":  "NotebookEdit",
+}
+
+func readPermission(lines []string) *Dialog {
+	qAt := lastIndex(lines, askQuestion.MatchString)
+	if qAt < 0 {
+		return nil
+	}
+	// A live dialog ends with its footer; one quoted in a reply doesn't.
+	footer := -1
+	for i := qAt + 1; i < len(lines); i++ {
+		if escFooter.MatchString(lines[i]) {
+			footer = i
+			break
+		}
+	}
+	if footer < 0 {
+		return nil
+	}
+	rows := readRows(lines, qAt+1, true)
+	if len(rows) == 0 {
+		return nil
+	}
+	ruleAt := lastIndex(lines[:qAt], rule.MatchString)
+	body := lines[ruleAt+1 : qAt]
+	boxStart := -1
+	for i, l := range body {
+		if dashedRule.MatchString(l) {
+			boxStart = i
+			break
+		}
+	}
+	boxEnd := lastIndex(body, dashedRule.MatchString)
+	hasBox := boxStart >= 0 && boxEnd > boxStart
+	p := api.Prompt{Kind: api.PromptPermission}
+	switch {
+	case (boxEnd >= 0 && boxStart == boxEnd) || (ruleAt < 0 && hasBox) || ruleAt < 0:
+		// Taller than the screen: its top, and so the tool, is cut off.
+		if hasBox {
+			p.Input = boxText(body[boxStart+1 : boxEnd])
+		} else if boxEnd >= 0 {
+			p.Input = boxText(body[:boxEnd])
+		}
+	default:
+		head := -1
+		for i, l := range body {
+			if strings.TrimSpace(l) != "" {
+				head = i
+				break
+			}
+		}
+		if head < 0 {
+			break
+		}
+		header := strings.TrimSpace(body[head])
+		header, from, _ := strings.Cut(header, " · from the ")
+		p.Subagent = strings.TrimSuffix(from, " agent")
+		p.Tool = header
+		if t, ok := tools[header]; ok {
+			p.Tool = t
+		}
+		var desc []string
+		end := len(body)
+		if hasBox {
+			end = boxStart
+		}
+		for _, l := range body[head+1 : end] {
+			l = strings.TrimSpace(l)
+			if l == "" || strings.HasPrefix(l, "Tip:") || strings.HasPrefix(l, "This command requires approval") {
+				continue
+			}
+			desc = append(desc, l)
+		}
+		switch {
+		case p.Tool == "Bash" && hasBox:
+			p.Input = boxText(body[boxStart+1 : boxEnd])
+		case len(desc) > 0 && p.Tool != "Bash":
+			// A file tool's line under the header is the file.
+			p.Input = desc[0]
+		case hasBox:
+			p.Input = boxText(body[boxStart+1 : boxEnd])
+		default:
+			p.Input = strings.Join(desc, "\n")
+		}
+	}
+	p.Prompt = strings.TrimSpace(lines[qAt])
+	d := &Dialog{Prompt: p}
+	for _, r := range rows {
+		k := strconv.Itoa(r.key)
+		d.Prompt.Options = append(d.Prompt.Options, api.PromptOption{Key: k, Label: r.label})
+		if r.selected {
+			d.Cursor = k
+		}
+	}
+	return d
+}
+
+// boxText is what the dashed box holds: the command, with the bar Claude
+// draws down the left of a command of several lines taken off.
+func boxText(lines []string) string {
+	var out []string
+	barred := true
+	for _, l := range lines {
+		l = strings.TrimPrefix(l, " ")
+		if autoDecide.MatchString(l) {
+			continue
+		}
+		out = append(out, l)
+		if l != "" && !strings.HasPrefix(l, "│") {
+			barred = false
+		}
+	}
+	for i, l := range out {
+		if barred {
+			l = strings.TrimPrefix(strings.TrimPrefix(l, "│"), " ")
+		}
+		out[i] = strings.TrimRight(l, " ")
+	}
+	return strings.Trim(strings.Join(out, "\n"), "\n")
+}
+
+func readQuestion(lines []string) *Dialog {
+	footer := lastIndex(lines, selectFooter.MatchString)
+	if footer < 0 && lastIndex(lines, tabBar.MatchString) >= 0 {
+		footer = len(lines)
+	}
+	if footer < 0 {
+		return nil
+	}
+	first := lastIndex(lines[:footer], firstOption.MatchString)
+	if first < 0 {
+		return nil
+	}
+	edge := func(l string) bool { return strings.TrimSpace(l) == "" || rule.MatchString(l) || tabBar.MatchString(l) }
+	qEnd := first - 1
+	for qEnd >= 0 && strings.TrimSpace(lines[qEnd]) == "" {
+		qEnd--
+	}
+	if qEnd < 0 {
+		return nil
+	}
+	qAt := qEnd
+	for qAt > 0 && !edge(lines[qAt-1]) {
+		qAt--
+	}
+	var q []string
+	for _, l := range lines[qAt : qEnd+1] {
+		q = append(q, strings.TrimSpace(strings.TrimPrefix(strings.TrimSpace(l), "│")))
+	}
+	all := readRows(lines, first, false)
+	// "Chat about this" leaves the dialog for the conversation: not an
+	// answer. The free-text row sits right above it.
+	chat, text := -1, -1
+	for i, r := range all {
+		if r.label == "Chat about this" {
+			chat = i
+		}
+	}
+	if chat > 0 && all[chat-1].key == all[chat].key-1 {
+		text = chat - 1
+	}
+	d := &Dialog{Prompt: api.Prompt{Kind: api.PromptQuestion, Prompt: strings.Join(q, " ")}}
+	d.TextOpen = footer < len(lines) && strings.Contains(lines[footer], "-- INSERT --")
+	for i, r := range all {
+		if i == chat {
+			continue
+		}
+		k := strconv.Itoa(r.key)
+		if r.selected {
+			d.Cursor = k
+		}
+		d.Last = k
+		label := r.label
+		checked := false
+		if m := checkbox.FindStringSubmatch(label); m != nil {
+			d.Prompt.Multi = true
+			checked = m[1] == "✔"
+			label = label[len(m[0]):]
+		}
+		if i == text {
+			d.Prompt.Other = k
+			if !typeSome.MatchString(label) {
+				d.Typed = label
+			}
+			d.TextOpen = d.TextOpen && r.selected
+			continue
+		}
+		d.Prompt.Options = append(d.Prompt.Options, api.PromptOption{Key: k, Label: label,
+			Description: strings.Join(r.desc, " "), Checked: checked})
+	}
+	if text < 0 {
+		d.TextOpen = false
+	}
+	if d.Prompt.Multi {
+		// Claude takes typed answers only on a single-select question.
+		d.Prompt.Other = ""
+	}
+	if len(d.Prompt.Options) == 0 {
+		return nil
+	}
+	return d
+}

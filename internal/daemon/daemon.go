@@ -147,6 +147,9 @@ func (s *Server) routes(guard func(http.HandlerFunc) http.HandlerFunc) http.Hand
 	mux.HandleFunc("POST /works/{id}/tickets/new", guard(s.newTicketHandler))
 	mux.HandleFunc("POST /works/{id}/prs", guard(s.openPRHandler))
 	mux.HandleFunc("GET /works/{id}/approvals", guard(s.remoteOr(answerApprovals, s.approvalsHandler)))
+	mux.HandleFunc("GET /works/{id}/chat", guard(s.remoteOr(answerRaw, s.chatHandler)))
+	mux.HandleFunc("GET /works/{id}/prompt", guard(s.remoteOr(answerRaw, s.promptHandler)))
+	mux.HandleFunc("POST /works/{id}/prompt", guard(s.remoteOr(answerRaw, s.answerHandler)))
 	mux.HandleFunc("POST /approvals/{id}", guard(s.remoteOr(answerRaw, s.decideHandler)))
 	mux.HandleFunc("GET /repos", guard(s.reposHandler))
 	mux.HandleFunc("POST /guard", guard(s.guardHandler))
@@ -1041,6 +1044,7 @@ func looksLikeList(p string) bool {
 // Hook applies one hook event. An agent that has become idle is given what
 // was queued for it.
 func (s *Server) Hook(h api.Hook) error {
+	s.hookChat(h)
 	if h.Event == "PostToolUse" {
 		s.captureLinks(h)
 		s.captureTouches(h)
@@ -1073,6 +1077,7 @@ func (s *Server) setStatus(id, status, detail string) error {
 	s.mu.Lock()
 	s.broadcast(api.Event{Type: "status", ID: id, Status: status, Detail: detail})
 	s.mu.Unlock()
+	s.promptStatus(id, status, detail)
 	return nil
 }
 
@@ -1170,6 +1175,7 @@ func (s *Server) Delete(id string, remove bool) error {
 	delete(s.queued, id)
 	s.broadcast(api.Event{Type: "removed", ID: id})
 	s.mu.Unlock()
+	s.forgetChat(id)
 	return nil
 }
 

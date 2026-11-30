@@ -34,3 +34,27 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
         run: gh release create "$GITHUB_REF_NAME" dist/* --generate-notes
+
+  # The Mac app is built after the CLI's release is published, so a broken
+  # app build can't hold back a CLI release. It adds Lasagna.app.zip, then
+  # its checksum to checksums.txt, which install.sh and lasagna update read.
+  macapp:
+    needs: release
+    runs-on: macos-latest
+    steps:
+      - uses: actions/checkout@v7
+
+      - name: Build Lasagna.app
+        run: macapp/scripts/bundle.sh "$GITHUB_REF_NAME" dist
+
+      - name: Upload
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          cd dist
+          gh release upload "$GITHUB_REF_NAME" Lasagna.app.zip --clobber
+          gh release download "$GITHUB_REF_NAME" --pattern checksums.txt --clobber
+          grep -v ' Lasagna.app.zip$' checksums.txt > checksums.new || true
+          shasum -a 256 Lasagna.app.zip >> checksums.new
+          mv checksums.new checksums.txt
+          gh release upload "$GITHUB_REF_NAME" checksums.txt --clobber

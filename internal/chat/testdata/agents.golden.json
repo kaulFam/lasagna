@@ -1,0 +1,80 @@
+[
+  {
+    "id": "b85a7712-cb26-4e2a-a280-3901534b5923",
+    "kind": "assistant",
+    "at": "2026-10-20T15:28:29Z",
+    "markdown": "Starting three agents in the background, one per log."
+  },
+  {
+    "id": "7171a420-734b-4d81-9e67-59739caae559",
+    "kind": "tools",
+    "at": "2026-10-20T15:28:32Z",
+    "took_ms": 8758,
+    "calls": [
+      {
+        "tool": "Bash",
+        "summary": "git status --short",
+        "ok": true
+      },
+      {
+        "tool": "Agent",
+        "summary": "Read the unit log",
+        "ok": true
+      }
+    ]
+  },
+  {
+    "id": "cb3f78be-ca80-42fb-a8a8-4ff99eb02222",
+    "kind": "user",
+    "at": "2026-10-20T15:28:49Z",
+    "text": "ok go with the first option"
+  },
+  {
+    "id": "e342a194-3e8f-455b-9c28-8d3fbed649c5",
+    "kind": "assistant",
+    "at": "2026-10-20T15:28:54Z",
+    "markdown": "Found it. Unpacking the archive into a scratch folder."
+  },
+  {
+    "id": "06e01df3-842a-4c77-80b7-02f4fc990256",
+    "kind": "tools",
+    "at": "2026-10-20T15:29:02Z",
+    "took_ms": 15101,
+    "calls": [
+      {
+        "tool": "Agent",
+        "summary": "Read the integration log",
+        "ok": true
+      },
+      {
+        "tool": "Agent",
+        "summary": "Read the e2e log",
+        "ok": true
+      },
+      {
+        "tool": "Agent",
+        "summary": "Check the summary table",
+        "ok": true
+      }
+    ]
+  },
+  {
+    "id": "a3d2042c-fe20-43b2-977f-97f0c169e6f0",
+    "kind": "assistant",
+    "at": "2026-10-20T15:29:22Z",
+    "markdown": "The archive holds three log files. Checking which test runs failed."
+  },
+  {
+    "id": "af733823-9e61-4685-bc33-d97bd85d8cda",
+    "kind": "tools",
+    "at": "2026-10-20T15:29:22Z",
+    "took_ms": 122,
+    "calls": [
+      {
+        "tool": "Bash",
+        "summary": "gh pr view 123 --json state,title",
+        "ok": true
+      }
+    ]
+  }
+]

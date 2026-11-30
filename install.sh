@@ -7,7 +7,13 @@
 # the current folder, which finds the repos, checks logins and tools and
 # writes the config.
 #
+# On a Mac it also installs the Mac app, Lasagna.app, to ~/Applications when
+# the release has one. The app is optional: if anything about it fails, the
+# script warns and carries on. LASAGNA_NO_APP=1 skips it.
+#
 # LASAGNA_VERSION=v0.1.0 picks a release; LASAGNA_BIN_DIR picks the folder.
+# LASAGNA_APP_DIR picks the app's folder (and installs it off a Mac too, for
+# testing).
 # LASAGNA_RELEASES_URL points somewhere else than GitHub (for testing), and
 # LASAGNA_INSTALL_TTY names the file the setup question is answered from
 # (tests use it in place of /dev/tty).
@@ -52,6 +58,58 @@ mv "$tmp" "$bin_dir/lasagna"
 trap - EXIT
 
 echo "Installed $("$bin_dir/lasagna" version) to $bin_dir/lasagna"
+
+# install_app puts the release's Lasagna.app in $app_dir, checked against
+# the release's checksums. A release without the app is skipped quietly. An
+# app that is running is left alone: the new one waits beside it as
+# .Lasagna-next.app, and the app swaps it in when it next starts.
+app_dir="${LASAGNA_APP_DIR:-$HOME/Applications}"
+install_app() {
+    rel="${url%/*}"
+    sums="$(curl -fsSL "$rel/checksums.txt")" || { echo "can't read the release's checksums"; return 1; }
+    want="$(printf '%s\n' "$sums" | awk '$2 == "Lasagna.app.zip" || $2 == "*Lasagna.app.zip" { print $1 }')"
+    [ -n "$want" ] || return 0
+    app_tmp="$(mktemp -d)"
+    if ! curl -fsSL "$rel/Lasagna.app.zip" -o "$app_tmp/app.zip"; then
+        rm -rf "$app_tmp"
+        echo "can't download Lasagna.app.zip"
+        return 1
+    fi
+    got="$( (shasum -a 256 "$app_tmp/app.zip" 2>/dev/null || sha256sum "$app_tmp/app.zip") | awk '{ print $1 }')"
+    if [ "$got" != "$want" ]; then
+        rm -rf "$app_tmp"
+        echo "Lasagna.app.zip doesn't match the release's checksum"
+        return 1
+    fi
+    if command -v ditto >/dev/null 2>&1; then
+        ditto -x -k "$app_tmp/app.zip" "$app_tmp/x" || { rm -rf "$app_tmp"; echo "can't unpack Lasagna.app.zip"; return 1; }
+    else
+        unzip -q "$app_tmp/app.zip" -d "$app_tmp/x" || { rm -rf "$app_tmp"; echo "can't unpack Lasagna.app.zip"; return 1; }
+    fi
+    if [ ! -f "$app_tmp/x/Lasagna.app/Contents/Info.plist" ]; then
+        rm -rf "$app_tmp"
+        echo "Lasagna.app.zip holds no Lasagna.app"
+        return 1
+    fi
+    mkdir -p "$app_dir" || { rm -rf "$app_tmp"; return 1; }
+    if pgrep -f "$app_dir/Lasagna.app/Contents/MacOS/Lasagna" >/dev/null 2>&1; then
+        rm -rf "$app_dir/.Lasagna-next.app"
+        mv "$app_tmp/x/Lasagna.app" "$app_dir/.Lasagna-next.app" || { rm -rf "$app_tmp"; return 1; }
+        echo "Lasagna.app is ready: quit Lasagna.app to finish updating."
+    else
+        rm -rf "$app_dir/Lasagna.app" "$app_dir/.Lasagna-next.app"
+        mv "$app_tmp/x/Lasagna.app" "$app_dir/Lasagna.app" || { rm -rf "$app_tmp"; return 1; }
+        echo "Installed Lasagna.app to $app_dir/Lasagna.app (open it with: lasagna app)"
+    fi
+    rm -rf "$app_tmp"
+}
+if [ -z "${LASAGNA_NO_APP:-}" ] && { [ "$os" = darwin ] || [ -n "${LASAGNA_APP_DIR:-}" ]; }; then
+    if ! app_msg="$(install_app 2>&1)"; then
+        echo "lasagna: warning: the Mac app wasn't installed: $app_msg" >&2
+    elif [ -n "$app_msg" ]; then
+        echo "$app_msg"
+    fi
+fi
 
 on_path=yes
 case ":$PATH:" in

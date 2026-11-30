@@ -1,0 +1,29 @@
+{
+  "kind": "question",
+  "prompt": "Which caching strategy should the image proxy use for thumbnails generated on demand, given that the origin is slow and the CDN bills per request?",
+  "options": [
+    {
+      "key": "1",
+      "label": "Aggressive CDN caching (Recommended)",
+      "description": "Cache thumbnails at the CDN with long TTLs and immutable URLs keyed by size and params. Repeat requests skip the slow origin and cut per-request billing sharply."
+    },
+    {
+      "key": "2",
+      "label": "Proxy-local disk cache",
+      "description": "Store generated thumbnails on the proxy host's disk and serve from there. Avoids origin hits but still bills every CDN request, and it doesn't scale across proxy instances."
+    },
+    {
+      "key": "3",
+      "label": "Short TTL with revalidation",
+      "description": "Use short max-age and revalidate with ETags on each expiry. Keeps thumbnails fresh after source edits, but each revalidation still bills a CDN request and may hit the slow origin."
+    },
+    {
+      "key": "4",
+      "label": "Pre-generate on upload",
+      "description": "Generate all thumbnail sizes when the source image is uploaded and store them in object storage. Removes on-demand latency, but costs storage and wastes work on sizes nobody requests."
+    }
+  ],
+  "other": "5",
+  "seen": "0263a3ad91be534e",
+  "multi": false
+}

@@ -1,0 +1,21 @@
+[
+  {
+    "id": "9a84419f-9a4a-4b3e-a5ac-5cd6f281ca70",
+    "kind": "tools",
+    "at": "2026-10-20T18:26:25Z",
+    "took_ms": 5020,
+    "calls": [
+      {
+        "tool": "Bash",
+        "summary": "ls -la ~/Downloads | tail -5",
+        "ok": true
+      }
+    ]
+  },
+  {
+    "id": "08522aff-0ff6-4ae4-83cb-af9e6e13b960",
+    "kind": "note",
+    "at": "2026-10-20T18:27:02Z",
+    "text": "Context compacted"
+  }
+]

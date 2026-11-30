@@ -149,6 +149,32 @@ func Download(tag, dir string) (string, error) {
 	return f.Name(), nil
 }
 
+// ErrNoAsset means a release has no file of that name.
+var ErrNoAsset = errors.New("the release has no such file")
+
+// Fetch downloads one of tag's files, checked against the release's
+// checksums.txt. A file the checksums don't list is ErrNoAsset.
+func Fetch(tag, name string) ([]byte, error) {
+	base := DownloadsURL() + "/download/" + tag + "/"
+	sums, err := fetch(base + "checksums.txt")
+	if err != nil {
+		return nil, err
+	}
+	want, err := sumFor(sums, name)
+	if err != nil {
+		return nil, fmt.Errorf("%s: %w", name, ErrNoAsset)
+	}
+	data, err := fetch(base + name)
+	if err != nil {
+		return nil, err
+	}
+	got := sha256.Sum256(data)
+	if hex.EncodeToString(got[:]) != want {
+		return nil, fmt.Errorf("%s doesn't match the release's checksum; not installing it", name)
+	}
+	return data, nil
+}
+
 func fetch(url string) ([]byte, error) {
 	resp, err := client.Get(url)
 	if err != nil {

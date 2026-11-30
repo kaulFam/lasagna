@@ -2,7 +2,7 @@
 
 One place to run many Claude Code agents across the repos in your work dir. Each piece of work gets its own agent, its own git worktrees and branches, and keeps track of its tickets, PRs, docs and screenshots, so you can run several at once and see at a glance which ones need you.
 
-It's a terminal UI on top of tmux, with a small daemon behind it. It runs on one machine today; several machines in one UI, remote boxes and a Mac app are next.
+It's a terminal UI on top of tmux, with a small daemon behind it. It runs on one machine or several, with a terminal UI, a web UI and a Mac app; remote boxes are next.
 
 ## Web UI
 
@@ -17,6 +17,17 @@ The link holds the daemon's token, so opening it signs the browser in (for 30 da
 Without Tailscale the web UI still works on the machine itself, at `http://127.0.0.1:7433`. The first time the daemon serves on the tailnet, macOS may ask whether `lasagna` may accept incoming connections: allow it.
 
 On a wide screen it shows the rail, the agent's terminal and the work pane side by side; on a tablet the rail is a drawer. On a phone it has three tabs: Works (with a count of works that need you), Agent and Details. The Agent tab has the terminal, a box to type a message into, and keys a phone keyboard lacks (Esc, Ctrl-C, arrows, Tab, Enter, 1/2/3, y/n). Fit resizes the agent's window to the phone while it is open there; it goes back to your terminal's size when the last browser fitting it closes (or stops answering), and `f` on the rail takes it back at any time.
+
+## Mac app
+
+On a Mac, `install.sh` and `lasagna update` also install Lasagna.app to `~/Applications` (`LASAGNA_NO_APP=1` skips it). Open it with `lasagna app`. It is another client of the same daemon, beside the TUI and the web UI: works on the left, the agent's conversation as a chat in the middle, the work's details on the right. The agents are the same Claude Code sessions in tmux, so the TUI keeps working as before.
+
+- The chat is read from Claude's transcript. Return sends a message, Shift-Return makes a new line, a pasted or dropped screenshot is attached and its path put in the message, and Esc interrupts.
+- When Claude asks for permission or asks a question, the dialog shows as a card above the composer. The app answers it only while the same dialog is still on the agent's screen; if it changed, the card reloads.
+- ⌘T shows the agent's terminal. ⌘N makes a work (Run on picks a joined machine), ⌘E edits the summary, ⌘L adds a link, ⌘⌫ completes the work, ⌘K searches, ⌘1 to ⌘9 and ⌘[ ⌘] move between works, ⌘⌥0 shows or hides the details.
+- If the daemon isn't running, the app says so and its Start button starts it.
+
+The app is ad-hoc signed. Installed with curl it opens without a Gatekeeper prompt; downloaded in a browser it needs System Settings → Privacy & Security → Open Anyway once. While it runs, `lasagna update` leaves the new version beside it, and it swaps in when you next open the app.
 
 ## Second machine
 

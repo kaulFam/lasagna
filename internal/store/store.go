@@ -122,6 +122,11 @@ func Open(path string) (*Store, error) {
 			return nil, fmt.Errorf("adding works.%s: %w", c.name, err)
 		}
 	}
+	// The agent's transcript, as its hooks last gave it: NULL until one says.
+	if err := addColumn(db, "works", "transcript", "TEXT"); err != nil {
+		db.Close()
+		return nil, fmt.Errorf("adding works.transcript: %w", err)
+	}
 	if err := addColumn(db, "work_tickets", "checked_at", "INTEGER NOT NULL DEFAULT 0"); err != nil {
 		db.Close()
 		return nil, fmt.Errorf("adding work_tickets.checked_at: %w", err)
@@ -463,6 +468,28 @@ func (s *Store) SetStatus(id, status, detail string) (bool, error) {
 	}
 	n, _ := res.RowsAffected()
 	return n > 0, nil
+}
+
+// SetTranscript records the path of a work's agent's transcript and reports
+// whether it changed. A /clear or a resume moves it to a new file.
+func (s *Store) SetTranscript(id, path string) (bool, error) {
+	res, err := s.db.Exec(`UPDATE works SET transcript = ? WHERE id = ? AND transcript IS NOT ?`, path, id, path)
+	if err != nil {
+		return false, err
+	}
+	n, _ := res.RowsAffected()
+	return n > 0, nil
+}
+
+// Transcript is the path of a work's agent's transcript, or "" when no hook
+// has said yet.
+func (s *Store) Transcript(id string) (string, error) {
+	var path sql.NullString
+	err := s.db.QueryRow(`SELECT transcript FROM works WHERE id = ?`, id).Scan(&path)
+	if errors.Is(err, sql.ErrNoRows) {
+		return "", ErrNotFound
+	}
+	return path.String, err
 }
 
 // SetSummary changes a work's summary.

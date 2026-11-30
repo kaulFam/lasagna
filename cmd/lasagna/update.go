@@ -12,6 +12,7 @@ import (
 
 	"github.com/vaibhavkaul/lasagna/internal/client"
 	"github.com/vaibhavkaul/lasagna/internal/config"
+	"github.com/vaibhavkaul/lasagna/internal/macapp"
 	"github.com/vaibhavkaul/lasagna/internal/release"
 	"github.com/vaibhavkaul/lasagna/internal/tmux"
 	"github.com/vaibhavkaul/lasagna/internal/uninstall"
@@ -59,6 +60,11 @@ func doUpdate(force, restartOnly bool, out io.Writer) error {
 			return fmt.Errorf("this lasagna is a %q build, which can't be compared with %s; run `lasagna update --force` to install %s", version, r.Tag, r.Tag)
 		case ok && !newer && !force:
 			fmt.Fprintf(out, "lasagna %s is the latest release.\n", version)
+			if macapp.Missing() {
+				if msg := macapp.Update(r.Tag); msg != "" {
+					fmt.Fprintln(out, msg)
+				}
+			}
 			return nil
 		}
 		tag = r.Tag
@@ -91,6 +97,10 @@ func doUpdate(force, restartOnly bool, out io.Writer) error {
 			return fmt.Errorf("replacing %s: %w", exe, err)
 		}
 		fmt.Fprintf(out, "Installed %s to %s.\n", tag, exe)
+		// The Mac app is optional: a failure is only a warning.
+		if msg := macapp.Update(tag); msg != "" {
+			fmt.Fprintln(out, msg)
+		}
 	}
 
 	t := tmux.Tmux{Socket: config.Socket()}

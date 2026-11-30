@@ -279,3 +279,21 @@ func TestRailFit(t *testing.T) {
 		t.Fatal("the note stayed after the next key")
 	}
 }
+
+// The rail and the work pane (which folds events with Apply) skip event
+// types they don't know, such as a work's chat and dialogs, leaving the
+// works as they were.
+func TestApplySkipsUnknownEvents(t *testing.T) {
+	works := []api.Work{{ID: "w-1", Status: api.StatusWorking, StatusDetail: ""}}
+	for _, ev := range []api.Event{
+		{Type: "chat", ID: "w-1", Items: []api.ChatItem{{ID: "u1", Kind: api.ChatUser, Text: "hi"}}},
+		{Type: "prompt", ID: "w-1", Prompt: &api.Prompt{Kind: api.PromptPermission, Tool: "Bash"}},
+		{Type: "prompt", ID: "w-1"},
+		{Type: "something-later", ID: "w-1", Status: api.StatusEnded},
+	} {
+		got := Apply(append([]api.Work{}, works...), ev)
+		if len(got) != 1 || got[0].ID != "w-1" || got[0].Status != api.StatusWorking {
+			t.Fatalf("after a %s event: %+v", ev.Type, got)
+		}
+	}
+}

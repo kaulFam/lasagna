@@ -1,0 +1,39 @@
+[
+  {
+    "id": "dbd94475-8bfc-4af2-be21-880b961690a0",
+    "kind": "user",
+    "at": "2026-10-22T13:59:44Z",
+    "text": "make the logo a bit bigger and move the title under it",
+    "images": 1
+  },
+  {
+    "id": "6afb956b-031f-4649-ac8a-e15ec5231082",
+    "kind": "assistant",
+    "at": "2026-10-22T13:59:52Z",
+    "markdown": "Two runs failed, both on the same timeout."
+  },
+  {
+    "id": "194f1ee2-a2dc-4185-93ff-cbb9b9d8669d",
+    "kind": "tools",
+    "at": "2026-10-22T14:00:00Z",
+    "took_ms": 2136,
+    "calls": [
+      {
+        "tool": "Bash",
+        "summary": "unzip -o ~/Downloads/test-logs.zip -d /tmp/logs",
+        "ok": true
+      },
+      {
+        "tool": "bash",
+        "summary": "recent failures",
+        "ok": false
+      },
+      {
+        "tool": "Bash",
+        "summary": "ls /tmp/logs/missing",
+        "ok": false,
+        "running": true
+      }
+    ]
+  }
+]

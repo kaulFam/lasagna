@@ -1,0 +1,21 @@
+{"type":"permission-mode"}
+{"type":"pr-link","timestamp":"2026-10-20T18:26:18.095Z"}
+{"parentUuid":"e3987d5f-9180-4d43-b03c-b3d1b6d3d968","isSidechain":false,"type":"assistant","uuid":"9a84419f-9a4a-4b3e-a5ac-5cd6f281ca70","timestamp":"2026-10-20T18:26:25.899Z","message":{"role":"assistant","id":"msg_011CgDxceqrJsu1BHJvncicV","model":"claude-opus-5-5","type":"message","content":[{"type":"tool_use","id":"toolu_01C8our3H42SJs8rYDDbd5QD","name":"Bash","input":{"command":"ls -la ~/Downloads | tail -5","description":"List recent downloads"}}]},"sessionId":"00000000-0000-4000-8000-000000000000"}
+{"parentUuid":"9a84419f-9a4a-4b3e-a5ac-5cd6f281ca70","isSidechain":false,"type":"user","uuid":"467a7200-81dc-4287-9cd8-b87d6163eba1","timestamp":"2026-10-20T18:26:30.919Z","promptId":"63f3b9e9-ea3b-4bfe-82ff-a7edd9a58602","message":{"role":"user","content":[{"type":"tool_result","tool_use_id":"toolu_01C8our3H42SJs8rYDDbd5QD","content":"(output trimmed)"}]},"sessionId":"00000000-0000-4000-8000-000000000000"}
+{"type":"last-prompt"}
+{"type":"ai-title"}
+{"type":"permission-mode"}
+{"type":"pr-link","timestamp":"2026-10-20T18:27:01.564Z"}
+{"parentUuid":null,"isSidechain":false,"type":"system","subtype":"compact_boundary","level":"info","uuid":"08522aff-0ff6-4ae4-83cb-af9e6e13b960","timestamp":"2026-10-20T18:27:02.147Z","content":"Conversation compacted","compactMetadata":{"trigger":"auto"}}
+{"parentUuid":"08522aff-0ff6-4ae4-83cb-af9e6e13b960","isSidechain":false,"type":"attachment","uuid":"3d3d1f74-2f68-443f-b660-8fb909f93798","timestamp":"2026-10-20T18:27:02.147Z","attachment":{"type":"session_context"}}
+{"parentUuid":"3d3d1f74-2f68-443f-b660-8fb909f93798","isSidechain":false,"type":"attachment","uuid":"d15200d7-742d-4286-b1c6-be24bda1dc3b","timestamp":"2026-10-20T18:27:02.147Z","attachment":{"type":"date"}}
+{"parentUuid":"d15200d7-742d-4286-b1c6-be24bda1dc3b","isSidechain":false,"isCompactSummary":true,"isVisibleInTranscriptOnly":true,"type":"user","uuid":"ec93b92d-8b70-4b6e-a0b7-adbd5ae791a0","timestamp":"2026-10-20T18:27:01.563Z","promptId":"63f3b9e9-ea3b-4bfe-82ff-a7edd9a58602","message":{"role":"user","content":"This session is being continued from a previous conversation. Summary: unpacked the logs and fixed the timeout."},"sessionId":"00000000-0000-4000-8000-000000000000"}
+{"parentUuid":"ec93b92d-8b70-4b6e-a0b7-adbd5ae791a0","isSidechain":false,"type":"attachment","uuid":"915d56df-46f8-4d1b-8e76-48f8b25db339","timestamp":"2026-10-20T18:26:30.943Z","attachment":{"type":"total_tokens_reminder"}}
+{"parentUuid":"915d56df-46f8-4d1b-8e76-48f8b25db339","isSidechain":false,"type":"attachment","uuid":"012b0973-d38b-40a7-83c6-1873205f2dfb","timestamp":"2026-10-20T18:27:02.023Z","attachment":{"type":"compact_file_reference"}}
+{"parentUuid":"012b0973-d38b-40a7-83c6-1873205f2dfb","isSidechain":false,"type":"attachment","uuid":"51ab9b4e-6f2d-4c40-a42e-e62b6420e7f5","timestamp":"2026-10-20T18:27:02.023Z","attachment":{"type":"file"}}
+{"parentUuid":"51ab9b4e-6f2d-4c40-a42e-e62b6420e7f5","isSidechain":false,"type":"attachment","uuid":"ebd03920-d3a9-48bd-9e4a-905acc936ed7","timestamp":"2026-10-20T18:27:02.023Z","attachment":{"type":"file"}}
+{"parentUuid":"ebd03920-d3a9-48bd-9e4a-905acc936ed7","isSidechain":false,"type":"attachment","uuid":"1dc9c5b0-842c-4d60-bdeb-43b37e35f398","timestamp":"2026-10-20T18:27:02.023Z","attachment":{"type":"compact_file_reference"}}
+{"parentUuid":"1dc9c5b0-842c-4d60-bdeb-43b37e35f398","isSidechain":false,"type":"attachment","uuid":"1a4b4a86-876a-4d8d-86d4-54da659b48e0","timestamp":"2026-10-20T18:27:02.023Z","attachment":{"type":"file"}}
+{"parentUuid":"1a4b4a86-876a-4d8d-86d4-54da659b48e0","isSidechain":false,"type":"attachment","uuid":"b904b6b7-03a7-42c5-ad86-2fc49f4a6739","timestamp":"2026-10-20T18:27:02.023Z","attachment":{"type":"task_status"}}
+{"parentUuid":"b904b6b7-03a7-42c5-ad86-2fc49f4a6739","isSidechain":false,"type":"attachment","uuid":"ae6622c6-3ac4-48a6-bfe6-0005cb93ea8a","timestamp":"2026-10-20T18:27:02.029Z","attachment":{"type":"invoked_skills"}}
+{"parentUuid":"ae6622c6-3ac4-48a6-bfe6-0005cb93ea8a","isSidechain":false,"type":"attachment","uuid":"870e6a0e-752d-4e2c-a9ac-f41ae8d03b4f","timestamp":"2026-10-20T18:27:02.043Z","attachment":{"type":"deferred_tools_delta"}}

@@ -1,0 +1,439 @@
+// Package chat reads a work's agent as a conversation: its Claude Code
+// transcript (JSON lines) turned into chat items, and the dialog its screen
+// shows (dialog.go).
+package chat
+
+import (
+	"bufio"
+	"encoding/json"
+	"io"
+	"regexp"
+	"sort"
+	"strconv"
+	"strings"
+	"time"
+	"unicode/utf8"
+
+	"github.com/vaibhavkaul/lasagna/internal/api"
+)
+
+// Parse reads a whole transcript into chat items, oldest first.
+func Parse(r io.Reader) []api.ChatItem {
+	p := NewParser()
+	sc := bufio.NewScanner(r)
+	sc.Buffer(make([]byte, 0, 64<<10), 64<<20)
+	for sc.Scan() {
+		p.Line(sc.Bytes())
+	}
+	return p.Items()
+}
+
+// Parser turns transcript lines into chat items as they come. An item can
+// still change after it was made: a group of tool calls grows until
+// something else is said, a call gets its result, a question its answer.
+type Parser struct {
+	items []*entry
+	// open is the group of tool calls still growing, or nil.
+	open *entry
+	// calls finds a call's group and place by its tool_use id, and
+	// questions the items a question tool call made.
+	calls     map[string]callRef
+	questions map[string][]*entry
+	// changed are the items made or changed since the last Changed.
+	changed map[*entry]bool
+}
+
+type entry struct {
+	item api.ChatItem
+	// first and last are a tool group's first call and latest result.
+	first, last time.Time
+	// msg is an assistant message's id: its text blocks come as lines of
+	// their own and make one item.
+	msg string
+}
+
+type callRef struct {
+	e *entry
+	n int
+}
+
+// NewParser returns a parser with nothing read yet.
+func NewParser() *Parser {
+	return &Parser{calls: map[string]callRef{}, questions: map[string][]*entry{}, changed: map[*entry]bool{}}
+}
+
+// line is the part of a transcript line the parser reads.
+type line struct {
+	Type             string `json:"type"`
+	Subtype          string `json:"subtype"`
+	UUID             string `json:"uuid"`
+	Timestamp        string `json:"timestamp"`
+	IsSidechain      bool   `json:"isSidechain"`
+	IsMeta           bool   `json:"isMeta"`
+	IsCompactSummary bool   `json:"isCompactSummary"`
+	VisibleOnly      bool   `json:"isVisibleInTranscriptOnly"`
+	Message          struct {
+		ID      string          `json:"id"`
+		Role    string          `json:"role"`
+		Content json.RawMessage `json:"content"`
+	} `json:"message"`
+}
+
+type block struct {
+	Type      string          `json:"type"`
+	Text      string          `json:"text"`
+	ID        string          `json:"id"`
+	Name      string          `json:"name"`
+	Input     json.RawMessage `json:"input"`
+	ToolUseID string          `json:"tool_use_id"`
+	IsError   bool            `json:"is_error"`
+}
+
+// Line reads one transcript line. Lines it doesn't know, or can't read,
+// are skipped.
+func (p *Parser) Line(b []byte) {
+	var l line
+	if json.Unmarshal(b, &l) != nil || l.UUID == "" {
+		return
+	}
+	// A subagent's own lines belong to the call that started it, which is
+	// already one call of its group.
+	if l.IsSidechain {
+		return
+	}
+	at, _ := time.Parse(time.RFC3339Nano, l.Timestamp)
+	switch l.Type {
+	case "system":
+		if l.Subtype == "compact_boundary" {
+			p.note(l.UUID, at, "Context compacted")
+		}
+	case "assistant":
+		p.assistant(l, at)
+	case "user":
+		p.user(l, at)
+	}
+}
+
+func (p *Parser) add(e *entry) *entry {
+	p.items = append(p.items, e)
+	p.changed[e] = true
+	return e
+}
+
+func (p *Parser) note(id string, at time.Time, text string) {
+	p.open = nil
+	p.add(&entry{item: api.ChatItem{ID: id, Kind: api.ChatNote, At: stamp(at), Text: text}})
+}
+
+func (p *Parser) assistant(l line, at time.Time) {
+	var blocks []block
+	if json.Unmarshal(l.Message.Content, &blocks) != nil {
+		return
+	}
+	for i, b := range blocks {
+		switch b.Type {
+		case "text":
+			if strings.TrimSpace(b.Text) == "" {
+				continue
+			}
+			p.open = nil
+			// Another block of the message just said: the same item.
+			if n := len(p.items); n > 0 && l.Message.ID != "" {
+				if last := p.items[n-1]; last.item.Kind == api.ChatAssistant && last.msg == l.Message.ID {
+					last.item.Markdown += "\n\n" + b.Text
+					p.changed[last] = true
+					continue
+				}
+			}
+			p.add(&entry{item: api.ChatItem{ID: blockID(l.UUID, i, blocks), Kind: api.ChatAssistant, At: stamp(at), Markdown: b.Text},
+				msg: l.Message.ID})
+		case "tool_use":
+			if b.Name == "AskUserQuestion" {
+				p.question(l, i, blocks, b, at)
+				continue
+			}
+			if p.open == nil {
+				p.open = p.add(&entry{item: api.ChatItem{ID: blockID(l.UUID, i, blocks), Kind: api.ChatTools, At: stamp(at)},
+					first: at, last: at})
+			}
+			g := p.open
+			g.item.Calls = append(g.item.Calls, api.ChatCall{Tool: b.Name, Summary: Summary(b.Name, b.Input), Running: true})
+			p.calls[b.ID] = callRef{e: g, n: len(g.item.Calls) - 1}
+			p.changed[g] = true
+		}
+	}
+}
+
+// blockID is the id of the item block i of a line starts: the line's uuid,
+// with the block's place added when the line holds more than one block
+// that makes an item.
+func blockID(uuid string, i int, blocks []block) string {
+	n := 0
+	for _, b := range blocks {
+		if b.Type == "text" || b.Type == "tool_use" {
+			n++
+		}
+	}
+	if n <= 1 || i == 0 {
+		return uuid
+	}
+	return uuid + "-" + strconv.Itoa(i)
+}
+
+// question turns an AskUserQuestion call into one item per question.
+func (p *Parser) question(l line, i int, blocks []block, b block, at time.Time) {
+	p.open = nil
+	var in struct {
+		Questions []struct {
+			Question    string `json:"question"`
+			MultiSelect bool   `json:"multiSelect"`
+			Options     []struct {
+				Label string `json:"label"`
+			} `json:"options"`
+		} `json:"questions"`
+	}
+	_ = json.Unmarshal(b.Input, &in)
+	id := blockID(l.UUID, i, blocks)
+	for n, q := range in.Questions {
+		item := api.ChatItem{ID: id, Kind: api.ChatQuestion, At: stamp(at), Prompt: q.Question, Multi: q.MultiSelect, Options: []string{}}
+		if n > 0 {
+			item.ID = id + "-q" + strconv.Itoa(n+1)
+		}
+		for _, o := range q.Options {
+			item.Options = append(item.Options, o.Label)
+		}
+		p.questions[b.ID] = append(p.questions[b.ID], p.add(&entry{item: item}))
+	}
+}
+
+// commandTag reads a slash command the user typed, as Claude Code writes
+// it: <command-name>/x</command-name> and its <command-args>.
+var commandTag = regexp.MustCompile(`(?s)<command-name>(.*?)</command-name>`)
+var argsTag = regexp.MustCompile(`(?s)<command-args>(.*?)</command-args>`)
+
+func (p *Parser) user(l line, at time.Time) {
+	if l.IsMeta || l.IsCompactSummary || l.VisibleOnly {
+		return
+	}
+	var text []string
+	images := 0
+	var s string
+	if json.Unmarshal(l.Message.Content, &s) == nil {
+		text = append(text, s)
+	} else {
+		var blocks []block
+		if json.Unmarshal(l.Message.Content, &blocks) != nil {
+			return
+		}
+		for _, b := range blocks {
+			switch b.Type {
+			case "text":
+				text = append(text, b.Text)
+			case "image":
+				images++
+			case "tool_result":
+				p.result(b, at)
+			}
+		}
+	}
+	var said []string
+	for _, t := range text {
+		t = strings.TrimSpace(t)
+		switch {
+		case t == "":
+		case strings.HasPrefix(t, "[Request interrupted by user"):
+			p.note(l.UUID, at, "Interrupted")
+			return
+		case strings.HasPrefix(t, "<command-name>") || strings.HasPrefix(t, "<command-message>"):
+			if m := commandTag.FindStringSubmatch(t); m != nil {
+				cmd := strings.TrimSpace(m[1])
+				if a := argsTag.FindStringSubmatch(t); a != nil && strings.TrimSpace(a[1]) != "" {
+					cmd += " " + strings.TrimSpace(a[1])
+				}
+				said = append(said, cmd)
+			}
+		case strings.HasPrefix(t, "<"):
+			// Command output, reminders and hook output, not the user's words.
+		default:
+			said = append(said, t)
+		}
+	}
+	if len(said) == 0 && images == 0 {
+		return
+	}
+	p.open = nil
+	p.add(&entry{item: api.ChatItem{ID: l.UUID, Kind: api.ChatUser, At: stamp(at), Text: strings.Join(said, "\n\n"), Images: images}})
+}
+
+// result records a tool call's result on its call, or a question's answer.
+func (p *Parser) result(b block, at time.Time) {
+	if qs, ok := p.questions[b.ToolUseID]; ok {
+		for _, q := range qs {
+			q.item.Answered = true
+			p.changed[q] = true
+		}
+		return
+	}
+	ref, ok := p.calls[b.ToolUseID]
+	if !ok {
+		return
+	}
+	c := &ref.e.item.Calls[ref.n]
+	c.OK, c.Running = !b.IsError, false
+	if at.After(ref.e.last) {
+		ref.e.last = at
+	}
+	ref.e.item.TookMS = ref.e.last.Sub(ref.e.first).Milliseconds()
+	p.changed[ref.e] = true
+}
+
+// Items is every item read so far, oldest first.
+func (p *Parser) Items() []api.ChatItem {
+	out := make([]api.ChatItem, 0, len(p.items))
+	for _, e := range p.items {
+		out = append(out, Capped(e.item))
+	}
+	return out
+}
+
+// Changed is the items made or changed since it was last called, oldest
+// first.
+func (p *Parser) Changed() []api.ChatItem {
+	var out []api.ChatItem
+	for _, e := range p.items {
+		if p.changed[e] {
+			out = append(out, Capped(e.item))
+		}
+	}
+	p.changed = map[*entry]bool{}
+	return out
+}
+
+// Len is how many items were read.
+func (p *Parser) Len() int { return len(p.items) }
+
+// Page is the limit items before the one with id after (the newest limit
+// when after is empty), oldest first, and the cursor for the page before
+// it: its oldest item's id, or "" when nothing is older.
+func Page(items []api.ChatItem, after string, limit int) api.ChatPage {
+	if limit <= 0 {
+		limit = 200
+	}
+	end := len(items)
+	if after != "" {
+		end = 0
+		for i, it := range items {
+			if it.ID == after {
+				end = i
+				break
+			}
+		}
+	}
+	start := max(end-limit, 0)
+	page := api.ChatPage{Items: append([]api.ChatItem{}, items[start:end]...)}
+	if start > 0 {
+		page.Cursor = items[start].ID
+	}
+	return page
+}
+
+// stamp is a time as the chat gives it: RFC 3339, in UTC, to the second.
+func stamp(t time.Time) string {
+	if t.IsZero() {
+		return ""
+	}
+	return t.UTC().Format(time.RFC3339)
+}
+
+// summaryLen is the most of a tool's input a call shows.
+const summaryLen = 120
+
+// Summary is a tool call's main input on one line, cut to 120 characters:
+// a command, a path, a pattern or a query.
+func Summary(tool string, input json.RawMessage) string {
+	var in map[string]any
+	_ = json.Unmarshal(input, &in)
+	str := func(k string) string { s, _ := in[k].(string); return s }
+	var s string
+	switch tool {
+	case "Bash":
+		s = str("command")
+	case "Edit", "MultiEdit", "Write", "Read", "NotebookEdit":
+		s = str("file_path")
+		if s == "" {
+			s = str("notebook_path")
+		}
+	case "Grep", "Glob":
+		s = str("pattern")
+		if s == "" {
+			s = str("path")
+		}
+	case "Agent", "Task":
+		s = str("description")
+	case "WebFetch":
+		s = str("url")
+	case "Skill":
+		s = str("skill")
+	}
+	if s == "" {
+		for _, k := range []string{"description", "query", "url", "path", "file_path", "command", "pattern", "name", "title", "prompt"} {
+			if s = str(k); s != "" {
+				break
+			}
+		}
+	}
+	if s == "" {
+		// Anything else: its first string input, by name.
+		keys := make([]string, 0, len(in))
+		for k := range in {
+			keys = append(keys, k)
+		}
+		sort.Strings(keys)
+		for _, k := range keys {
+			if s = str(k); s != "" {
+				break
+			}
+		}
+	}
+	return cut(strings.Join(strings.Fields(s), " "), summaryLen)
+}
+
+// cut shortens s to n characters, ending with … when cut.
+func cut(s string, n int) string {
+	if utf8.RuneCountInString(s) <= n {
+		return s
+	}
+	r := []rune(s)
+	return string(r[:n-1]) + "…"
+}
+
+// Capped is it cut to fit api.MaxChatItem: its longest text is shortened,
+// and a group of more calls than fit keeps its first ones.
+func Capped(it api.ChatItem) api.ChatItem {
+	for {
+		b, _ := json.Marshal(it)
+		if len(b) <= api.MaxChatItem {
+			return it
+		}
+		it.Truncated = true
+		var longest *string
+		for _, f := range []*string{&it.Markdown, &it.Text, &it.Input, &it.Prompt} {
+			if longest == nil || len(*f) > len(*longest) {
+				longest = f
+			}
+		}
+		over := len(b) - api.MaxChatItem + 64
+		switch {
+		case len(*longest) > 0:
+			keep := max(len(*longest)-over, 0)
+			for keep > 0 && !utf8.RuneStart((*longest)[keep]) {
+				keep--
+			}
+			*longest = (*longest)[:keep]
+		case len(it.Calls) > 1:
+			it.Calls = it.Calls[:len(it.Calls)*9/10]
+		default:
+			return it
+		}
+	}
+}

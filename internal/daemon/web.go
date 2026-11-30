@@ -243,24 +243,9 @@ func (s *Server) sendHandler(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, err.Error(), http.StatusConflict)
 		return
 	}
-	if req.Text != "" {
-		buf := "lasagna-web-" + randomHex(4)
-		if _, err := s.Tmux.Run("set-buffer", "-b", buf, "--", req.Text); err != nil {
-			http.Error(w, err.Error(), http.StatusInternalServerError)
-			return
-		}
-		// -p pastes as a bracketed paste when the program asked for one,
-		// as Claude Code does, so newlines don't send the message early.
-		if _, err := s.Tmux.Run("paste-buffer", "-p", "-d", "-b", buf, "-t", pane); err != nil {
-			http.Error(w, err.Error(), http.StatusInternalServerError)
-			return
-		}
-	}
-	if req.Enter {
-		if _, err := s.Tmux.Run("send-keys", "-t", pane, "Enter"); err != nil {
-			http.Error(w, err.Error(), http.StatusInternalServerError)
-			return
-		}
+	if err := s.paste(pane, req.Text, req.Enter); err != nil {
+		http.Error(w, err.Error(), http.StatusInternalServerError)
+		return
 	}
 	w.WriteHeader(http.StatusNoContent)
 }

@@ -1,0 +1,16 @@
+{
+  "kind": "question",
+  "prompt": "Ready to submit your answers?",
+  "options": [
+    {
+      "key": "1",
+      "label": "Submit answers"
+    },
+    {
+      "key": "2",
+      "label": "Cancel"
+    }
+  ],
+  "seen": "93c15c14241bf5a9",
+  "multi": false
+}
