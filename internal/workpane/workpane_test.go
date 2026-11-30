@@ -20,7 +20,7 @@ func TestViewShowsTheWorksLinks(t *testing.T) {
 	var m tea.Model = Model{id: "w-1", width: 46}
 	m, _ = m.Update(eventMsg(api.Event{Type: "snapshot", Works: []api.Work{w}}))
 	view := m.View()
-	for _, want := range []string{"Speed up login", "B2B-1", "In Progress", "Login is slow", "tb", "B2B-1-speed-up-login", "tb #7", "✓", "approved"} {
+	for _, want := range []string{"Speed up login", "B2B-1", "In Progress", "Login is slow", "tb", "B2B-1-speed-up-login", "tb\n    ✓ #7", "✓", "approved"} {
 		if !strings.Contains(view, want) {
 			t.Fatalf("view lacks %q:\n%s", want, view)
 		}
@@ -115,7 +115,7 @@ func TestItemsWrapToTwoLines(t *testing.T) {
 		}
 	}
 	plain := ansi.Strip(view)
-	for _, start := range []string{"terraform #6948", "≡ [PLAT-5882]"} {
+	for _, start := range []string{"· #6948", "≡ [PLAT-5882]"} {
 		i := strings.Index(plain, start)
 		if i < 0 {
 			t.Fatalf("%q missing:\n%s", start, plain)
@@ -183,12 +183,19 @@ func TestPRsShowTheirState(t *testing.T) {
 	if !strings.Contains(view, "PRs  2 open · 1 merged · 1 closed") {
 		t.Fatalf("no counts in the header:\n%s", view)
 	}
-	failing, open := strings.Index(view, "appian #3"), strings.Index(view, "terraform #2")
-	merged, closed := strings.Index(view, "merged terraform #1"), strings.Index(view, "closed web #4")
-	if failing < 0 || open < failing || merged < open || closed < merged {
-		t.Fatalf("PRs not ordered failing, open, merged, closed:\n%s", view)
+	// Grouped by repo, repos ordered by their most urgent PR: appian (a
+	// failing PR), terraform (an open one, then its merged one), web (closed).
+	order := []string{"  appian\n", "#3", "  terraform\n", "#2", "merged #1", "  web\n", "closed #4"}
+	prs := view[strings.Index(view, "PRs  "):]
+	at := -1
+	for _, s := range order {
+		i := strings.Index(prs, s)
+		if i < at {
+			t.Fatalf("%q out of order:\n%s", s, view)
+		}
+		at = i
 	}
-	if strings.Contains(view, "terraform #1 · approved") {
+	if strings.Contains(view, "#1 · approved") || strings.Contains(view, "terraform #2") {
 		t.Fatalf("a merged PR still shows its review:\n%s", view)
 	}
 	ls := links(w)

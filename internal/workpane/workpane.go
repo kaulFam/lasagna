@@ -165,7 +165,31 @@ func prRows(w api.Work) []prRow {
 		}
 		rows = append(rows, prRow{name: name, pr: p, linked: true})
 	}
-	sort.SliceStable(rows, func(i, j int) bool { return prRank(rows[i].pr) < prRank(rows[j].pr) })
+	// Grouped by repo: a repo goes where its most urgent PR would, so repos
+	// with nothing left to do sink to the bottom. Ties keep the order the
+	// repos were found in; inside a repo, PRs go most urgent first.
+	urgency := map[string]int{}
+	for _, r := range rows {
+		if u, ok := urgency[r.name]; !ok || prRank(r.pr) < u {
+			urgency[r.name] = prRank(r.pr)
+		}
+	}
+	first := map[string]int{}
+	for i, r := range rows {
+		if _, ok := first[r.name]; !ok {
+			first[r.name] = i
+		}
+	}
+	sort.SliceStable(rows, func(i, j int) bool {
+		a, b := rows[i], rows[j]
+		if a.name != b.name {
+			if urgency[a.name] != urgency[b.name] {
+				return urgency[a.name] < urgency[b.name]
+			}
+			return first[a.name] < first[b.name]
+		}
+		return prRank(a.pr) < prRank(b.pr)
+	})
 	return rows
 }
 
@@ -490,8 +514,11 @@ func (m Model) View() string {
 
 	rows := prRows(w)
 	b.WriteString("\n" + sectStyle.Render("PRs") + dimStyle.Render(prCounts(rows)) + "\n")
-	for _, r := range rows {
-		b.WriteString(item("  "+prGlyph(r.pr)+" ", prText(r.name, r.pr)))
+	for i, r := range rows {
+		if i == 0 || rows[i-1].name != r.name {
+			b.WriteString("  " + repoStyle.Render(rail.Truncate(r.name, width-2)) + "\n")
+		}
+		b.WriteString(item("    "+prGlyph(r.pr)+" ", prText("", r.pr)))
 		if r.linked && r.pr.URL == m.confirmPR {
 			b.WriteString(waitStyle.Render("    unlink this PR? y/n (the PR itself stays)") + "\n")
 		}
@@ -606,6 +633,7 @@ func itemLines(text string, width int) []string {
 
 var (
 	mergedStyle = lipgloss.NewStyle().Foreground(lipgloss.Color("141")).Bold(true)
+	repoStyle   = lipgloss.NewStyle().Bold(true)
 	closedStyle = lipgloss.NewStyle().Foreground(lipgloss.Color("8")).Bold(true)
 )
 
@@ -655,7 +683,11 @@ func prCounts(rows []prRow) string {
 // its colour and the rest dimmed, with no CI or review left to act on. An
 // open one shows its review in colour.
 func prText(repo string, p api.PR) string {
-	head := fmt.Sprintf("%s #%d", repo, p.Number)
+	// Under a repo heading the repo's name is left out.
+	head := fmt.Sprintf("#%d", p.Number)
+	if repo != "" {
+		head = repo + " " + head
+	}
 	title := ""
 	if p.Title != "" {
 		title = " · " + p.Title
