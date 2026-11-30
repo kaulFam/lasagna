@@ -251,13 +251,146 @@ type NewTicketResult struct {
 }
 
 // Event is one message on GET /events. The first message is a snapshot.
+// Clients skip types they don't know.
 type Event struct {
-	Type   string `json:"type"` // snapshot, created, updated, removed, status
+	Type   string `json:"type"` // snapshot, created, updated, removed, status, chat, prompt
 	Works  []Work `json:"works,omitempty"`
 	Work   *Work  `json:"work,omitempty"`
 	ID     string `json:"id,omitempty"`
 	Status string `json:"status,omitempty"`
 	Detail string `json:"detail,omitempty"`
+	// Items are a work's new or changed chat items, on a "chat" event.
+	Items []ChatItem `json:"items,omitempty"`
+	// Prompt is the dialog a work's agent shows, on a "prompt" event; none
+	// means the dialog is gone.
+	Prompt *Prompt `json:"prompt,omitempty"`
+}
+
+// Kinds of chat item.
+const (
+	ChatUser      = "user"
+	ChatAssistant = "assistant"
+	ChatTools     = "tools"
+	ChatQuestion  = "question"
+	ChatApproval  = "approval"
+	ChatNote      = "note"
+)
+
+// ChatItem is one entry of a work's chat, read from its agent's transcript.
+// Its id is the uuid of the transcript line it starts at; an item that
+// grows (a group of tool calls) keeps its id, so clients replace it.
+type ChatItem struct {
+	ID   string `json:"id"`
+	Kind string `json:"kind"`
+	At   string `json:"at"`
+	// Text is a user message or a note; Images counts the user's images.
+	Text   string `json:"text,omitempty"`
+	Images int    `json:"images,omitempty"`
+	// Markdown is an assistant message.
+	Markdown string `json:"markdown,omitempty"`
+	// TookMS and Calls are a group of tool calls, from the first call to
+	// the last result.
+	TookMS int64      `json:"took_ms,omitempty"`
+	Calls  []ChatCall `json:"calls,omitempty"`
+	// Prompt, Options, Multi and Answered are a question Claude asked.
+	Prompt   string   `json:"prompt,omitempty"`
+	Options  []string `json:"options,omitempty"`
+	Multi    bool     `json:"multi,omitempty"`
+	Answered bool     `json:"answered,omitempty"`
+	// Source, Tool, Input and Pending are an approval.
+	Source  string `json:"source,omitempty"`
+	Tool    string `json:"tool,omitempty"`
+	Input   string `json:"input,omitempty"`
+	Pending bool   `json:"pending,omitempty"`
+	// Truncated says the item was cut to fit MaxChatItem.
+	Truncated bool `json:"truncated,omitempty"`
+}
+
+// MaxChatItem is the most one chat item takes, in bytes of JSON.
+const MaxChatItem = 64 << 10
+
+// MarshalJSON writes a question's multi and answered even when false.
+func (c ChatItem) MarshalJSON() ([]byte, error) {
+	type plain ChatItem
+	if c.Kind != ChatQuestion {
+		return json.Marshal(plain(c))
+	}
+	return json.Marshal(struct {
+		plain
+		Multi    bool `json:"multi"`
+		Answered bool `json:"answered"`
+	}{plain(c), c.Multi, c.Answered})
+}
+
+// ChatCall is one tool call in a group: the tool, its main input cut to a
+// line, and whether it succeeded. Running is set while its result hasn't
+// come.
+type ChatCall struct {
+	Tool    string `json:"tool"`
+	Summary string `json:"summary"`
+	OK      bool   `json:"ok"`
+	Running bool   `json:"running,omitempty"`
+}
+
+// ChatPage is GET /works/{id}/chat: items oldest first, and the cursor that
+// pages further back (empty when there is nothing older).
+type ChatPage struct {
+	Items  []ChatItem `json:"items"`
+	Cursor string     `json:"cursor"`
+}
+
+// Kinds of prompt.
+const (
+	PromptPermission = "permission"
+	PromptQuestion   = "question"
+)
+
+// Prompt is a dialog Claude Code shows in a work's agent pane and waits on:
+// a permission dialog or a question. Seen identifies the dialog as shown;
+// answering it gives Seen back, so a dialog that changed meanwhile isn't
+// answered blind. An empty Prompt means there is none.
+type Prompt struct {
+	Kind    string         `json:"kind,omitempty"`
+	Tool    string         `json:"tool,omitempty"`
+	Input   string         `json:"input,omitempty"`
+	Prompt  string         `json:"prompt,omitempty"`
+	Options []PromptOption `json:"options,omitempty"`
+	Multi   bool           `json:"multi,omitempty"`
+	// Other is the key of a question's row that takes a typed answer.
+	Other string `json:"other,omitempty"`
+	// Subagent is the subagent that asked, when it wasn't the lead agent.
+	Subagent string `json:"subagent,omitempty"`
+	Seen     string `json:"seen,omitempty"`
+}
+
+// MarshalJSON writes a question's multi even when false.
+func (p Prompt) MarshalJSON() ([]byte, error) {
+	type plain Prompt
+	if p.Kind != PromptQuestion {
+		return json.Marshal(plain(p))
+	}
+	return json.Marshal(struct {
+		plain
+		Multi bool `json:"multi"`
+	}{plain(p), p.Multi})
+}
+
+// PromptOption is one choice of a dialog: the key that picks it and its
+// label. Checked is a ticked option of a multi-select question.
+type PromptOption struct {
+	Key         string `json:"key"`
+	Label       string `json:"label"`
+	Description string `json:"description,omitempty"`
+	Checked     bool   `json:"checked,omitempty"`
+}
+
+// Answer is the body of POST /works/{id}/prompt: the Seen of the dialog
+// answered, and either the option to choose (for a multi-select question,
+// every option to tick, comma-separated) or text to type in reply.
+type Answer struct {
+	Seen   string `json:"seen"`
+	Choose string `json:"choose,omitempty"`
+	Text   string `json:"text,omitempty"`
 }
 
 // Resize is the text message a client sends on an attach stream.

@@ -296,6 +296,17 @@ func (s *Server) nodeEvent(n api.Node, nc *nodeConn, m api.NodeMsg) {
 		if json.Unmarshal(m.Body, &works) == nil {
 			s.setNodeWorks(n, works)
 		}
+	case "work.event":
+		// One of the node's works' chat or dialog: told to this daemon's
+		// clients under the main's id for the work.
+		var ev api.Event
+		if json.Unmarshal(m.Body, &ev) != nil || ev.ID == "" || (ev.Type != "chat" && ev.Type != "prompt") {
+			return
+		}
+		ev.ID = RemoteID(n.Name, ev.ID)
+		s.mu.Lock()
+		s.broadcast(ev)
+		s.mu.Unlock()
 	case "term.frame", "term.end":
 		var t api.TermMsg
 		if json.Unmarshal(m.Body, &t) == nil {

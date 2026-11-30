@@ -141,3 +141,50 @@ func TestCompletedWorkKeepsItsStatus(t *testing.T) {
 		t.Fatalf("status = %q, want completed", w.Status)
 	}
 }
+
+// A database from before transcripts gets the column, empty, and keeps the
+// latest path a hook gives.
+func TestTranscriptOnOldDatabase(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "old.db")
+	db, err := sql.Open("sqlite", "file:"+path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := db.Exec(`CREATE TABLE works (id TEXT PRIMARY KEY, summary TEXT NOT NULL, folder TEXT NOT NULL,
+		session TEXT NOT NULL, status TEXT NOT NULL DEFAULT 'starting', error TEXT NOT NULL DEFAULT '',
+		created_at INTEGER NOT NULL);
+		INSERT INTO works VALUES ('w-1', 'Fix login', '/f', 'w-1', 'idle', '', 1)`); err != nil {
+		t.Fatal(err)
+	}
+	db.Close()
+	s, err := Open(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer s.Close()
+	if got, err := s.Transcript("w-1"); err != nil || got != "" {
+		t.Fatalf("transcript before any hook = %q, %v", got, err)
+	}
+	for _, c := range []struct {
+		path    string
+		changed bool
+	}{{"/p/a.jsonl", true}, {"/p/a.jsonl", false}, {"/p/b.jsonl", true}} {
+		if changed, err := s.SetTranscript("w-1", c.path); err != nil || changed != c.changed {
+			t.Fatalf("SetTranscript(%s) = %v, %v", c.path, changed, err)
+		}
+	}
+	if got, _ := s.Transcript("w-1"); got != "/p/b.jsonl" {
+		t.Fatalf("transcript = %q, want the latest", got)
+	}
+	if _, err := s.Transcript("w-2"); !errors.Is(err, ErrNotFound) {
+		t.Fatalf("unknown work: %v", err)
+	}
+	// Reopening keeps it.
+	s.Close()
+	if s, err = Open(path); err != nil {
+		t.Fatal(err)
+	}
+	if got, _ := s.Transcript("w-1"); got != "/p/b.jsonl" {
+		t.Fatalf("transcript after reopening = %q", got)
+	}
+}

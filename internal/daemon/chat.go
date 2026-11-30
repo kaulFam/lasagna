@@ -1,0 +1,586 @@
+package daemon
+
+import (
+	"encoding/json"
+	"errors"
+	"fmt"
+	"io"
+	"net/http"
+	"os"
+	"path/filepath"
+	"sort"
+	"strconv"
+	"strings"
+	"sync"
+	"time"
+
+	"github.com/vaibhavkaul/lasagna/internal/api"
+	"github.com/vaibhavkaul/lasagna/internal/chat"
+)
+
+// A work's chat is its agent's transcript read as chat items. The daemon
+// reads each transcript as it grows, from where it left off, and tells the
+// clients what is new on /events.
+
+// chatLog is how far a work's transcript has been read.
+type chatLog struct {
+	mu   sync.Mutex
+	path string
+	off  int64
+	// rest is a line not yet ended when the file was last read.
+	rest []byte
+	p    *chat.Parser
+}
+
+// chatState is a server's chat logs by work id, and the dialogs last told
+// to the clients.
+type chatState struct {
+	mu   sync.Mutex
+	logs map[string]*chatLog
+	// shown is the Seen of the prompt last broadcast for each work, and gen
+	// counts each work's status changes, so a look for a prompt that was
+	// overtaken stops.
+	shown map[string]string
+	gen   map[string]int
+	// answering serializes answers to one work's dialogs.
+	answering map[string]*sync.Mutex
+}
+
+var chatStates sync.Map // *Server -> *chatState
+
+func (s *Server) chats() *chatState {
+	v, _ := chatStates.LoadOrStore(s, &chatState{logs: map[string]*chatLog{}, shown: map[string]string{},
+		gen: map[string]int{}, answering: map[string]*sync.Mutex{}})
+	return v.(*chatState)
+}
+
+func (s *Server) chatLog(id string) *chatLog {
+	cs := s.chats()
+	cs.mu.Lock()
+	defer cs.mu.Unlock()
+	l := cs.logs[id]
+	if l == nil {
+		l = &chatLog{}
+		cs.logs[id] = l
+	}
+	return l
+}
+
+// forgetChat drops what is kept about a work's chat, once it is completed
+// or removed.
+func (s *Server) forgetChat(id string) {
+	cs := s.chats()
+	cs.mu.Lock()
+	delete(cs.logs, id)
+	delete(cs.shown, id)
+	delete(cs.gen, id)
+	cs.mu.Unlock()
+}
+
+// transcriptOf is where a work's agent keeps its transcript: the path its
+// hooks last gave, or for a work that hasn't said yet, the newest
+// transcript Claude keeps for its folder.
+func (s *Server) transcriptOf(w api.Work) string {
+	if path, err := s.Store.Transcript(w.ID); err == nil && path != "" {
+		return path
+	}
+	home, err := os.UserHomeDir()
+	if err != nil || w.Folder == "" {
+		return ""
+	}
+	folders := []string{w.Folder}
+	if real, err := filepath.EvalSymlinks(w.Folder); err == nil && real != w.Folder {
+		folders = append(folders, real)
+	}
+	newest, at := "", time.Time{}
+	for _, f := range folders {
+		found, _ := filepath.Glob(filepath.Join(home, ".claude", "projects", nonWord.ReplaceAllString(f, "-"), "*.jsonl"))
+		for _, path := range found {
+			if info, err := os.Stat(path); err == nil && info.ModTime().After(at) {
+				newest, at = path, info.ModTime()
+			}
+		}
+	}
+	return newest
+}
+
+// readChat reads what was added to a work's transcript since it was last
+// read, and returns the items it made or changed, and every item. fresh says
+// the transcript was read from its start (the first read, or a new file).
+func (s *Server) readChat(w api.Work) (changed, all []api.ChatItem, fresh bool, err error) {
+	l := s.chatLog(w.ID)
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	path := s.transcriptOf(w)
+	if path == "" {
+		return nil, nil, false, nil
+	}
+	f, err := os.Open(path)
+	if err != nil {
+		return nil, nil, false, err
+	}
+	defer f.Close()
+	info, err := f.Stat()
+	if err != nil {
+		return nil, nil, false, err
+	}
+	if path != l.path || info.Size() < l.off || l.p == nil {
+		// A new transcript (/clear, a resume), or one rewritten: from the top.
+		l.path, l.off, l.rest, l.p, fresh = path, 0, nil, chat.NewParser(), true
+	}
+	if info.Size() > l.off {
+		if _, err := f.Seek(l.off, io.SeekStart); err != nil {
+			return nil, nil, fresh, err
+		}
+		buf, err := io.ReadAll(io.LimitReader(f, info.Size()-l.off))
+		if err != nil {
+			return nil, nil, fresh, err
+		}
+		l.off += int64(len(buf))
+		buf = append(l.rest, buf...)
+		end := strings.LastIndexByte(string(buf), '\n')
+		if end < 0 {
+			l.rest = buf
+		} else {
+			for _, line := range strings.Split(string(buf[:end]), "\n") {
+				l.p.Line([]byte(line))
+			}
+			l.rest = append([]byte(nil), buf[end+1:]...)
+		}
+	}
+	return l.p.Changed(), l.p.Items(), fresh, nil
+}
+
+// freshTail is how many of a transcript's last items a first read tells the
+// clients about. Clients load the rest with GET /works/{id}/chat.
+const freshTail = 20
+
+// chatNews reads a work's transcript and tells the clients what is new.
+func (s *Server) chatNews(id string) {
+	w, err := s.Store.Get(id)
+	if err != nil {
+		return
+	}
+	changed, _, fresh, err := s.readChat(w)
+	if err != nil || len(changed) == 0 {
+		return
+	}
+	if fresh && len(changed) > freshTail {
+		changed = changed[len(changed)-freshTail:]
+	}
+	s.mu.Lock()
+	s.broadcast(api.Event{Type: "chat", ID: id, Items: changed})
+	s.mu.Unlock()
+}
+
+// chatLate is how long after a hook the transcript is read again: Claude
+// can write a line just after the hook that announced it.
+var chatLate = 750 * time.Millisecond
+
+// hookChat records the transcript a hook names and, for the hooks that
+// follow new lines, reads them.
+func (s *Server) hookChat(h api.Hook) {
+	if path, _ := h.Payload["transcript_path"].(string); path != "" && h.Work != "" {
+		_, _ = s.Store.SetTranscript(h.Work, path)
+	}
+	switch h.Event {
+	case "Stop", "PostToolUse", "UserPromptSubmit", "Notification":
+		go s.chatNews(h.Work)
+		time.AfterFunc(chatLate, func() { s.chatNews(h.Work) })
+	}
+}
+
+// chatHandler is GET /works/{id}/chat?after=<id>&limit=200: the newest
+// items, or with after, the ones before that item, and the cursor for the
+// page before those.
+func (s *Server) chatHandler(w http.ResponseWriter, r *http.Request) {
+	wk, err := s.Store.Get(r.PathValue("id"))
+	if err != nil {
+		reply(w, 0, nil, err)
+		return
+	}
+	limit := 200
+	if n, err := strconv.Atoi(r.URL.Query().Get("limit")); err == nil && n > 0 {
+		limit = min(n, 1000)
+	}
+	changed, all, fresh, err := s.readChat(wk)
+	if err != nil && !errors.Is(err, os.ErrNotExist) {
+		http.Error(w, err.Error(), http.StatusInternalServerError)
+		return
+	}
+	if len(changed) > 0 && !fresh {
+		// Read here first: the other clients hear of it too.
+		s.mu.Lock()
+		s.broadcast(api.Event{Type: "chat", ID: wk.ID, Items: changed})
+		s.mu.Unlock()
+	}
+	writeJSON(w, http.StatusOK, chat.Page(all, r.URL.Query().Get("after"), limit))
+}
+
+// ---- dialogs ----
+
+// readPrompt reads the dialog a work's agent pane shows, or nil.
+func (s *Server) readPrompt(w api.Work) (*chat.Dialog, string, error) {
+	pane, err := s.agentPane(w)
+	if err != nil {
+		return nil, "", err
+	}
+	f, err := s.capture(pane)
+	if err != nil {
+		return nil, pane, err
+	}
+	return chat.ReadDialog(f.Text), pane, nil
+}
+
+func (s *Server) promptHandler(w http.ResponseWriter, r *http.Request) {
+	wk, err := s.Store.Get(r.PathValue("id"))
+	if err != nil {
+		reply(w, 0, nil, err)
+		return
+	}
+	d, _, err := s.readPrompt(wk)
+	if err != nil || d == nil {
+		writeJSON(w, http.StatusOK, api.Prompt{})
+		return
+	}
+	writeJSON(w, http.StatusOK, d.Prompt)
+}
+
+// errStale means the dialog answered is no longer the one on screen.
+var errStale = errors.New("that dialog is no longer on screen")
+
+// answerHandler is POST /works/{id}/prompt: it answers the dialog on the
+// agent's screen, if it is still the one the client saw. Otherwise it
+// presses nothing and answers 409 with the dialog shown now.
+func (s *Server) answerHandler(w http.ResponseWriter, r *http.Request) {
+	wk, err := s.Store.Get(r.PathValue("id"))
+	if err != nil {
+		reply(w, 0, nil, err)
+		return
+	}
+	var a api.Answer
+	if err := json.NewDecoder(io.LimitReader(r.Body, 1<<20)).Decode(&a); err != nil {
+		http.Error(w, err.Error(), http.StatusBadRequest)
+		return
+	}
+	if (a.Choose == "") == (a.Text == "") {
+		http.Error(w, "give choose or text", http.StatusBadRequest)
+		return
+	}
+	cs := s.chats()
+	cs.mu.Lock()
+	lock := cs.answering[wk.ID]
+	if lock == nil {
+		lock = &sync.Mutex{}
+		cs.answering[wk.ID] = lock
+	}
+	cs.mu.Unlock()
+	lock.Lock()
+	defer lock.Unlock()
+
+	err = s.Answer(wk, a)
+	var bad *badAnswer
+	switch {
+	case errors.Is(err, errStale):
+		now := api.Prompt{}
+		if d, _, _ := s.readPrompt(wk); d != nil {
+			now = d.Prompt
+		}
+		writeJSON(w, http.StatusConflict, now)
+	case errors.As(err, &bad):
+		http.Error(w, err.Error(), http.StatusBadRequest)
+	case err != nil:
+		http.Error(w, err.Error(), http.StatusConflict)
+	default:
+		w.WriteHeader(http.StatusNoContent)
+		go s.afterAnswer(wk.ID, a.Seen)
+	}
+}
+
+// badAnswer is an answer the dialog can't take.
+type badAnswer struct{ msg string }
+
+func (e *badAnswer) Error() string { return e.msg }
+
+// screenWait is how long answering waits for the dialog to show a key's
+// effect, and screenPoll how often it looks.
+var (
+	screenWait = 3 * time.Second
+	screenPoll = 100 * time.Millisecond
+)
+
+// Answer answers the dialog on a work's agent screen, after checking it is
+// the one with a.Seen.
+func (s *Server) Answer(wk api.Work, a api.Answer) error {
+	d, pane, err := s.readPrompt(wk)
+	if err != nil {
+		return err
+	}
+	if d == nil || d.Prompt.Seen != a.Seen {
+		return errStale
+	}
+	keys := func(k ...string) error {
+		_, err := s.Tmux.Run(append([]string{"send-keys", "-t", pane}, k...)...)
+		return err
+	}
+	wait := func(ok func(*chat.Dialog) bool) *chat.Dialog {
+		deadline := time.Now().Add(screenWait)
+		for {
+			now, _, _ := s.readPrompt(wk)
+			if ok(now) || time.Now().After(deadline) {
+				return now
+			}
+			time.Sleep(screenPoll)
+		}
+	}
+	has := func(key string) bool {
+		for _, o := range d.Prompt.Options {
+			if o.Key == key {
+				return true
+			}
+		}
+		return false
+	}
+	p := d.Prompt
+	switch {
+	case p.Kind == api.PromptPermission && a.Choose != "":
+		if !has(a.Choose) {
+			return &badAnswer{fmt.Sprintf("the dialog has no option %s", a.Choose)}
+		}
+		// Claude Code takes an option's digit at once.
+		return keys(a.Choose)
+
+	case p.Kind == api.PromptPermission:
+		// Telling Claude what to do instead: decline, then say it at its
+		// prompt.
+		no := ""
+		for _, o := range p.Options {
+			if strings.HasPrefix(o.Label, "No") {
+				no = o.Key
+			}
+		}
+		if no == "" {
+			return &badAnswer{"the dialog has no option to decline"}
+		}
+		if err := keys(no); err != nil {
+			return err
+		}
+		if wait(func(d *chat.Dialog) bool { return d == nil }) != nil {
+			return errors.New("the dialog stayed up after declining")
+		}
+		return s.paste(pane, a.Text, true)
+
+	case a.Text != "":
+		if p.Other == "" {
+			return &badAnswer{"this question takes no typed answer"}
+		}
+		if strings.ContainsAny(a.Text, "\r\n") {
+			return &badAnswer{"a typed answer is one line"}
+		}
+		if d.Typed != "" {
+			return &badAnswer{"the question's free-text row already holds text: answer in the terminal"}
+		}
+		if !d.TextOpen {
+			if err := keys(p.Other); err != nil {
+				return err
+			}
+			if now := wait(func(d *chat.Dialog) bool { return d != nil && d.TextOpen }); now == nil || !now.TextOpen {
+				return errors.New("the free-text row didn't open")
+			}
+		}
+		if err := keys("-l", a.Text); err != nil {
+			return err
+		}
+		return keys("Enter")
+
+	case !p.Multi:
+		if !has(a.Choose) {
+			return &badAnswer{fmt.Sprintf("the question has no option %s", a.Choose)}
+		}
+		if d.TextOpen {
+			// The open free-text row takes digits as text.
+			if err := keys("Up"); err != nil {
+				return err
+			}
+		}
+		// A digit picks a single-select option and moves on.
+		return keys(a.Choose)
+
+	default:
+		want := map[string]bool{}
+		for _, k := range strings.Split(a.Choose, ",") {
+			k = strings.TrimSpace(k)
+			if !has(k) {
+				return &badAnswer{fmt.Sprintf("the question has no option %s", k)}
+			}
+			want[k] = true
+		}
+		var toggles []string
+		for _, o := range p.Options {
+			if want[o.Key] != o.Checked {
+				toggles = append(toggles, o.Key)
+			}
+		}
+		if d.TextOpen {
+			if err := keys("Up"); err != nil {
+				return err
+			}
+		}
+		var keysWanted []string
+		for k := range want {
+			keysWanted = append(keysWanted, k)
+		}
+		sort.Strings(keysWanted)
+		target := strings.Join(keysWanted, ",")
+		now := d
+		if len(toggles) > 0 {
+			if err := keys(toggles...); err != nil {
+				return err
+			}
+			now = wait(func(d *chat.Dialog) bool { return d != nil && ticked(d) == target })
+			if now == nil || ticked(now) != target {
+				return errors.New("the options didn't tick as asked: answer in the terminal")
+			}
+		}
+		// Submit (or Next) sits under the last numbered row.
+		cur, _ := strconv.Atoi(now.Cursor)
+		last, _ := strconv.Atoi(now.Last)
+		var k []string
+		for range max(last-cur+1, 0) {
+			k = append(k, "Down")
+		}
+		if now.Cursor == "" {
+			k = nil // already on Submit
+		}
+		return keys(append(k, "Enter")...)
+	}
+}
+
+// ticked lists a multi-select's ticked options.
+func ticked(d *chat.Dialog) string {
+	var on []string
+	for _, o := range d.Prompt.Options {
+		if o.Checked {
+			on = append(on, o.Key)
+		}
+	}
+	sort.Strings(on)
+	return strings.Join(on, ",")
+}
+
+// paste types text into a pane as one paste, then Enter when asked.
+func (s *Server) paste(pane, text string, enter bool) error {
+	if text != "" {
+		buf := "lasagna-web-" + randomHex(4)
+		if _, err := s.Tmux.Run("set-buffer", "-b", buf, "--", text); err != nil {
+			return err
+		}
+		// -p pastes as a bracketed paste when the program asked for one,
+		// as Claude Code does, so newlines don't send the message early.
+		if _, err := s.Tmux.Run("paste-buffer", "-p", "-d", "-b", buf, "-t", pane); err != nil {
+			return err
+		}
+	}
+	if enter {
+		_, err := s.Tmux.Run("send-keys", "-t", pane, "Enter")
+		return err
+	}
+	return nil
+}
+
+// promptWait is how long after a work starts waiting the daemon looks for
+// its dialog: AskUserQuestion's hook comes before the dialog is drawn.
+var promptWait = 5 * time.Second
+
+// asksDialog reports whether a status means the agent shows one of Claude
+// Code's dialogs.
+func asksDialog(status, detail string) bool {
+	return status == api.StatusNeedsInput && (strings.HasPrefix(detail, "asks permission") || detail == "has a question for you")
+}
+
+// promptStatus follows a work's status for its dialogs: one that starts
+// asking is looked for and told to the clients, and one that stops is
+// cleared.
+func (s *Server) promptStatus(id, status, detail string) {
+	cs := s.chats()
+	cs.mu.Lock()
+	cs.gen[id]++
+	gen := cs.gen[id]
+	cs.mu.Unlock()
+	if asksDialog(status, detail) {
+		go s.lookForPrompt(id, gen, "", promptWait)
+		return
+	}
+	s.showPrompt(id, nil)
+}
+
+// lookForPrompt watches a work's screen for a dialog other than the one
+// with Seen not, until wait passes or its status changes again, and tells
+// the clients. With not set, a screen with no dialog clears it.
+func (s *Server) lookForPrompt(id string, gen int, not string, wait time.Duration) {
+	w, err := s.Store.Get(id)
+	if err != nil {
+		return
+	}
+	deadline := time.Now().Add(wait)
+	for {
+		cs := s.chats()
+		cs.mu.Lock()
+		current := cs.gen[id] == gen
+		cs.mu.Unlock()
+		if !current {
+			return
+		}
+		d, _, err := s.readPrompt(w)
+		if err != nil {
+			return
+		}
+		if d != nil && d.Prompt.Seen != not {
+			s.showPrompt(id, &d.Prompt)
+			return
+		}
+		if d == nil && not != "" {
+			s.showPrompt(id, nil)
+			return
+		}
+		if time.Now().After(deadline) {
+			return
+		}
+		time.Sleep(4 * screenPoll)
+	}
+}
+
+// afterAnswer tells the clients what the screen shows once an answer took:
+// the next question of the dialog, or none.
+func (s *Server) afterAnswer(id, seen string) {
+	cs := s.chats()
+	cs.mu.Lock()
+	gen := cs.gen[id]
+	cs.mu.Unlock()
+	s.lookForPrompt(id, gen, seen, screenWait)
+}
+
+// showPrompt tells the clients the dialog a work shows, or that it shows
+// none (p nil), when that changed.
+func (s *Server) showPrompt(id string, p *api.Prompt) {
+	cs := s.chats()
+	cs.mu.Lock()
+	seen := ""
+	if p != nil {
+		seen = p.Seen
+	}
+	was, ok := cs.shown[id]
+	if (ok && was == seen) || (!ok && p == nil) {
+		cs.mu.Unlock()
+		return
+	}
+	if p == nil {
+		delete(cs.shown, id)
+	} else {
+		cs.shown[id] = seen
+	}
+	cs.mu.Unlock()
+	s.mu.Lock()
+	s.broadcast(api.Event{Type: "prompt", ID: id, Prompt: p})
+	s.mu.Unlock()
+}

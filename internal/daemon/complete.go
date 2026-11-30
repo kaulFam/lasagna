@@ -91,6 +91,7 @@ func (s *Server) Complete(id string, discard bool) (api.Work, []api.Unsaved, err
 	delete(s.queued, id)
 	s.broadcast(api.Event{Type: "removed", ID: id})
 	s.mu.Unlock()
+	s.forgetChat(id)
 	w, err = s.Store.Get(id)
 	return w, nil, err
 }

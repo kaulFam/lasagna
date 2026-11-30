@@ -246,6 +246,38 @@ func (c *Client) Unsaved(id string) ([]api.Unsaved, error) {
 	return out, c.do("GET", "/works/"+url.PathEscape(id)+"/unsaved", nil, &out)
 }
 
+// Chat returns a page of a work's chat: the newest limit items, or with
+// after, the ones before that item.
+func (c *Client) Chat(id, after string, limit int) (api.ChatPage, error) {
+	q := url.Values{}
+	if after != "" {
+		q.Set("after", after)
+	}
+	if limit > 0 {
+		q.Set("limit", strconv.Itoa(limit))
+	}
+	var p api.ChatPage
+	path := "/works/" + url.PathEscape(id) + "/chat"
+	if len(q) > 0 {
+		path += "?" + q.Encode()
+	}
+	err := c.do("GET", path, nil, &p)
+	return p, err
+}
+
+// Prompt returns the dialog a work's agent shows, empty when none.
+func (c *Client) Prompt(id string) (api.Prompt, error) {
+	var p api.Prompt
+	err := c.do("GET", "/works/"+url.PathEscape(id)+"/prompt", nil, &p)
+	return p, err
+}
+
+// Answer answers the dialog a work's agent shows, if it is still the one
+// with a.Seen.
+func (c *Client) Answer(id string, a api.Answer) error {
+	return c.do("POST", "/works/"+url.PathEscape(id)+"/prompt", a, nil)
+}
+
 // History returns the records of completed works, most recent first.
 func (c *Client) History() ([]api.Work, error) {
 	var works []api.Work

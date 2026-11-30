@@ -315,6 +315,13 @@ func (s *Server) pushWorks(ctx context.Context, c *websocket.Conn) {
 				if fire == nil {
 					fire = time.After(worksChangedDelay)
 				}
+			case "chat", "prompt":
+				// A work's chat and dialogs go to the main as they come; a
+				// main that doesn't know them skips them.
+				body, _ := json.Marshal(ev)
+				if err := wsjson.Write(ctx, c, api.NodeMsg{Type: "event", Method: "work.event", Body: body}); err != nil {
+					return
+				}
 			}
 		case <-fire:
 			fire = nil
