@@ -3,8 +3,14 @@
 #
 #   curl -fsSL https://raw.githubusercontent.com/vaibhavkaul/lasagna/main/install.sh | sh
 #
+# Then, when a person is at a terminal, it offers to run `lasagna setup` in
+# the current folder, which finds the repos, checks logins and tools and
+# writes the config.
+#
 # LASAGNA_VERSION=v0.1.0 picks a release; LASAGNA_BIN_DIR picks the folder.
-# LASAGNA_RELEASES_URL points somewhere else than GitHub (for testing).
+# LASAGNA_RELEASES_URL points somewhere else than GitHub (for testing), and
+# LASAGNA_INSTALL_TTY names the file the setup question is answered from
+# (tests use it in place of /dev/tty).
 set -eu
 
 repo="vaibhavkaul/lasagna"
@@ -39,9 +45,50 @@ mv "$tmp" "$bin_dir/lasagna"
 trap - EXIT
 
 echo "Installed $("$bin_dir/lasagna" version) to $bin_dir/lasagna"
+
+on_path=yes
 case ":$PATH:" in
     *":$bin_dir:"*) ;;
-    *) echo "Add $bin_dir to your PATH, e.g. echo 'export PATH=\"$bin_dir:\$PATH\"' >> ~/.zshrc" ;;
+    *)
+        on_path=no
+        case "${SHELL:-}" in
+            */zsh) rc="$HOME/.zshrc" ;;
+            */bash) rc="$HOME/.bashrc" ;;
+            *) rc="your shell's startup file" ;;
+        esac
+        echo
+        echo "$bin_dir is not on your PATH. Add it with:"
+        echo "  echo 'export PATH=\"$bin_dir:\$PATH\"' >> $rc"
+        ;;
 esac
+
+# Offer setup when a person is at a terminal. Under `curl | sh` the script
+# itself is stdin, so the answer (and setup's own questions) come from
+# /dev/tty.
+tty_in="${LASAGNA_INSTALL_TTY:-}"
+if [ -z "$tty_in" ] && [ -t 1 ] && (: </dev/tty) 2>/dev/null; then
+    tty_in=/dev/tty
+fi
+next="cd into the folder that holds your repos and run: lasagna setup"
+if [ -z "$tty_in" ]; then
+    echo
+    echo "Next: $next"
+    exit 0
+fi
 echo
-echo "Next: cd into the folder that holds your repos and run: lasagna setup"
+printf "Run lasagna setup now in %s? [Y/n] " "$(pwd)"
+# Opened once, so setup goes on reading where the answer stopped.
+exec 3<"$tty_in"
+answer=""
+read -r answer <&3 || true
+case "$answer" in
+    [nN]*)
+        echo "Next: $next"
+        ;;
+    *)
+        "$bin_dir/lasagna" setup <&3
+        if [ "$on_path" = no ]; then
+            echo "Once $bin_dir is on your PATH, start Lasagna with: lasagna"
+        fi
+        ;;
+esac

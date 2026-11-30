@@ -26,9 +26,12 @@ For scripts and other agents, `lasagna work ...` does the same from the command 
 
 ## Install
 
+From the folder that holds your repos:
+
 ```sh
-curl -fsSL https://raw.githubusercontent.com/vaibhavkaul/lasagna/main/install.sh | sh
-cd ~/code/my-work-dir && lasagna setup && lasagna
+cd ~/code/my-work-dir
+curl -fsSL https://raw.githubusercontent.com/vaibhavkaul/lasagna/main/install.sh | sh   # installs, then offers to run setup here
+lasagna
 ```
 
 See [docs/install-and-onboarding.md](docs/install-and-onboarding.md). There's no release yet, so for now build it: `go build -o bin/lasagna ./cmd/lasagna`.

@@ -4,11 +4,14 @@ The aim is one binary and two commands, with nothing installed into Claude Code.
 
 ## Install
 
+Run it from the folder that holds your repos:
+
 ```sh
+cd ~/code/my-work-dir
 curl -fsSL https://raw.githubusercontent.com/vaibhavkaul/lasagna/main/install.sh | sh
 ```
 
-`install.sh` downloads the binary for your OS and CPU from the latest GitHub release into `~/.local/bin/lasagna` and tells you if that folder isn't on your `PATH`. That's the whole install:
+`install.sh` downloads the binary for your OS and CPU from the latest GitHub release into `~/.local/bin/lasagna`, and tells you how to add that folder to your `PATH` if it isn't there. When you're at a terminal, it then asks "Run lasagna setup now in <folder>?" and runs [setup](#onboarding) for you (it reads your answers from the terminal even under `curl | sh`). Say no, or run it from a script, and it prints the next step instead. That's the whole install:
 
 - no plugin, marketplace or skills
 - no edits to `~/.claude/settings.json`
