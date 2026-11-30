@@ -6,6 +6,8 @@ import (
 	"testing"
 
 	tea "github.com/charmbracelet/bubbletea"
+	"github.com/charmbracelet/lipgloss"
+	"github.com/charmbracelet/x/ansi"
 
 	"github.com/vaibhavkaul/lasagna/internal/api"
 )
@@ -93,5 +95,38 @@ func TestApprovalsAnsweredWithYAndN(t *testing.T) {
 	m, _ = m.Update(tea.KeyMsg{Type: tea.KeyRunes, Runes: []rune("n")})
 	if got := strings.Join(answers, " "); got != "a-1=true a-2=false" {
 		t.Fatalf("answers = %s", got)
+	}
+}
+
+// Long items wrap to at most two lines under their text, the second cut
+// with …; no line is wider than the pane; j still moves one item.
+func TestItemsWrapToTwoLines(t *testing.T) {
+	long := "[PLAT-5882] Deny Parameter Store reads for the platform role in every account except the shared services one, and log the denials"
+	w := api.Work{ID: "w-1", Summary: "Lock down Parameter Store", Status: api.StatusIdle,
+		Repos: []api.WorkRepo{{Name: "terraform", Branch: "PLAT-5882",
+			PRs: []api.PR{{Number: 6948, State: "OPEN", Title: long, URL: "https://g/6948"}}}},
+		Links: []api.Link{{N: 1, Kind: api.LinkWiki, Title: long, URL: "https://w/1"}}}
+	var m tea.Model = Model{id: "w-1", width: 46}
+	m, _ = m.Update(eventMsg(api.Event{Type: "snapshot", Works: []api.Work{w}}))
+	view := m.View()
+	for _, line := range strings.Split(view, "\n") {
+		if lw := lipgloss.Width(line); lw > 46 {
+			t.Fatalf("line is %d cells wide, pane is 46:\n%s", lw, ansi.Strip(line))
+		}
+	}
+	plain := ansi.Strip(view)
+	for _, start := range []string{"terraform #6948", "≡ [PLAT-5882]"} {
+		i := strings.Index(plain, start)
+		if i < 0 {
+			t.Fatalf("%q missing:\n%s", start, plain)
+		}
+		rest := strings.SplitN(plain[i:], "\n", 4)
+		if !strings.HasSuffix(strings.TrimSpace(rest[1]), "…") || !strings.HasPrefix(rest[1], "    ") {
+			t.Fatalf("item starting %q isn't two indented lines ending with …:\n%s", start, strings.Join(rest[:3], "\n"))
+		}
+	}
+	m, _ = m.Update(tea.KeyMsg{Type: tea.KeyRunes, Runes: []rune("j")})
+	if got := m.(Model).cursor; got != 1 {
+		t.Fatalf("cursor after j = %d, want 1 (the doc)", got)
 	}
 }

@@ -247,22 +247,30 @@ func (m Model) View() string {
 	b.WriteString(rail.StatusLine(w, width) + "\n")
 
 	n := 0 // index into links, to draw the cursor
-	mark := func(s string) string {
-		if n == m.cursor {
-			s = cursorStyle.Render(s)
-		}
+	// item draws one selectable item: lead (indent and glyph), then text
+	// wrapped to two lines under itself, highlighted when selected.
+	item := func(lead, text string) string {
+		selected := n == m.cursor
 		n++
-		return s
+		var out strings.Builder
+		indent := strings.Repeat(" ", lipgloss.Width(lead))
+		for i, line := range itemLines(text, width-lipgloss.Width(lead)) {
+			if selected {
+				line = cursorStyle.Render(line)
+			}
+			if i == 0 {
+				out.WriteString(lead + line + "\n")
+			} else {
+				out.WriteString(indent + line + "\n")
+			}
+		}
+		return out.String()
 	}
 
 	if len(w.Approvals) > 0 {
 		b.WriteString("\n" + askStyle.Render(" Needs your OK ") + "\n")
 		for _, a := range w.Approvals {
-			lines := strings.Split(wrap(a.Summary, width-2), "\n")
-			b.WriteString("  " + mark(lines[0]) + "\n")
-			for _, l := range lines[1:] {
-				b.WriteString("  " + l + "\n")
-			}
+			b.WriteString(item("  ", a.Summary))
 		}
 		b.WriteString(waitStyle.Render("  y approve · n decline") + "\n")
 	}
@@ -276,10 +284,11 @@ func (m Model) View() string {
 		if status == "" {
 			status = "?"
 		}
-		b.WriteString("  " + mark(t.Key) + " " + status + "\n")
+		text := t.Key + " " + status
 		if t.Title != "" {
-			b.WriteString(dimStyle.Render(wrap("  "+t.Title, width)) + "\n")
+			text += " · " + t.Title
 		}
+		b.WriteString(item("  ", text))
 	}
 
 	b.WriteString("\n" + sectStyle.Render("Repos") + "\n")
@@ -302,13 +311,17 @@ func (m Model) View() string {
 			review := ""
 			switch p.Review {
 			case "APPROVED":
-				review = goodStyle.Render(" approved")
+				review = " approved"
 			case "CHANGES_REQUESTED":
-				review = badStyle.Render(" changes")
+				review = " changes requested"
 			case "REVIEW_REQUIRED":
-				review = dimStyle.Render(" review")
+				review = " needs review"
 			}
-			b.WriteString(fmt.Sprintf("  %s %s %s%s\n", mark(fmt.Sprintf("%s #%d", r.Name, p.Number)), ciGlyph(p.CI), state, review))
+			text := fmt.Sprintf("%s #%d %s%s", r.Name, p.Number, state, review)
+			if p.Title != "" {
+				text += " · " + p.Title
+			}
+			b.WriteString(item("  "+ciGlyph(p.CI)+" ", text))
 		}
 	}
 	if !any {
@@ -317,7 +330,7 @@ func (m Model) View() string {
 	if len(w.Links) > 0 {
 		b.WriteString("\n" + sectStyle.Render("Docs") + "\n")
 		for _, l := range w.Links {
-			b.WriteString("  " + kindGlyph(l.Kind) + " " + mark(rail.Truncate(l.Title, width-4)) + "\n")
+			b.WriteString(item("  "+kindGlyph(l.Kind)+" ", l.Title))
 			if l.N == m.confirm {
 				b.WriteString(waitStyle.Render("    remove this doc? y/n") + "\n")
 			}
@@ -326,7 +339,7 @@ func (m Model) View() string {
 	if len(w.Attachments) > 0 {
 		b.WriteString("\n" + sectStyle.Render("Attachments") + "\n")
 		for _, a := range w.Attachments {
-			b.WriteString("  " + mark(rail.Truncate(filepath.Base(a.Path), width-2)) + "\n")
+			b.WriteString(item("  ", filepath.Base(a.Path)))
 		}
 	}
 	if w.Error != "" {
@@ -351,4 +364,22 @@ func Run() error {
 	go rail.Follow(p, func(ev api.Event) tea.Msg { return eventMsg(ev) }, func(s string) tea.Msg { return errMsg(s) })
 	_, err = p.Run()
 	return err
+}
+
+// itemLines wraps an item's text to at most two lines of width cells; a
+// second line that had to be cut ends with ….
+func itemLines(text string, width int) []string {
+	width = max(width, 8)
+	lines := strings.Split(lipgloss.NewStyle().Width(width).Render(text), "\n")
+	for i := range lines {
+		lines[i] = strings.TrimRight(lines[i], " ")
+	}
+	if len(lines) > 2 {
+		last := []rune(lines[1])
+		if len(last) >= width {
+			last = last[:width-1]
+		}
+		lines = []string{lines[0], strings.TrimRight(string(last), " ") + "…"}
+	}
+	return lines
 }
