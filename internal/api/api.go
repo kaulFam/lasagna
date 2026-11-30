@@ -1,6 +1,11 @@
 // Package api holds the types the daemon and its clients exchange.
 package api
 
+import (
+	"encoding/json"
+	"fmt"
+)
+
 // Statuses a work's agent can be in. They come from Claude Code hooks, not
 // from reading the terminal.
 const (
@@ -325,4 +330,95 @@ func (s WebStatus) URL() string {
 // SetWeb is POST /web.
 type SetWeb struct {
 	Enabled bool `json:"enabled"`
+}
+
+// Node is a second machine joined to this one: it runs its own works and
+// keeps a connection open to this daemon. GET /nodes lists them.
+type Node struct {
+	ID        string `json:"id"`
+	Name      string `json:"name"`
+	Connected bool   `json:"connected"`
+	Version   string `json:"version,omitempty"`
+	// LastSeen is when it was last connected (Unix seconds), and Created
+	// when it joined.
+	LastSeen int64 `json:"last_seen,omitempty"`
+	Created  int64 `json:"created"`
+	// Warning is set when its version differs from this daemon's.
+	Warning string `json:"warning,omitempty"`
+}
+
+// NodeInvite is POST /nodes/invite: a one-time code another machine joins
+// with, and the command to run there.
+type NodeInvite struct {
+	Code    string `json:"code"`
+	Main    string `json:"main"`
+	Command string `json:"command"`
+	Expires int64  `json:"expires"`
+	// Warning says when the address only works from this machine.
+	Warning string `json:"warning,omitempty"`
+}
+
+// NodeJoin is POST /nodes/join, sent by a joining machine's daemon.
+type NodeJoin struct {
+	Code    string `json:"code"`
+	Name    string `json:"name"`
+	Version string `json:"version"`
+}
+
+// NodeJoined is the answer to NodeJoin: the node's id and its token for
+// /nodes/connect.
+type NodeJoined struct {
+	NodeID string `json:"node_id"`
+	Token  string `json:"token"`
+}
+
+// NodeMsg is one message on a node's connection, either way: a request
+// (with an id), its response (same id, Error when it failed) or an event.
+type NodeMsg struct {
+	ID     string          `json:"id,omitempty"`
+	Type   string          `json:"type"` // req, res, event
+	Method string          `json:"method,omitempty"`
+	Body   json.RawMessage `json:"body,omitempty"`
+	Error  string          `json:"error,omitempty"`
+}
+
+// NodeInfo is a node's answer to "info", and the body of its "hello".
+type NodeInfo struct {
+	Name     string `json:"name"`
+	Hostname string `json:"hostname"`
+	Version  string `json:"version"`
+	Works    int    `json:"works"`
+}
+
+// RemoteStatus is GET /remote on a machine that joined another: which main
+// it joined and whether it is connected.
+type RemoteStatus struct {
+	Main      string `json:"main,omitempty"`
+	NodeID    string `json:"node_id,omitempty"`
+	Name      string `json:"name,omitempty"`
+	Connected bool   `json:"connected"`
+	Error     string `json:"error,omitempty"`
+}
+
+// JoinMain is POST /remote: join the main machine at Main with an invite
+// code.
+type JoinMain struct {
+	Main string `json:"main"`
+	Code string `json:"code"`
+	Name string `json:"name,omitempty"`
+}
+
+// NodeCount is "connected/total" for the joined nodes, as the rail shows
+// it, or empty when there are none.
+func NodeCount(nodes []Node) string {
+	if len(nodes) == 0 {
+		return ""
+	}
+	on := 0
+	for _, n := range nodes {
+		if n.Connected {
+			on++
+		}
+	}
+	return fmt.Sprintf("%d/%d", on, len(nodes))
 }

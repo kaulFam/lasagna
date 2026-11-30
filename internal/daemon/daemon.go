@@ -71,6 +71,12 @@ type Server struct {
 	// Tailnet finds this machine's Tailscale address; nil means
 	// FindTailnet. Tests replace it.
 	Tailnet func() (Tailnet, error)
+	// InviteTTL is how long a node invite code works; zero means ten
+	// minutes.
+	InviteTTL time.Duration
+	// ReconnectMin and ReconnectMax bound the wait between a joined node's
+	// tries to reach its main; zero means one and thirty seconds.
+	ReconnectMin, ReconnectMax time.Duration
 
 	// web is the web UI's listener on the tailnet, under wmu.
 	wmu sync.Mutex
@@ -143,6 +149,16 @@ func (s *Server) routes(guard func(http.HandlerFunc) http.HandlerFunc) http.Hand
 	mux.HandleFunc("GET /events", guard(s.eventsHandler))
 	mux.HandleFunc("GET /works/{id}/attach", guard(s.attachHandler))
 	mux.HandleFunc("GET /view/{id}", guard(s.viewHandler))
+	// Other machines join and connect with their own proof (an invite
+	// code, a node token), not the daemon's token.
+	mux.HandleFunc("POST /nodes/join", s.joinHandler)
+	mux.HandleFunc("GET /nodes/connect", s.connectHandler)
+	mux.HandleFunc("GET /nodes", guard(s.nodesHandler))
+	mux.HandleFunc("POST /nodes/invite", guard(s.inviteHandler))
+	mux.HandleFunc("DELETE /nodes/{id}", guard(s.removeNodeHandler))
+	mux.HandleFunc("GET /remote", guard(s.remoteHandler))
+	mux.HandleFunc("POST /remote", guard(s.joinMainHandler))
+	mux.HandleFunc("DELETE /remote", guard(s.leaveMainHandler))
 	mux.HandleFunc("POST /home", guard(func(w http.ResponseWriter, _ *http.Request) {
 		if err := s.EnsureHome(); err != nil {
 			http.Error(w, err.Error(), http.StatusInternalServerError)

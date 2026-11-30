@@ -1,0 +1,192 @@
+package daemon_test
+
+import (
+	"context"
+	"encoding/json"
+	"errors"
+	"net"
+	"net/http"
+	"path/filepath"
+	"strings"
+	"testing"
+	"time"
+
+	"github.com/coder/websocket"
+
+	"github.com/vaibhavkaul/lasagna/internal/api"
+	"github.com/vaibhavkaul/lasagna/internal/daemon"
+	"github.com/vaibhavkaul/lasagna/internal/setup"
+	"github.com/vaibhavkaul/lasagna/internal/store"
+)
+
+// nodeDaemon is a set-up daemon without tmux, serving on addr ("" picks a
+// port). Its tailnet is missing, so an invite names its own address.
+func nodeDaemon(t *testing.T, dir, addr string, db *store.Store) *daemon.Server {
+	t.Helper()
+	if db == nil {
+		var err error
+		if db, err = store.Open(filepath.Join(dir, "test.db")); err != nil {
+			t.Fatal(err)
+		}
+		t.Cleanup(func() { _ = db.Close() })
+	}
+	if _, err := setup.Load(dir); err != nil {
+		if err := setup.Save(dir, setup.Config{Workdir: dir}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if addr == "" {
+		addr = "127.0.0.1:0"
+	}
+	ln, err := net.Listen("tcp", addr)
+	if err != nil {
+		t.Fatal(err)
+	}
+	srv := &daemon.Server{Token: "test-token", Store: db, StateDir: dir, Version: "v1.0.0",
+		Addr: ln.Addr().String(), ReconnectMin: 20 * time.Millisecond, ReconnectMax: 100 * time.Millisecond,
+		Tailnet: func() (daemon.Tailnet, error) { return daemon.Tailnet{}, errors.New("no tailscale here") }}
+	hs := &http.Server{Handler: srv.Handler()}
+	go func() { _ = hs.Serve(ln) }()
+	stops[srv] = func() { srv.StopRemote(); srv.CloseNodes(); _ = hs.Close() }
+	t.Cleanup(stops[srv])
+	return srv
+}
+
+var stops = map[*daemon.Server]func(){}
+
+// stop is a daemon going away: its listener, its connection to its main
+// and its nodes' connections.
+func stop(srv *daemon.Server) { stops[srv]() }
+
+func eventually(t *testing.T, what string, ok func() bool) {
+	t.Helper()
+	for i := 0; i < 200; i++ {
+		if ok() {
+			return
+		}
+		time.Sleep(20 * time.Millisecond)
+	}
+	t.Fatalf("timed out waiting for %s", what)
+}
+
+func connected(srv *daemon.Server) func() bool {
+	return func() bool {
+		nodes, err := srv.Nodes()
+		return err == nil && len(nodes) == 1 && nodes[0].Connected
+	}
+}
+
+func join(t *testing.T, main, node *daemon.Server) api.Node {
+	t.Helper()
+	inv, err := main.Invite()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !strings.HasPrefix(inv.Command, "lasagna join "+main.Addr+" ") {
+		t.Fatalf("invite command %q", inv.Command)
+	}
+	if _, err := node.JoinMain(context.Background(), api.JoinMain{Main: inv.Main, Code: inv.Code, Name: "mini"}); err != nil {
+		t.Fatal(err)
+	}
+	eventually(t, "the node to connect", connected(main))
+	nodes, _ := main.Nodes()
+	return nodes[0]
+}
+
+// A machine joins with an invite and the main reaches it over the
+// connection the node opened.
+func TestNodeJoinAndCall(t *testing.T) {
+	main := nodeDaemon(t, t.TempDir(), "", nil)
+	nodeDir := t.TempDir()
+	node := nodeDaemon(t, nodeDir, "", nil)
+	n := join(t, main, node)
+	if n.Name != "mini" || n.Version != "v1.0.0" || n.Warning != "" {
+		t.Fatalf("node %+v", n)
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+	defer cancel()
+	if body, err := main.Call(ctx, n.ID, "ping", nil); err != nil || string(body) != `{"pong":true}` {
+		t.Fatalf("ping: %s %v", body, err)
+	}
+	body, err := main.Call(ctx, n.ID, "info", nil)
+	var info api.NodeInfo
+	if err != nil || json.Unmarshal(body, &info) != nil || info.Name != "mini" || info.Version != "v1.0.0" {
+		t.Fatalf("info: %s %v", body, err)
+	}
+	cfg, _ := setup.Load(nodeDir)
+	if cfg.Remote.Main != main.Addr || cfg.Remote.NodeID != n.ID || cfg.Remote.Token == "" {
+		t.Fatalf("node config %+v", cfg.Remote)
+	}
+	if st := node.RemoteStatus(); !st.Connected {
+		t.Fatalf("node status %+v", st)
+	}
+}
+
+// An invite code works once, and not after it expires.
+func TestNodeInviteOnce(t *testing.T) {
+	main := nodeDaemon(t, t.TempDir(), "", nil)
+	main.InviteTTL = 100 * time.Millisecond
+	node := nodeDaemon(t, t.TempDir(), "", nil)
+	inv, _ := main.Invite()
+	if _, err := node.JoinMain(context.Background(), api.JoinMain{Main: inv.Main, Code: inv.Code}); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := node.JoinMain(context.Background(), api.JoinMain{Main: inv.Main, Code: inv.Code}); err == nil || !strings.Contains(err.Error(), "used or expired") {
+		t.Fatalf("a used code: %v", err)
+	}
+	inv, _ = main.Invite()
+	time.Sleep(200 * time.Millisecond)
+	if _, err := node.JoinMain(context.Background(), api.JoinMain{Main: inv.Main, Code: inv.Code}); err == nil {
+		t.Fatal("an expired code joined")
+	}
+}
+
+// A removed node is disconnected, stops retrying, and its token is refused.
+func TestNodeRemoved(t *testing.T) {
+	main := nodeDaemon(t, t.TempDir(), "", nil)
+	nodeDir := t.TempDir()
+	node := nodeDaemon(t, nodeDir, "", nil)
+	n := join(t, main, node)
+	if err := main.RemoveNode("mini"); err != nil {
+		t.Fatal(err)
+	}
+	eventually(t, "the node to see it was removed", func() bool {
+		st := node.RemoteStatus()
+		return !st.Connected && strings.Contains(st.Error, "refused")
+	})
+	if _, err := main.Call(context.Background(), n.ID, "ping", nil); !errors.Is(err, daemon.ErrNodeOffline) {
+		t.Fatalf("call to a removed node: %v", err)
+	}
+	cfg, _ := setup.Load(nodeDir)
+	_, resp, err := websocket.Dial(context.Background(), "ws://"+main.Addr+"/nodes/connect",
+		&websocket.DialOptions{HTTPHeader: http.Header{"Authorization": {"Bearer " + cfg.Remote.Token}}})
+	if err == nil || resp == nil || resp.StatusCode != http.StatusUnauthorized {
+		t.Fatalf("a revoked token connected: %v", err)
+	}
+}
+
+// The node comes back on its own when the main restarts, and connects
+// again from its config when it restarts itself.
+func TestNodeReconnects(t *testing.T) {
+	mainDir := t.TempDir()
+	db, err := store.Open(filepath.Join(mainDir, "test.db"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = db.Close() })
+	main := nodeDaemon(t, mainDir, "", db)
+	nodeDir := t.TempDir()
+	node := nodeDaemon(t, nodeDir, "", nil)
+	join(t, main, node)
+
+	addr := main.Addr
+	stop(main)
+	main2 := nodeDaemon(t, mainDir, addr, db)
+	eventually(t, "the node to reconnect to the restarted main", connected(main2))
+
+	stop(node)
+	eventually(t, "the main to see the node go", func() bool { return !connected(main2)() })
+	node2 := nodeDaemon(t, nodeDir, "", nil)
+	node2.RestoreRemote()
+	eventually(t, "the restarted node to connect from its config", connected(main2))
+}

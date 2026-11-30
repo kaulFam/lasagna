@@ -40,6 +40,9 @@ type model struct {
 	latest string
 	// web is whether the web UI is served on the tailnet.
 	web bool
+	// nodes is "connected/total" for the machines joined to this one, or
+	// empty when none have.
+	nodes string
 	// open shows a work in this client: nil means start it if it's queued,
 	// then switch to its session. Tests replace it.
 	open func(api.Work) error
@@ -94,6 +97,9 @@ func (m model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 			return m, nil
 		case "web":
 			m.web = api.Event(msg).Status == "on"
+			return m, nil
+		case "nodes":
+			m.nodes = api.Event(msg).Status
 			return m, nil
 		}
 		m.works = Apply(m.works, api.Event(msg))
@@ -281,6 +287,9 @@ func (m model) layout() frame {
 	head := headStyle.Render("🍝 lasagna")
 	if m.web {
 		head += "  " + webStyle.Render("web ●")
+	}
+	if m.nodes != "" {
+		head += "  " + dimStyle.Render("nodes "+m.nodes)
 	}
 	head += "\n"
 	if m.latest != "" {
@@ -593,6 +602,9 @@ func Run() error {
 			}
 			if st, err := c.WebStatus(); err == nil && st.Listening != "" {
 				p.Send(eventMsg(api.Event{Type: "web", Status: "on"}))
+			}
+			if nodes, err := c.Nodes(); err == nil && len(nodes) > 0 {
+				p.Send(eventMsg(api.Event{Type: "nodes", Status: api.NodeCount(nodes)}))
 			}
 		}
 	}()

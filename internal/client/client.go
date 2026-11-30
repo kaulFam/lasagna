@@ -360,3 +360,39 @@ func (c *Client) LoginCode() (string, error) {
 	err := c.do("POST", "/web/code", nil, &out)
 	return out.Code, err
 }
+
+// Nodes lists the machines joined to this one.
+func (c *Client) Nodes() ([]api.Node, error) {
+	var out []api.Node
+	err := c.do("GET", "/nodes", nil, &out)
+	return out, err
+}
+
+// Invite makes a one-time code another machine joins this one with.
+func (c *Client) Invite() (api.NodeInvite, error) {
+	var out api.NodeInvite
+	err := c.do("POST", "/nodes/invite", nil, &out)
+	return out, err
+}
+
+// RemoveNode forgets a joined machine by id or name.
+func (c *Client) RemoveNode(idOrName string) error {
+	return c.do("DELETE", "/nodes/"+url.PathEscape(idOrName), nil, nil)
+}
+
+// Remote says which main this machine joined, if any.
+func (c *Client) Remote() (api.RemoteStatus, error) {
+	var st api.RemoteStatus
+	err := c.do("GET", "/remote", nil, &st)
+	return st, err
+}
+
+// JoinMain joins this machine to a main with an invite code.
+func (c *Client) JoinMain(req api.JoinMain) (api.RemoteStatus, error) {
+	var st api.RemoteStatus
+	err := c.do("POST", "/remote", req, &st)
+	return st, err
+}
+
+// LeaveMain disconnects this machine from its main and forgets it.
+func (c *Client) LeaveMain() error { return c.do("DELETE", "/remote", nil, nil) }

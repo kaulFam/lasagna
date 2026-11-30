@@ -52,6 +52,9 @@ const usage = `lasagna
                                            holds changes found nowhere else
   lasagna history [--json]                 completed works, most recent first
   lasagna web [on|off|open]                the web UI: its links, on the tailnet or not, open in Chrome
+  lasagna node [ls|invite|remove <name>]   the machines joined to this one (the main)
+  lasagna join <host[:port]> <code> [--name N] | --leave
+                                           join this machine to a main; it keeps a connection open
   lasagna update [--force]                 install the latest release and restart Lasagna's own
                                            daemon and panes on it; agents keep running
   lasagna bench [--cols 273 --rows 123 --reps 5]
@@ -136,6 +139,10 @@ func main() {
 		err = runWeb(os.Args[2:])
 	case "update":
 		err = runUpdate(os.Args[2:])
+	case "node":
+		err = runNode(os.Args[2:])
+	case "join":
+		err = runJoin(os.Args[2:])
 	case "mcp":
 		err = mcpserver.Run(context.Background())
 	default:
@@ -207,6 +214,8 @@ func runDaemon(args []string) error {
 	go srv.Poll(context.Background())
 	// The web UI on the tailnet, when it was on before this start.
 	go srv.RestoreWeb(context.Background())
+	// The main this machine joined, if any.
+	srv.RestoreRemote()
 	go func() { _ = http.Serve(local, srv.LocalHandler()) }()
 	fmt.Printf("lasagna daemon on http://%s (socket %s, token in %s)\n", ln.Addr(), config.Socket(), filepath.Join(home, "token"))
 	return http.Serve(ln, srv.Handler())
