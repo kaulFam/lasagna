@@ -27,6 +27,7 @@ var (
 		"mcp__lasagna__work_set_summary",
 		"mcp__lasagna__ticket_link",
 		"mcp__lasagna__attachments_list",
+		"mcp__lasagna__link_add",
 	}
 	askTools = []string{
 		"mcp__lasagna__ticket_create",
@@ -53,6 +54,9 @@ func Settings(exe string) map[string]any {
 		{"matcher": "*", "hooks": []map[string]any{command("PreToolUse")}},
 		{"matcher": "Edit|Write|MultiEdit|NotebookEdit|Bash", "hooks": []map[string]any{guard}},
 	}
+	// Every finished tool call goes to the daemon, which records the
+	// artifacts, wiki pages and docs it published.
+	hooks["PostToolUse"] = []map[string]any{{"matcher": "*", "hooks": []map[string]any{command("PostToolUse")}}}
 	return map[string]any{
 		"hooks": hooks,
 		"permissions": map[string]any{

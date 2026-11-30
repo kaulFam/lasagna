@@ -44,7 +44,7 @@ func TestClaudeStartsWithToolsSettingsAndWorkdir(t *testing.T) {
 		t.Fatalf("claude args = %q", args)
 	}
 	// The prompt is the one argument left, over several lines.
-	if prompt := strings.Join(args[len(want):], "\n"); !strings.HasPrefix(prompt, "B2B-1 speed up login") || !strings.HasSuffix(prompt, "(work_get) to see this work's tickets and repos.") {
+	if prompt := strings.Join(args[len(want):], "\n"); !strings.HasPrefix(prompt, "B2B-1 speed up login") || !strings.HasSuffix(prompt, "use link_add for anything else.") {
 		t.Fatalf("prompt = %q", prompt)
 	}
 
@@ -75,7 +75,7 @@ func TestClaudeStartsWithToolsSettingsAndWorkdir(t *testing.T) {
 	}
 	readJSON(t, settingsPath, &settings)
 	allow, ask := strings.Join(settings.Permissions.Allow, ","), strings.Join(settings.Permissions.Ask, ",")
-	for _, tool := range []string{"mcp__lasagna__work_get", "mcp__lasagna__work_set_summary", "mcp__lasagna__ticket_link", "mcp__lasagna__attachments_list"} {
+	for _, tool := range []string{"mcp__lasagna__work_get", "mcp__lasagna__work_set_summary", "mcp__lasagna__ticket_link", "mcp__lasagna__attachments_list", "mcp__lasagna__link_add"} {
 		if !strings.Contains(allow, tool) {
 			t.Fatalf("%s is not allowed: %s", tool, allow)
 		}
@@ -91,6 +91,9 @@ func TestClaudeStartsWithToolsSettingsAndWorkdir(t *testing.T) {
 	}
 	if !guarded {
 		t.Fatalf("no guard hook: %+v", settings.Hooks["PreToolUse"])
+	}
+	if post := settings.Hooks["PostToolUse"]; len(post) != 1 || post[0].Matcher != "*" || !strings.HasSuffix(post[0].Hooks[0].Command, " hook PostToolUse") {
+		t.Fatalf("PostToolUse hooks = %+v, want every tool call reported", post)
 	}
 	md, _ := os.ReadFile(filepath.Join(w.Folder, "CLAUDE.md"))
 	if !strings.Contains(string(md), "work_get") || strings.Contains(string(md), "lasagna work ") {

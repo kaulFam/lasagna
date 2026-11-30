@@ -10,7 +10,7 @@ Status: early. One machine works end to end; several machines and the Mac app ar
 - **A daemon on every machine.** Each `lasagna` daemon owns its works: their folders, the agent in each, and that agent's status. Your laptop is one node; remote boxes are more nodes.
 - **One UI over all of them.** The terminal UI first, a Mac app later. A UI connects to any number of daemons, shows their works in one list, and can send work to whichever machine should run it.
 - **One tmux layer.** Agents run in plain tmux sessions on their node. A local UI attaches to them directly, and a remote UI gets the session as a stream. Nothing is nested.
-- **Three panes per work.** The rail lists your works, the middle pane is the lead agent, and the right pane shows the work's summary, tickets (with Jira status), repos and branches, and PRs (with CI and review state).
+- **Three panes per work.** The rail lists your works, the middle pane is the lead agent, and the right pane shows the work's summary, tickets (with Jira status), repos and branches, PRs (with CI and review state), docs (the artifacts and wiki pages it published) and screenshots.
 - **Other agents can drive it** through the same API the UIs use.
 
 ## Using it

@@ -102,6 +102,8 @@ func (s *Server) routes(guard func(http.HandlerFunc) http.HandlerFunc) http.Hand
 	mux.HandleFunc("POST /works/{id}/start", guard(s.startHandler))
 	mux.HandleFunc("POST /works/{id}/attachments", guard(s.attachmentHandler))
 	mux.HandleFunc("GET /works/{id}/attachments/{n}", guard(s.attachmentFileHandler))
+	mux.HandleFunc("POST /works/{id}/links", guard(s.addLinkHandler))
+	mux.HandleFunc("DELETE /works/{id}/links/{n}", guard(s.deleteLinkHandler))
 	mux.HandleFunc("POST /hooks", guard(s.hookHandler))
 	mux.HandleFunc("GET /events", guard(s.eventsHandler))
 	mux.HandleFunc("GET /works/{id}/attach", guard(s.attachHandler))
@@ -605,6 +607,9 @@ func StatusFor(event string) string {
 // Hook applies one hook event. An agent that has become idle is given what
 // was queued for it.
 func (s *Server) Hook(h api.Hook) error {
+	if h.Event == "PostToolUse" {
+		s.captureLinks(h)
+	}
 	status := StatusFor(h.Event)
 	if status == "" {
 		return nil

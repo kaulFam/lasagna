@@ -108,6 +108,10 @@ func (m model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 			if w, ok := m.selected(); ok {
 				Popup(m.exe, 9, "dialog", "edit", w.ID)
 			}
+		case "l":
+			if w, ok := m.selected(); ok {
+				Popup(m.exe, 11, "dialog", "link", w.ID)
+			}
 		case "x":
 			if w, ok := m.selected(); ok && w.ID != m.current {
 				if c, err := client.Local(); err == nil {
@@ -200,7 +204,7 @@ func (m model) View() string {
 		}
 		b.WriteString(mark + Glyph(w.Status) + " " + summary + dimStyle.Render(key) + "\n")
 	}
-	b.WriteString("\n" + dimStyle.Render("enter switch · n new · e edit\na attach image · x end · q detach"))
+	b.WriteString("\n" + dimStyle.Render("enter switch · n new · e edit\na attach image · l add link\nx end · q detach"))
 	if m.err != "" {
 		b.WriteString("\n" + m.err)
 	}

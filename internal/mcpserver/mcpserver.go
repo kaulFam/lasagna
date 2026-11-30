@@ -24,6 +24,7 @@ type Backend interface {
 	SetSummary(id, summary string) (api.Work, error)
 	LinkTicket(id, key string) (api.Work, error)
 	CreateTicket(id string, req api.NewTicket) (api.Work, error)
+	AddLink(id string, req api.AddLink) (api.Work, error)
 }
 
 // View is what work_get returns: the work, with paths made absolute, and the
@@ -35,6 +36,7 @@ type View struct {
 	Tickets      []api.Ticket    `json:"tickets"`
 	Repos        []api.WorkRepo  `json:"repos"`
 	Attachments  []AttachmentRef `json:"attachments"`
+	Links        []api.Link      `json:"links"`
 	WorkdirRepos []work.RepoRef  `json:"workdir_repos"`
 	Note         string          `json:"note"`
 }
@@ -46,7 +48,7 @@ type AttachmentRef struct {
 }
 
 func view(w api.Work, repos []work.RepoRef) View {
-	v := View{ID: w.ID, Summary: w.Summary, Folder: w.Folder, Tickets: w.Tickets, Repos: w.Repos, WorkdirRepos: repos,
+	v := View{ID: w.ID, Summary: w.Summary, Folder: w.Folder, Tickets: w.Tickets, Repos: w.Repos, Links: w.Links, WorkdirRepos: repos,
 		Note: "Each repo in `repos` is this work's worktree, on its branch: edit and run git there. The `workdir_repos` are the main checkouts: read them freely; the first edit to one makes its worktree here."}
 	for _, a := range w.Attachments {
 		v.Attachments = append(v.Attachments, AttachmentRef{Name: a.Name, Path: filepath.Join(w.Folder, a.Path)})
@@ -59,6 +61,9 @@ func view(w api.Work, repos []work.RepoRef) View {
 	}
 	if v.Attachments == nil {
 		v.Attachments = []AttachmentRef{}
+	}
+	if v.Links == nil {
+		v.Links = []api.Link{}
 	}
 	return v
 }
@@ -81,6 +86,12 @@ type keyIn struct {
 	Key string `json:"key" jsonschema:"an existing ticket key, such as B2B-3720"`
 }
 
+type linkIn struct {
+	URL   string `json:"url" jsonschema:"the doc's web address"`
+	Title string `json:"title,omitempty" jsonschema:"what to call it; empty names it from the address"`
+	Kind  string `json:"kind,omitempty" jsonschema:"artifact, wiki, doc or link; empty works it out from the address"`
+}
+
 type newTicketIn struct {
 	Space       string `json:"space" jsonschema:"the Jira space (project) key to create the ticket in, such as B2B"`
 	Summary     string `json:"summary" jsonschema:"the ticket's title"`
@@ -94,7 +105,7 @@ func New(b Backend, workID string) *mcp.Server {
 	readOnly := &mcp.ToolAnnotations{ReadOnlyHint: true}
 
 	mcp.AddTool(s, &mcp.Tool{Name: "work_get", Annotations: readOnly,
-		Description: "This piece of work: its summary, linked tickets (with Jira status), the repos it touches (worktree path, branch, PRs with CI and review state), the screenshots attached to it, and the work dir's repos."},
+		Description: "This piece of work: its summary, linked tickets (with Jira status), the repos it touches (worktree path, branch, PRs with CI and review state), its docs (artifacts, wiki pages and other links), the screenshots attached to it, and the work dir's repos."},
 		func(_ context.Context, _ *mcp.CallToolRequest, _ empty) (*mcp.CallToolResult, any, error) {
 			w, err := b.Get(workID)
 			if err != nil {
@@ -135,6 +146,16 @@ func New(b Backend, workID string) *mcp.Server {
 				return nil, nil, err
 			}
 			return result(w.Tickets)
+		})
+
+	mcp.AddTool(s, &mcp.Tool{Name: "link_add",
+		Description: "Record a doc for this work so it shows with the work: a page, doc or link made some other way, or one the work relies on. Artifacts and wiki pages you publish are recorded automatically; there is no need to add those."},
+		func(_ context.Context, _ *mcp.CallToolRequest, in linkIn) (*mcp.CallToolResult, any, error) {
+			w, err := b.AddLink(workID, api.AddLink{URL: in.URL, Title: in.Title, Kind: in.Kind, Source: api.SourceAgent})
+			if err != nil {
+				return nil, nil, err
+			}
+			return result(w.Links)
 		})
 
 	mcp.AddTool(s, &mcp.Tool{Name: "ticket_create",

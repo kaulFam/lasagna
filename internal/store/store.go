@@ -59,6 +59,19 @@ CREATE TABLE IF NOT EXISTS work_attachments (
 	path    TEXT NOT NULL,
 	size    INTEGER NOT NULL,
 	PRIMARY KEY (work_id, n)
+);
+CREATE TABLE IF NOT EXISTS work_links (
+	work_id    TEXT NOT NULL REFERENCES works(id) ON DELETE CASCADE,
+	n          INTEGER NOT NULL,
+	url        TEXT NOT NULL,
+	norm       TEXT NOT NULL,
+	title      TEXT NOT NULL DEFAULT '',
+	kind       TEXT NOT NULL,
+	source     TEXT NOT NULL,
+	created_at INTEGER NOT NULL,
+	updated_at INTEGER NOT NULL,
+	PRIMARY KEY (work_id, n),
+	UNIQUE (work_id, norm)
 );`
 
 // Open opens (and if needed creates) the database at path.
@@ -110,7 +123,7 @@ func (s *Store) Get(id string) (api.Work, error) {
 }
 
 func (s *Store) fill(w *api.Work) error {
-	w.Tickets, w.Repos, w.Attachments = []api.Ticket{}, []api.WorkRepo{}, []api.Attachment{}
+	w.Tickets, w.Repos, w.Attachments, w.Links = []api.Ticket{}, []api.WorkRepo{}, []api.Attachment{}, []api.Link{}
 	rows, err := s.db.Query(`SELECT key, how, title, status, url FROM work_tickets WHERE work_id = ? ORDER BY seq`, w.ID)
 	if err != nil {
 		return err
@@ -143,15 +156,57 @@ func (s *Store) fill(w *api.Work) error {
 	if err != nil {
 		return err
 	}
-	defer rows.Close()
 	for rows.Next() {
 		var a api.Attachment
 		if err := rows.Scan(&a.N, &a.Name, &a.Path, &a.Size); err != nil {
+			rows.Close()
 			return err
 		}
 		w.Attachments = append(w.Attachments, a)
 	}
+	rows.Close()
+	rows, err = s.db.Query(`SELECT n, url, title, kind, source, created_at, updated_at FROM work_links WHERE work_id = ? ORDER BY n`, w.ID)
+	if err != nil {
+		return err
+	}
+	defer rows.Close()
+	for rows.Next() {
+		var l api.Link
+		if err := rows.Scan(&l.N, &l.URL, &l.Title, &l.Kind, &l.Source, &l.Created, &l.Updated); err != nil {
+			return err
+		}
+		w.Links = append(w.Links, l)
+	}
 	return rows.Err()
+}
+
+// UpsertLink records a doc of the work. norm is the URL's normalized form:
+// the same doc again (republished, or added by hand after it was seen)
+// updates its title, and not its source, rather than adding a second row.
+// It reports whether anything changed.
+func (s *Store) UpsertLink(id, norm string, l api.Link) (bool, error) {
+	now := time.Now().Unix()
+	var title string
+	err := s.db.QueryRow(`SELECT title FROM work_links WHERE work_id = ? AND norm = ?`, id, norm).Scan(&title)
+	switch {
+	case errors.Is(err, sql.ErrNoRows):
+		_, err = s.db.Exec(`INSERT INTO work_links (work_id, n, url, norm, title, kind, source, created_at, updated_at)
+			VALUES (?, (SELECT COALESCE(MAX(n), 0) + 1 FROM work_links WHERE work_id = ?), ?, ?, ?, ?, ?, ?, ?)`,
+			id, id, l.URL, norm, l.Title, l.Kind, l.Source, now, now)
+		return err == nil, err
+	case err != nil:
+		return false, err
+	}
+	if l.Title == "" || l.Title == title {
+		return false, nil
+	}
+	_, err = s.db.Exec(`UPDATE work_links SET title = ?, updated_at = ? WHERE work_id = ? AND norm = ?`, l.Title, now, id, norm)
+	return err == nil, err
+}
+
+// DeleteLink forgets link n of the work.
+func (s *Store) DeleteLink(id string, n int) error {
+	return s.exec(`DELETE FROM work_links WHERE work_id = ? AND n = ?`, id, n)
 }
 
 // NextAttachment is the number the work's next attachment gets.
@@ -293,6 +348,9 @@ func (s *Store) Delete(id string) error {
 		return err
 	}
 	if _, err := s.db.Exec(`DELETE FROM work_attachments WHERE work_id = ?`, id); err != nil {
+		return err
+	}
+	if _, err := s.db.Exec(`DELETE FROM work_links WHERE work_id = ?`, id); err != nil {
 		return err
 	}
 	return s.exec(`DELETE FROM works WHERE id = ?`, id)

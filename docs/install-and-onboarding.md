@@ -48,10 +48,12 @@ A bare `lasagna` on a machine with no config runs setup first, in the current fo
 **What the agent gets, without a plugin.** The daemon starts each lead agent with three flags, for that one process, so your own settings and other Claude sessions are untouched:
 
 - `--add-dir <work dir>`: it can read every repo, and the work dir's own `CLAUDE.md` is loaded.
-- `--mcp-config <state>/mcp/<work>.json`: Lasagna's tools (`work_get`, `work_set_summary`, `ticket_link`, `ticket_create`, `attachments_list`), served by `lasagna mcp` for that work.
-- `--settings <state>/claude-settings.json`: hooks that report the agent's status (`lasagna hook <event>`) and a guard (`lasagna hook guard`); and permissions that allow the reading tools, `work_set_summary` and `ticket_link`, and ask you before `ticket_create` or `gh pr create`.
+- `--mcp-config <state>/mcp/<work>.json`: Lasagna's tools (`work_get`, `work_set_summary`, `ticket_link`, `ticket_create`, `attachments_list`, `link_add`), served by `lasagna mcp` for that work.
+- `--settings <state>/claude-settings.json`: hooks that report the agent's status (`lasagna hook <event>`), a guard (`lasagna hook guard`), and a PostToolUse hook that reports each finished tool call so the docs it publishes are recorded; and permissions that allow the reading tools, `work_set_summary`, `ticket_link` and `link_add`, and ask you before `ticket_create` or `gh pr create`.
 
 **Edits stay out of your main checkouts.** When the agent edits a file in a repo's main checkout, the guard makes this work's worktree of that repo (on the work's branch, inside the work's folder) and refuses the edit with the path to use instead, so the agent edits there through its normal permissions. It does the same for git commands that change a checkout (`commit`, `push`, `checkout -b`, ...) run in a main checkout. Other shell commands that write files can't be caught this way, so the work's `CLAUDE.md` also tells the agent to work in its worktrees.
+
+**Docs show up on their own.** When the agent publishes a Claude artifact, creates or updates a Confluence page (through an Atlassian tool or a `curl` POST or PUT to the Confluence API), or creates a Google doc, sheet or slides, the daemon finds the address in that tool call and adds it to the work's Docs, with its title. A page the agent only read is not added, and publishing the same page again renames it rather than adding it twice. Anything else can be added by the agent with `link_add`, or by you with `l`. In the work pane, `o` opens a doc and `d` removes it after a y/n.
 
 **For scripts and other agents.** `lasagna work new|list|show|summary|link-ticket|attach|end` drive the same API from the command line. You don't need them in the UI.
 

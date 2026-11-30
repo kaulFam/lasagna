@@ -10,6 +10,7 @@ import (
 	"net"
 	"net/http"
 	"net/url"
+	"strconv"
 	"strings"
 
 	"github.com/coder/websocket"
@@ -133,6 +134,18 @@ func (c *Client) AddRepo(id, repo string) (api.Work, error) {
 func (c *Client) LinkTicket(id, key string) (api.Work, error) {
 	var w api.Work
 	return w, c.do("POST", "/works/"+url.PathEscape(id)+"/tickets", api.LinkTicket{Key: key}, &w)
+}
+
+// AddLink records a doc for a work.
+func (c *Client) AddLink(id string, req api.AddLink) (api.Work, error) {
+	var w api.Work
+	return w, c.do("POST", "/works/"+url.PathEscape(id)+"/links", req, &w)
+}
+
+// DeleteLink forgets link n of a work.
+func (c *Client) DeleteLink(id string, n int) (api.Work, error) {
+	var w api.Work
+	return w, c.do("DELETE", "/works/"+url.PathEscape(id)+"/links/"+strconv.Itoa(n), nil, &w)
 }
 
 // Start starts the agent of a work made with Hold.

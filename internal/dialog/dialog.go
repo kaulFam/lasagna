@@ -1,6 +1,6 @@
 // Package dialog is the small forms the UI shows in tmux popups: new work
-// (a summary, an optional Jira space and any screenshots), edit summary, and
-// attach screenshots to a running work.
+// (a summary, an optional Jira space and any screenshots), edit summary,
+// attach screenshots to a running work, and add a link to it.
 package dialog
 
 import (
@@ -71,6 +71,16 @@ func AttachForm(summary string) Form {
 		labels:      []string{"image"},
 		values:      []string{""},
 		TakesImages: true,
+	}
+}
+
+// LinkForm adds a doc (a URL and an optional title) to a work.
+func LinkForm(summary string) Form {
+	return Form{
+		Title:  "Add a link to: " + summary,
+		Help:   "paste a URL · the title is optional (empty: named from the URL)\nenter add · tab next field · esc cancel",
+		labels: []string{"url", "title"},
+		values: []string{"", ""},
 	}
 }
 
@@ -296,8 +306,24 @@ func RunPopup(args []string) error {
 			}
 			return nil
 		}}
+	case "link":
+		if len(args) < 2 {
+			return errors.New("usage: lasagna dialog link <work id>")
+		}
+		id := args[1]
+		w, err := c.Get(id)
+		if err != nil {
+			return err
+		}
+		p = popup{form: LinkForm(w.Summary), submit: func(f Form) error {
+			if f.Value(0) == "" {
+				return errors.New("paste a URL first")
+			}
+			_, err := c.AddLink(id, api.AddLink{URL: f.Value(0), Title: f.Value(1), Source: api.SourceUser})
+			return err
+		}}
 	default:
-		return errors.New("usage: lasagna dialog new | edit <work id> | attach <work id>")
+		return errors.New("usage: lasagna dialog new | edit <work id> | attach <work id> | link <work id>")
 	}
 	_, err = tea.NewProgram(p).Run()
 	return err

@@ -325,6 +325,52 @@ func TestHookStatusEvent(t *testing.T) {
 	}
 }
 
+// An artifact the agent publishes shows on its work; publishing it again
+// renames it rather than adding it twice; the user can add and remove links.
+func TestWorkLinks(t *testing.T) {
+	c, sock := start(t)
+	w, err := c.Create(api.CreateWork{Summary: "docs", Command: "sh"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	ctx := context.Background()
+	publish := func(title, url string) {
+		t.Helper()
+		payload := fmt.Sprintf(`{"hook_event_name":"PostToolUse","tool_name":"Artifact",
+			"tool_input":{"action":"publish","file_path":"/x/%s.html"},
+			"tool_response":"Published %s"}`, title, url)
+		if err := hook.Send(ctx, sock, w.ID, "PostToolUse", strings.NewReader(payload)); err != nil {
+			t.Fatal(err)
+		}
+	}
+	publish("plan", "https://claude.ai/artifact/abc123")
+	publish("plan-v2", "https://claude.ai/artifact/abc123/")
+	got, err := c.Get(w.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(got.Links) != 1 || got.Links[0].Title != "plan-v2" || got.Links[0].Kind != api.LinkArtifact || got.Links[0].Source != api.SourceAuto {
+		t.Fatalf("links = %+v, want one artifact named plan-v2", got.Links)
+	}
+	got, err = c.AddLink(w.ID, api.AddLink{URL: "https://acme.atlassian.net/wiki/spaces/ENG/pages/9/Runbook"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(got.Links) != 2 || got.Links[1].Title != "Runbook" || got.Links[1].Kind != api.LinkWiki || got.Links[1].Source != api.SourceUser {
+		t.Fatalf("links after add = %+v", got.Links)
+	}
+	if _, err := c.AddLink(w.ID, api.AddLink{URL: "not a url"}); err == nil {
+		t.Fatal("a link that isn't a web address was taken")
+	}
+	got, err = c.DeleteLink(w.ID, got.Links[0].N)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(got.Links) != 1 || got.Links[0].Title != "Runbook" {
+		t.Fatalf("links after delete = %+v", got.Links)
+	}
+}
+
 func TestAttachStreamRoundTrip(t *testing.T) {
 	c, _ := start(t)
 	w, err := c.Create(api.CreateWork{Summary: "stream", Command: "sh"})

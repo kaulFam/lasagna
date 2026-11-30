@@ -1,5 +1,6 @@
 // Package workpane is the right-hand pane of a work's window: the work's
-// summary, its tickets, repos and PRs, kept live from the daemon's events.
+// summary, its tickets, repos, PRs, docs and images, kept live from the
+// daemon's events.
 package workpane
 
 import (
@@ -14,6 +15,7 @@ import (
 	"github.com/charmbracelet/lipgloss"
 
 	"github.com/vaibhavkaul/lasagna/internal/api"
+	"github.com/vaibhavkaul/lasagna/internal/client"
 	"github.com/vaibhavkaul/lasagna/internal/rail"
 )
 
@@ -39,12 +41,19 @@ type Model struct {
 	width  int
 	err    string
 	exe    string
+	// confirm is the number of the doc waiting for y/n before it is
+	// removed; 0 means none.
+	confirm int
+	// remove forgets a doc; nil means the daemon's API.
+	remove func(id string, n int) error
 }
 
-// link is something in the pane that `o` can open.
+// link is something in the pane that `o` can open. doc is the number of
+// the work's doc it is, or 0.
 type link struct {
 	label string
 	url   string
+	doc   int
 }
 
 func (m Model) work() (api.Work, bool) {
@@ -62,15 +71,18 @@ func (m Model) work() (api.Work, bool) {
 func links(w api.Work) []link {
 	var out []link
 	for _, t := range w.Tickets {
-		out = append(out, link{t.Key, t.URL})
+		out = append(out, link{t.Key, t.URL, 0})
 	}
 	for _, r := range w.Repos {
 		for _, p := range r.PRs {
-			out = append(out, link{fmt.Sprintf("%s#%d", r.Name, p.Number), p.URL})
+			out = append(out, link{fmt.Sprintf("%s#%d", r.Name, p.Number), p.URL, 0})
 		}
 	}
+	for _, l := range w.Links {
+		out = append(out, link{l.Title, l.URL, l.N})
+	}
 	for _, a := range w.Attachments {
-		out = append(out, link{a.Path, filepath.Join(w.Folder, a.Path)})
+		out = append(out, link{a.Path, filepath.Join(w.Folder, a.Path), 0})
 	}
 	return out
 }
@@ -92,6 +104,15 @@ func (m Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 			return m, nil
 		}
 		ls := links(w)
+		if m.confirm != 0 {
+			if msg.String() == "y" {
+				if err := m.forget(w.ID, m.confirm); err != nil {
+					m.err = err.Error()
+				}
+			}
+			m.confirm = 0
+			return m, nil
+		}
 		switch msg.String() {
 		case "j", "down":
 			if m.cursor < len(ls)-1 {
@@ -109,9 +130,40 @@ func (m Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 			rail.Popup(m.exe, 9, "dialog", "edit", w.ID)
 		case "a":
 			rail.Popup(m.exe, 11, "dialog", "attach", w.ID)
+		case "l":
+			rail.Popup(m.exe, 11, "dialog", "link", w.ID)
+		case "d":
+			if m.cursor < len(ls) && ls[m.cursor].doc != 0 {
+				m.confirm = ls[m.cursor].doc
+			}
 		}
 	}
 	return m, nil
+}
+
+func (m Model) forget(id string, n int) error {
+	if m.remove != nil {
+		return m.remove(id, n)
+	}
+	c, err := client.Local()
+	if err != nil {
+		return err
+	}
+	_, err = c.DeleteLink(id, n)
+	return err
+}
+
+// kindGlyph marks what kind of doc a link is.
+func kindGlyph(kind string) string {
+	switch kind {
+	case api.LinkArtifact:
+		return "◆"
+	case api.LinkWiki:
+		return "≡"
+	case api.LinkDoc:
+		return "▤"
+	}
+	return "↗"
 }
 
 func open(url string) {
@@ -214,6 +266,15 @@ func (m Model) View() string {
 	if !any {
 		b.WriteString(dimStyle.Render("  none yet") + "\n")
 	}
+	if len(w.Links) > 0 {
+		b.WriteString("\n" + sectStyle.Render("Docs") + "\n")
+		for _, l := range w.Links {
+			b.WriteString("  " + kindGlyph(l.Kind) + " " + mark(rail.Truncate(l.Title, width-4)) + "\n")
+			if l.N == m.confirm {
+				b.WriteString(waitStyle.Render("    remove this doc? y/n") + "\n")
+			}
+		}
+	}
 	if len(w.Attachments) > 0 {
 		b.WriteString("\n" + sectStyle.Render("Attachments") + "\n")
 		for _, a := range w.Attachments {
@@ -226,7 +287,7 @@ func (m Model) View() string {
 	if m.err != "" {
 		b.WriteString("\n" + errStyle.Render(m.err) + "\n")
 	}
-	b.WriteString("\n" + dimStyle.Render("j/k select · o open · e edit summary\na attach image"))
+	b.WriteString("\n" + dimStyle.Render("j/k select · o open · e edit summary\na attach image · l add link · d remove doc"))
 	return b.String()
 }
 

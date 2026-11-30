@@ -32,6 +32,11 @@ func (f *fake) CreateTicket(_ string, req api.NewTicket) (api.Work, error) {
 	return f.w, nil
 }
 
+func (f *fake) AddLink(_ string, req api.AddLink) (api.Work, error) {
+	f.w.Links = append(f.w.Links, api.Link{N: len(f.w.Links) + 1, URL: req.URL, Title: req.Title, Kind: req.Kind, Source: req.Source})
+	return f.w, nil
+}
+
 func call(t *testing.T, cs *mcp.ClientSession, name string, args map[string]any) string {
 	t.Helper()
 	res, err := cs.CallTool(context.Background(), &mcp.CallToolParams{Name: name, Arguments: args})
@@ -68,7 +73,7 @@ func TestTools(t *testing.T) {
 	for _, tl := range tools.Tools {
 		names = append(names, tl.Name)
 	}
-	if got := strings.Join(names, ","); !strings.Contains(got, "work_get") || !strings.Contains(got, "ticket_create") || len(names) != 5 {
+	if got := strings.Join(names, ","); !strings.Contains(got, "work_get") || !strings.Contains(got, "ticket_create") || len(names) != 6 {
 		t.Fatalf("tools = %s", got)
 	}
 
@@ -93,5 +98,12 @@ func TestTools(t *testing.T) {
 	out := call(t, cs, "ticket_create", map[string]any{"space": "B2B", "summary": "Safari login", "description": "It hangs"})
 	if !strings.Contains(out, `"key": "NEW-9"`) || len(f.created) != 1 || f.created[0].Description != "It hangs" {
 		t.Fatalf("ticket_create = %s, created = %+v", out, f.created)
+	}
+	call(t, cs, "link_add", map[string]any{"url": "https://example.com/runbook", "title": "Runbook"})
+	if len(f.w.Links) != 1 || f.w.Links[0].Source != api.SourceAgent || f.w.Links[0].Title != "Runbook" {
+		t.Fatalf("links after link_add = %+v", f.w.Links)
+	}
+	if out := call(t, cs, "work_get", nil); !strings.Contains(out, "https://example.com/runbook") {
+		t.Fatalf("work_get lacks the link: %s", out)
 	}
 }

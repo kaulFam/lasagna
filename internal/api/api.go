@@ -25,6 +25,9 @@ type Work struct {
 	Repos   []WorkRepo `json:"repos"`
 	// Attachments are images added to the work, oldest first.
 	Attachments []Attachment `json:"attachments"`
+	// Links are the docs the work produced or uses: Claude artifacts, wiki
+	// pages, Google docs and other links, oldest first.
+	Links []Link `json:"links"`
 	// Error is the last problem refreshing the work's tickets or PRs.
 	Error string `json:"error,omitempty"`
 }
@@ -71,6 +74,41 @@ type Attachment struct {
 	Name string `json:"name"` // what the user called it
 	Path string `json:"path"` // relative to the work's folder, e.g. attachments/1-shot.png
 	Size int64  `json:"size"`
+}
+
+// Link is a doc a work produced or uses, shown beside its PRs.
+type Link struct {
+	N       int    `json:"n"`
+	URL     string `json:"url"`
+	Title   string `json:"title"`
+	Kind    string `json:"kind"`   // artifact, wiki, doc or link
+	Source  string `json:"source"` // auto, agent or user
+	Created int64  `json:"created"`
+	Updated int64  `json:"updated"`
+}
+
+// Kinds of link.
+const (
+	LinkArtifact = "artifact" // a Claude artifact
+	LinkWiki     = "wiki"     // a Confluence page
+	LinkDoc      = "doc"      // a Google doc, sheet or slides
+	LinkOther    = "link"     // anything else
+)
+
+// Where a link came from: seen in a tool call of the agent, added by the
+// agent with link_add, or added by the user.
+const (
+	SourceAuto  = "auto"
+	SourceAgent = "agent"
+	SourceUser  = "user"
+)
+
+// AddLink is the body of POST /works/{id}/links.
+type AddLink struct {
+	URL    string `json:"url"`
+	Title  string `json:"title,omitempty"`
+	Kind   string `json:"kind,omitempty"`   // empty: worked out from the URL
+	Source string `json:"source,omitempty"` // empty: user
 }
 
 // CreateWork is the body of POST /works. Keys in the summary are linked; with
