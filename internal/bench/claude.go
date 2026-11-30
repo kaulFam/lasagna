@@ -121,7 +121,7 @@ func space(t tmux.Tmux, exe, name, dir, cmd string, cols, rows int) (rail, agent
 }
 
 func claudeSingle(exe string, o ClaudeOptions) ([]row, error) {
-	t := tmux.Tmux{Socket: fmt.Sprintf("lasagna-spike-cbench-%d", os.Getpid()), Config: "/dev/null"}
+	t := tmux.Tmux{Socket: fmt.Sprintf("lasagna-cbench-%d", os.Getpid()), Config: "/dev/null"}
 	defer func() { _, _ = t.Run("kill-server") }()
 	railA, agentA, err := space(t, exe, "claude-a", o.Dir, claudeCmd(o.SessionA), o.Cols, o.Rows)
 	if err != nil {
@@ -201,8 +201,8 @@ func runSteps(c *client, o Options, steps []struct {
 // inner server where Claude runs, and a dialog zooms the rail.
 func claudeNested(exe string, o ClaudeOptions) ([]row, error) {
 	pid := os.Getpid()
-	outer := tmux.Tmux{Socket: fmt.Sprintf("lasagna-spike-cbench-outer-%d", pid), Config: "/dev/null"}
-	inner := tmux.Tmux{Socket: fmt.Sprintf("lasagna-spike-cbench-inner-%d", pid), Config: "/dev/null"}
+	outer := tmux.Tmux{Socket: fmt.Sprintf("lasagna-cbench-outer-%d", pid), Config: "/dev/null"}
+	inner := tmux.Tmux{Socket: fmt.Sprintf("lasagna-cbench-inner-%d", pid), Config: "/dev/null"}
 	defer func() {
 		_, _ = outer.Run("kill-server")
 		_, _ = inner.Run("kill-server")

@@ -4,7 +4,7 @@ Written 2026-11-29. The spike lives in `cmd/lasagna` and `internal/`.
 
 ## What was built
 
-- **`lasagna daemon`** owns a machine's spaces. A space is a tmux session on the socket `lasagna-spike`. The HTTP API needs a bearer token, which is created in `~/.lasagna-spike/token` on first run:
+- **`lasagna daemon`** owns a machine's spaces. A space is a tmux session on the socket `lasagna-spike`. The HTTP API needs a bearer token, which is created in `~/.lasagna/token` on first run:
   - `GET /spaces`, `POST /spaces`, `DELETE /spaces/{name}`
   - `GET /events`: a WebSocket that sends a snapshot, then `created` / `removed` events
   - `GET /spaces/{name}/attach`: a space's terminal over a WebSocket, sized with a `resize` message
@@ -114,10 +114,10 @@ mise exec -- go build -o bin/lasagna ./cmd/lasagna
 ./bin/lasagna bench              # the table above
 ```
 
-To view a space in a browser, use the address in `~/.lasagna-spike/addr` and the token in `~/.lasagna-spike/token`:
+To view a space in a browser, use the address in `~/.lasagna/addr` and the token in `~/.lasagna/token`:
 
 ```
-open "http://$(cat ~/.lasagna-spike/addr)/view/main?token=$(cat ~/.lasagna-spike/token)"
+open "http://$(cat ~/.lasagna/addr)/view/main?token=$(cat ~/.lasagna/token)"
 ```
 
-Clean up with `tmux -L lasagna-spike kill-server` and `pkill -f 'lasagna daemon'`.
+Clean up with `tmux -L lasagna kill-server` and `pkill -f 'lasagna daemon'`.

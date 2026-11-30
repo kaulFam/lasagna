@@ -41,7 +41,7 @@ func Socket(path string) *Client {
 }
 
 // Local returns a client for the daemon that recorded its address in the
-// spike's home directory.
+// Lasagna home directory.
 func Local() (*Client, error) {
 	home := config.Home()
 	addr, err := config.ReadAddr(home)

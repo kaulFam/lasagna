@@ -41,7 +41,7 @@ lasagna
    - `gh` is logged in.
    - For each repo: its mise config is trusted, and if it uses git-crypt, its main checkout is unlocked.
 3. **Offers fixes.** In a terminal it offers to run the ones it can (`claude auth login`, `gh auth login`, `mise trust`) and checks again. The rest are printed with the exact command, for example `git-crypt unlock <key file>`.
-4. **Writes the config.** The work dir and its repos go in `~/.lasagna/config.yaml` (`~/.lasagna-spike` while this is a spike).
+4. **Writes the config.** The work dir and its repos go in `~/.lasagna/config.yaml`. Builds before the rename kept their state in `~/.lasagna-spike`; the first start of a newer build moves it to `~/.lasagna` (stop the old daemon first).
 
 A bare `lasagna` on a machine with no config runs setup first, in the current folder. Then it opens the UI. `n` opens a popup for a summary and an optional Jira space: keys in the summary are linked, and with none a ticket is created in the space. The daemon makes the work's folder, pre-trusts it for Claude, starts the lead agent there and switches you to it. You don't run any other commands.
 

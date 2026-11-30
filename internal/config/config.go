@@ -1,5 +1,5 @@
-// Package config says where the spike keeps its state and which tmux
-// socket it uses. Everything can be moved with environment variables, which
+// Package config says where Lasagna keeps its state and which tmux socket
+// it uses. Everything can be moved with environment variables, which
 // is how tests and the bench keep away from a real install.
 package config
 
@@ -14,22 +14,36 @@ import (
 // DefaultAddr is where the daemon listens unless told otherwise.
 const DefaultAddr = "127.0.0.1:7433"
 
-// Home is the spike's state directory: $LASAGNA_SPIKE_HOME, else ~/.lasagna-spike.
+// Home is the state directory: $LASAGNA_HOME, else ~/.lasagna.
 func Home() string {
-	if h := os.Getenv("LASAGNA_SPIKE_HOME"); h != "" {
+	if h := os.Getenv("LASAGNA_HOME"); h != "" {
 		return h
 	}
+	d, _ := os.UserHomeDir()
+	return filepath.Join(d, ".lasagna")
+}
+
+// HomeFromEnv reports whether $LASAGNA_HOME chose the state directory.
+func HomeFromEnv() bool { return os.Getenv("LASAGNA_HOME") != "" }
+
+// Socket is the tmux socket name (-L) the works live on: $LASAGNA_SOCKET,
+// else "lasagna".
+func Socket() string {
+	if s := os.Getenv("LASAGNA_SOCKET"); s != "" {
+		return s
+	}
+	return "lasagna"
+}
+
+// LegacyHome and LegacySocket are where the first builds of the rewrite
+// kept their state, moved on first start (package migrate).
+func LegacyHome() string {
 	d, _ := os.UserHomeDir()
 	return filepath.Join(d, ".lasagna-spike")
 }
 
-// Socket is the tmux socket name (-L) the spaces live on.
-func Socket() string {
-	if s := os.Getenv("LASAGNA_SPIKE_SOCKET"); s != "" {
-		return s
-	}
-	return "lasagna-spike"
-}
+// LegacySocket is the tmux socket the first builds used.
+const LegacySocket = "lasagna-spike"
 
 // HookSocket is the daemon's unix socket in home. Only this user can reach
 // it, so it needs no token: Claude's hooks and local commands use it.

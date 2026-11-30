@@ -19,8 +19,8 @@ var ErrNotFound = errors.New("no such work")
 // Store is the node's database.
 type Store struct{ db *sql.DB }
 
-// The spike's spaces table is dropped: works replace spaces, and the spike
-// keeps no data worth moving.
+// The first builds' spaces table is dropped: works replace spaces, and those
+// builds kept no data worth moving.
 const schema = `
 DROP TABLE IF EXISTS spaces;
 CREATE TABLE IF NOT EXISTS works (
@@ -354,4 +354,20 @@ func (s *Store) Delete(id string) error {
 		return err
 	}
 	return s.exec(`DELETE FROM works WHERE id = ?`, id)
+}
+
+// RewritePrefix changes every stored path that starts with from to start
+// with to instead: work folders and repo worktrees, after the state
+// directory moves.
+func (s *Store) RewritePrefix(from, to string) error {
+	n := len(from) + 1
+	for _, q := range []string{
+		`UPDATE works SET folder = ? || substr(folder, ?) WHERE substr(folder, 1, ?) = ?`,
+		`UPDATE work_repos SET worktree = ? || substr(worktree, ?) WHERE substr(worktree, 1, ?) = ?`,
+	} {
+		if _, err := s.db.Exec(q, to, n, len(from), from); err != nil {
+			return err
+		}
+	}
+	return nil
 }

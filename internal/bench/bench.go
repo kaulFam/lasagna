@@ -270,7 +270,7 @@ func median(rs []result) (int, float64) {
 // the rail plus the filler, and attaches a client to the first.
 func setupNew(exe, tmp string, o Options) (*design, error) {
 	home := filepath.Join(tmp, "home")
-	t := tmux.Tmux{Socket: fmt.Sprintf("lasagna-spike-bench-%d", os.Getpid()), Config: "/dev/null"}
+	t := tmux.Tmux{Socket: fmt.Sprintf("lasagna-bench-%d", os.Getpid()), Config: "/dev/null"}
 	token, err := config.EnsureToken(home)
 	if err != nil {
 		return nil, err
@@ -292,7 +292,7 @@ func setupNew(exe, tmp string, o Options) (*design, error) {
 		Store:       db,
 		StateDir:    home,
 		RailCommand: tmux.Quote(exe) + " rail",
-		PaneEnv:     []string{"LASAGNA_SPIKE_HOME=" + home, "LASAGNA_SPIKE_SOCKET=" + t.Socket},
+		PaneEnv:     []string{"LASAGNA_HOME=" + home, "LASAGNA_SOCKET=" + t.Socket},
 	}
 	ctx, cancel := context.WithCancel(context.Background())
 	hs := &http.Server{Handler: srv.Handler()}
@@ -349,8 +349,8 @@ func setupOld(exe string, o Options, reattach bool) (*design, error) {
 		name, suffix = "nested+reattach", "re"
 	}
 	pid := os.Getpid()
-	outer := tmux.Tmux{Socket: fmt.Sprintf("lasagna-spike-bench-%s-%d", suffix, pid), Config: "/dev/null"}
-	inner := tmux.Tmux{Socket: fmt.Sprintf("lasagna-spike-bench-%s-inner-%d", suffix, pid), Config: "/dev/null"}
+	outer := tmux.Tmux{Socket: fmt.Sprintf("lasagna-bench-%s-%d", suffix, pid), Config: "/dev/null"}
+	inner := tmux.Tmux{Socket: fmt.Sprintf("lasagna-bench-%s-inner-%d", suffix, pid), Config: "/dev/null"}
 	stop := func() {
 		_, _ = outer.Run("kill-server")
 		_, _ = inner.Run("kill-server")

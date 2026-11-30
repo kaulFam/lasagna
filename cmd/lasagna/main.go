@@ -1,4 +1,4 @@
-// Command lasagna is the spike: a node daemon, a single-layer tmux UI, and a
+// Command lasagna runs a node daemon, its single-layer tmux UI, and the
 // bench comparing it with the old nested design.
 package main
 
@@ -23,6 +23,7 @@ import (
 	"github.com/vaibhavkaul/lasagna/internal/dialog"
 	"github.com/vaibhavkaul/lasagna/internal/hook"
 	"github.com/vaibhavkaul/lasagna/internal/mcpserver"
+	"github.com/vaibhavkaul/lasagna/internal/migrate"
 	"github.com/vaibhavkaul/lasagna/internal/mockrail"
 	"github.com/vaibhavkaul/lasagna/internal/rail"
 	"github.com/vaibhavkaul/lasagna/internal/setup"
@@ -63,6 +64,14 @@ internal: rail, workpane, dialog new|edit <id>|attach <id>, mockrail, hook, mcp
 `
 
 func main() {
+	// Commands that start things move the first builds' state into place
+	// once. Commands run inside a session (hook, mcp, panes) never do.
+	if len(os.Args) < 2 || startsThings(os.Args[1]) {
+		if err := migrateOnce(); err != nil {
+			fmt.Fprintln(os.Stderr, "lasagna:", err)
+			os.Exit(1)
+		}
+	}
 	if len(os.Args) < 2 {
 		if err := runDefault(); err != nil {
 			fmt.Fprintln(os.Stderr, "lasagna:", err)
@@ -158,7 +167,7 @@ func runDaemon(args []string) error {
 		WorkpaneCommand: tmux.Quote(exe) + " workpane",
 		WelcomeCommand:  tmux.Quote(exe) + " welcome",
 		// The agent runs `lasagna work ...`, so this binary goes first on PATH.
-		PaneEnv: []string{"LASAGNA_SPIKE_HOME=" + home, "LASAGNA_SPIKE_SOCKET=" + config.Socket(),
+		PaneEnv: []string{"LASAGNA_HOME=" + home, "LASAGNA_SOCKET=" + config.Socket(),
 			"PATH=" + filepath.Dir(exe) + string(os.PathListSeparator) + os.Getenv("PATH")},
 		// Where work folders are pre-trusted: Claude Code's ~/.claude.json
 		// unless a test points it elsewhere.
@@ -278,4 +287,24 @@ func runBench(args []string) error {
 		return bench.RunClaude(bench.ClaudeOptions{Options: opts, Dir: *claudeDir, SessionA: *claudeA, SessionB: *claudeB})
 	}
 	return bench.Run(opts)
+}
+
+// startsThings is true for the commands a person runs to set up or start
+// Lasagna, as opposed to those run inside a work's session.
+func startsThings(cmd string) bool {
+	switch cmd {
+	case "setup", "daemon", "ui", "work", "uninstall":
+		return true
+	}
+	return false
+}
+
+// migrateOnce moves ~/.lasagna-spike to ~/.lasagna, unless $LASAGNA_HOME
+// chose another state directory.
+func migrateOnce() error {
+	if config.HomeFromEnv() {
+		return nil
+	}
+	_, err := migrate.Run(migrate.Options{}, os.Stdout)
+	return err
 }
