@@ -1,97 +1,357 @@
-# Lasagna for Mac: plan
+# Lasagna for Mac: build plan
 
-A native macOS app for Lasagna, in SwiftUI, modelled on T3 Code (pingdotgg/t3code). The left column lists works, the centre shows the agent as a chat, and the right holds the work's details. Like the TUI and the web UI, it is a client of the daemon. The TUI stays.
+This is the plan for a native macOS app for Lasagna, written in SwiftUI. Its layout follows T3 Code (pingdotgg/t3code):
 
-## Decisions
+- works in a sidebar on the left,
+- the agent's conversation as a chat in the middle,
+- the work's details on the right.
 
-- **Native SwiftUI.** Not a web view in a shell. It targets macOS 14 and up.
-- **Agents stay real Claude Code sessions in tmux.** The chat view is built from Claude's transcript (`~/.claude/projects/.../<session>.jsonl`, which the daemon already reads for "done" and "asked you something"). The composer types into the running Claude through the daemon's `send` API. Plugins, hooks, MCP and the TUI's agent pane are unchanged. There is no headless or SDK mode.
-- **The terminal is one keystroke away.** Cmd+T swaps the chat for the agent's terminal (SwiftTerm on the daemon's terminal stream), for anything the chat can't show.
-- **Unsigned for now.** It's ad-hoc signed and shipped as `Lasagna.app.zip` on GitHub Releases. `install.sh` and `lasagna update` install it with curl, so macOS never quarantines it and it opens without a Gatekeeper prompt. A browser download needs "Open Anyway" once in System Settings. We sign and notarize later if other people use it.
-- **Works on a second machine come free.** The main daemon already lists them and proxies their API calls and terminal streams.
+The app is another client of the daemon, alongside the TUI and the web UI. The TUI keeps working as it does now.
 
-## Layout
+The plan is meant to be detailed enough to build from directly: by a Lasagna work on any machine, without access to the conversation that produced it.
 
+There is also a visual version, with mock-ups of each iteration: https://claude.ai/artifact/LKqZGsdWqJjkHqPyEbB8zZ
+
+## Decisions (made; don't reopen)
+
+- **Native SwiftUI, macOS 14+.** No web view in a shell. The web UI stays as it is and can adopt the chat view later, through the same API.
+- **Agents stay real Claude Code sessions in tmux.**
+  - The chat is built from Claude's transcript JSONL.
+  - The composer sends text through the daemon's existing `send` API.
+  - Plugins, hooks, MCP and the TUI agent pane are untouched.
+  - There is no headless mode and no Agent SDK.
+- **No new blocking hook.**
+  - To answer one of Claude's permission or question dialogs, a client asks the daemon. The daemon checks that this dialog is on the agent's screen, then presses its keys.
+  - A `PermissionRequest` hook that waits for a decision is the fallback only if pressing keys proves unreliable. It would be opt-in, because a wait inside every prompt would also slow down the TUI.
+- **Unsigned.**
+  - The app is ad-hoc signed and shipped as `Lasagna.app.zip` on GitHub Releases.
+  - `install.sh` and `lasagna update` fetch it with curl. curl doesn't set the quarantine flag, so Gatekeeper doesn't prompt.
+  - A browser download needs System Settings → Privacy & Security → "Open Anyway" once.
+  - Signing and notarization come later, if other people start using it.
+- **Two PRs.**
+  - **PR A:** everything needed to work in the app.
+  - **PR B:** Mac extras and polish.
+  - Each one is released and tried by hand before the next.
+
+## Rules for every PR (no regressions)
+
+- **Daemon changes only add.**
+  - New endpoints, new event types, new fields.
+  - Existing routes, payloads, hooks, the tmux layout and the status logic keep their behaviour.
+  - The whole Go suite passes. New logic gets table tests built from real transcript samples, trimmed and anonymised, under `internal/chat/testdata/`.
+- **Old clients ignore new event types.**
+  - Check that the rail, work pane, web UI and `lasagna attach` skip unknown `type` values. Add a test if one doesn't.
+  - Nodes on an older version answer new requests with an error that the app shows. They never crash.
+- **The app's terminal view uses the screen stream's existing fit and unfit, with its viewer counting.** It must not leave a tmux window at the wrong size. That bug was fixed in v0.1.11 (#33); don't reintroduce it.
+- **A broken app build can't block a CLI release.**
+  - The app builds in its own release job, after the CLI assets have been uploaded.
+  - `install.sh` and `update` treat the app as optional. If it is missing or fails, they warn and carry on.
+- **CI.**
+  - Swift build and tests run on `macos-latest`, only when `macapp/**` or the release workflow changes.
+  - The Go job is unchanged and stays fast.
+- **Before handing over a PR:**
+  - Run the TUI and the app against a throwaway daemon: `HOME=$(mktemp -d)`, `LASAGNA_SOCKET`, `LASAGNA_ADDR` on another port.
+  - Never touch the user's running install or `~/.claude/settings.json`.
+  - Fill in the PR's by-hand checklist.
+- **Commits.** Plain commit messages, with no AI attribution and no em dashes.
+
+## What exists today (build on it)
+
+**Daemon address and auth.**
+- The address is `~/.lasagna/addr`, normally `127.0.0.1:7433`.
+- The token is in `~/.lasagna/token`.
+- Requests send it as `Authorization: Bearer <token>`.
+
+**Routes the app uses as they are:**
+
+| Need | Route |
+|---|---|
+| List works | `GET /works` (includes joined machines' works as `<node>:<id>`, with `node`, `offline`) |
+| One work | `GET /works/{id}` |
+| Live updates | `GET /events` (WebSocket): first `snapshot` with all works, then `created`, `updated`, `removed`, `status`, plus `nodes` and `web` |
+| Create | `POST /works` (summary, Jira space, images, `node` to run elsewhere) |
+| Edit summary | `PATCH /works/{id}` |
+| Links | `POST /works/{id}/links`, `DELETE /works/{id}/links/{n}`, `POST`/`DELETE /works/{id}/linked-prs`, `POST /works/{id}/tickets` |
+| Attachments | `POST /works/{id}/attachments`, `GET /works/{id}/attachments/{n}` |
+| Complete | `GET /works/{id}/unsaved`, then `POST /works/{id}/complete` (`{"discard": true}` to throw away unsaved work) |
+| History | completed works: `GET /works?status=completed` |
+| Lasagna approvals (ticket/PR create) | `GET /works/{id}/approvals`, `POST /approvals/{id}` |
+| Type into the agent | `POST /works/{id}/send` (text plus Enter), `POST /works/{id}/keys` (allow-listed keys such as Escape, Enter, Tab, BTab, C-c, digits) |
+| Terminal | `GET /works/{id}/screen` (WebSocket): screen frames down, keys up, `{"type":"resize","cols","rows"}`. The window is fitted while a viewer is open and handed back on close |
+| Resume an ended agent | `POST /works/{id}/resume` |
+| Nodes | `GET /nodes` |
+
+All of these already go through to a joined machine's works.
+
+**Hooks the daemon already receives:** SessionStart, UserPromptSubmit, PreToolUse, PostToolUse, Notification, Stop and SessionEnd.
+- Their payloads include `transcript_path`.
+- Status already detects:
+  - a permission prompt (`asks permission: X`),
+  - AskUserQuestion and elicitation dialogs (`has a question for you`),
+  - a question at the end of a reply (`asked you something`),
+  - and done.
+
+## PR A: the app you work in
+
+### A1. Daemon: chat API (new package `internal/chat`)
+
+**Keeping the transcript path.**
+- On every hook, record its `transcript_path` against the work.
+- Store it in a new nullable column `transcript` on works, added by a migration that only adds the column.
+- If `/clear` or a resume changes the path, keep the latest one.
+
+**Parsing.** `chat.Parse(r io.Reader) []Item` turns transcript JSONL into items:
+
+```json
+{"id":"<uuid of first line>","kind":"user","at":"2026-12-01T10:00:00Z","text":"…","images":1}
+{"id":"…","kind":"assistant","at":"…","markdown":"…"}
+{"id":"…","kind":"tools","at":"…","took_ms":23000,"calls":[{"tool":"Bash","summary":"gh pr view 21491","ok":true}]}
+{"id":"…","kind":"question","at":"…","prompt":"Which repo?","options":["tts-business","appian-server"],"multi":false,"answered":false}
+{"id":"…","kind":"approval","at":"…","source":"claude","tool":"Bash","input":"gh pr merge 21491 --squash","pending":true}
+{"id":"…","kind":"note","at":"…","text":"Context compacted"}
 ```
-┌──────────────────┬──────────────────────────────────────────┬─────────────────────┐
-│ ⌕ Search      ✎  │ tts-business / Speed up login         ⌘T │ Tickets             │
-│                  │                                          │  B2B-3720 In Review │
-│ TB  ? Approval   │          ┌───────────────────────────┐   │ Repos               │
-│ Rate limit sea…  │          │ speed up login, see B2B-… │   │  tts-business       │
-│ ⎇ B2B-3720       │          └───────────────────────────┘   │   ⎇ B2B-3720-login  │
-│                  │  Worked for 2m 14s ›                     │ PRs                 │
-│ AS  ● Done   24m │  Login is now 40% faster. …              │  ● #4627 CI green   │
-│ PLAT-5799 revi…  │  | Check | Result |                      │ Docs                │
-│ ⇢ mini           │                                          │ Attachments         │
-│                  │  ┌ APPROVAL NEEDED ─────────────────┐    │                     │
-│ …                │  │ Bash  pnpm db:migrate            │    │ Run on: this Mac    │
-│                  │  │ [Allow once] [Allow session] [No]│    │                     │
-│ Completed  12 ›  │  └──────────────────────────────────┘    │                     │
-│ ⚙  nodes 1/1     │  ┌ Ask anything ─────────────── ↑ ┐      │                     │
-│                  │  └────────────────────────────────┘      │                     │
-└──────────────────┴──────────────────────────────────────────┴─────────────────────┘
+
+**Parsing rules:**
+- Consecutive `tool_use` and `tool_result` lines fold into one `tools` item. Its `took_ms` runs from the first call to the last result.
+- `isSidechain` lines (subagents) fold into the `tools` group of the Task call that started them, as one call per subagent.
+- Meta and system lines, and hook output, are skipped.
+- A compact boundary becomes a `note`.
+- Each `summary` is the tool's main input, cut to 120 characters. Bash shows the command, Edit and Write show the path, and Read and Grep show the pattern or path.
+- `AskUserQuestion` becomes a `question` item. It is marked answered once its result has arrived.
+- `pending` approvals don't come from the transcript; see A2.
+
+**Endpoint and events.**
+- `GET /works/{id}/chat?after=<id>&limit=200` returns `{"items":[…],"cursor":"<last id>"}`.
+- It goes through to nodes like the other `/works/{id}` routes. Add it to the node allow-list, which is read-only.
+- On Stop, PostToolUse, UserPromptSubmit and Notification hooks, the daemon reads the new lines and broadcasts `{"type":"chat","id":"<work>","items":[…]}` on `/events`.
+- Old clients ignore it. Nodes forward it to the main, tagged.
+- Cap any single item at 64 KB. Anything longer is cut, with `"truncated": true`.
+
+**Tests:**
+- `testdata/*.jsonl` taken from real sessions, trimmed and anonymised, with golden JSON outputs.
+- The chat event fires on a hook.
+- A work on a node gets its chat through the main.
+
+### A2. Daemon: answering Claude's dialogs from any client
+
+`GET /works/{id}/prompt` returns what the agent's screen is asking right now, or `{}`.
+
+```json
+{"kind":"permission","tool":"Bash","input":"gh pr merge 21491","options":[{"key":"1","label":"Yes"},{"key":"2","label":"Yes, and don't ask again for gh pr merge"},{"key":"3","label":"No, and tell Claude what to do differently"}],"seen":"<hash of the dialog text>"}
+{"kind":"question","prompt":"Which repo?","options":[{"key":"1","label":"tts-business"},{"key":"2","label":"appian-server"}],"multi":false,"seen":"…"}
 ```
 
-- **Sidebar.**
-  - Each row shows the work's repo badges, its summary, a branch or ticket line, a status pill, and the age of its last activity. The pills are: Approval (amber), Asked (amber), Working (spinner), Done (green), Error (red) and offline (grey).
-  - Rows for works on a second machine carry `⇢ mini`.
-  - At the top: search and a new-work button (Cmd+N). At the bottom: Completed (the history), settings, and the node status.
-- **Centre.**
-  - Your messages appear as bubbles. Agent text renders as markdown, with tables and code.
-  - A run of tool calls collapses to "Worked for 2m 14s ›", which expands to show each call.
-  - Approval cards come from two sources: Claude's permission prompts, and Lasagna's own approvals (ticket and PR creation).
-  - When the agent asks a question (AskUserQuestion), the question shows as a card with its options as buttons.
-  - The composer takes pasted or dropped images, which go in as attachments as `a` does today. Enter sends.
-  - The header shows the work's summary (editable in place), Cmd+T for the terminal, and complete.
-- **Right panel.** The work pane: tickets, repos and branches, PRs grouped by repo (CI and merge state), docs and attachments. Links open in the browser. Adding or removing a link and editing the summary also live here.
+**How the daemon reads the dialog:**
+- It captures the agent pane, using the same capture as the screen stream, and recognises Claude Code's dialogs from their text.
+- That covers the permission dialog's numbered options and the AskUserQuestion selector.
+- The parsing lives in one file, `internal/chat/dialog.go`, so a Claude Code UI change is a one-file fix.
+- Tests use captured screen text fixtures for each dialog.
 
-## Mac features
+**Answering:** `POST /works/{id}/prompt` with `{"seen":"…","choose":"1"}`, or `{"seen":"…","text":"…"}` to type a reply to option 3 or "Other".
+- The daemon re-captures the screen first. If the dialog's hash no longer matches `seen`, it answers 409 and presses nothing. A stale card can never type into the chat.
+- If it matches, the daemon presses the option's key, plus Enter where the dialog needs one, using the existing send-keys path.
 
-- Notifications when a work needs approval, has asked something, finished, or failed. Approval notifications carry Allow and Decline buttons.
-- A menu bar item with the count of works waiting on you. Its list opens a work.
-- A dock badge with the same count.
-- A global hotkey to bring the app forward.
-- Drag files or screenshots onto a work to attach them.
-- A login item, so the daemon keeps running (launchd).
+**Events:**
+- When the work's status becomes "asks permission" or "has a question", broadcast `{"type":"prompt","id":"<work>","prompt":{…}}`.
+- Broadcast `{"type":"prompt","id":"<work>"}` with no prompt when it clears.
 
-## Daemon work this needs
+**Lasagna's own approvals** (ticket_create, pr_create) keep their existing API. The app shows them as cards too.
 
-1. **Transcript API.** `GET /works/{id}/chat` returns the conversation parsed into items: user message, assistant text, tool-call group (calls, durations, results trimmed), question, and approval. New items stream over the existing events (`chat` events with an append cursor), driven by the hooks the daemon already receives, plus a tail of the JSONL. Sidechain (subagent) lines fold into their group.
-2. **Real approve/decline for Claude's permission prompts.**
-   - A `PermissionRequest` hook (to verify against the current Claude Code hooks) waits on the daemon for a decision from any client: app, TUI, web, or a notification button.
-   - If no decision arrives within a short wait, it falls back to Claude's normal dialog in the terminal.
-   - If that hook can't decide, the fallback is to answer the dialog by sending its keys.
-3. **Questions.** Lasagna detects AskUserQuestion and elicitation prompts today. They get a structured form (the question and its options) that clients can answer.
-4. **An app key on events.** Notifications need to open the right work and say what the event was.
+The prompt routes go through to nodes and join the node allow-list.
 
-The TUI and web get the transcript API too. The web UI can grow the same chat view later.
+### A3. The app (`macapp/`)
 
-## Build and release
+**Layout:**
+- `macapp/Package.swift`, a SwiftPM executable target `Lasagna`.
+- Dependencies: SwiftTerm, plus swift-markdown or MarkdownUI for rendering. Pin exact versions.
+- `macapp/Sources/Lasagna/`:
+  - `App.swift`: the `@main` App and one window.
+  - `Daemon/`:
+    - `DaemonClient.swift`: reads the address and token from `~/.lasagna`, async/await HTTP.
+    - `Events.swift`: `URLSessionWebSocketTask` with reconnect and backoff.
+    - `Models.swift`: Codable mirrors of `api.Work`, `Event`, chat `Item`, `Prompt`.
+  - `Store/AppStore.swift`: an `@Observable` store holding works, the selected work, each work's chat (kept per work and paged), and prompts.
+  - `Views/`:
+    - `Sidebar.swift`, `WorkRow.swift`
+    - `ChatView.swift`, `ChatItemViews.swift`
+    - `Composer.swift`
+    - `PromptCard.swift`, `ApprovalCard.swift`
+    - `TerminalView.swift` (SwiftTerm on `/works/{id}/screen`)
+    - `DetailsPanel.swift`
+    - `NewWorkSheet.swift`, `CompleteSheet.swift`, `HistoryView.swift`
+- `macapp/Tests/LasagnaTests/`: decoding tests against the same JSON fixtures as the Go tests (copied at build time, or a shared `testdata` path), plus tests for the store's reducer.
+- `macapp/scripts/bundle.sh`:
+  - `swift build -c release --arch arm64 --arch x86_64`
+  - assembles `Lasagna.app` (Info.plist with `LSMinimumSystemVersion` 14.0, `CFBundleShortVersionString` from the tag, and an icon placeholder)
+  - `codesign --force --deep -s -` (ad-hoc), then `ditto -c -k --keepParent` to make the zip.
 
-- The app lives in `macapp/` as a SwiftPM package, buildable without Xcode project files (`swift build`, plus a small script that assembles the `.app` bundle).
-- PR CI is unchanged. The Swift build runs only when `macapp/` changes, on a macOS runner.
-- On a release tag, release.yml also builds the universal app, ad-hoc signs it, zips it, and attaches `Lasagna.app.zip` plus its checksum. `install.sh` and `lasagna update` put it in `~/Applications`.
+**Sidebar (left, 280pt):**
+- **Each row shows:**
+  - the repo badges (two-letter initials of each repo name),
+  - the summary on one line, truncated,
+  - a second line with the branch or ticket, or `⇢ <node>`,
+  - the age of the last activity.
+- **Status pill:**
+  - Approval or Asked: amber.
+  - Working: a small spinner.
+  - Done: green.
+  - Error: red.
+  - Offline: grey.
+- **Order:** works waiting on you first, then working, then the rest. Within each group, the same order as the rail.
+- **Top:** a search field (filters by summary, ticket and PR) and a new-work button.
+- **Bottom:** "Completed N ›" opens History. The node status (`nodes 1/1`) turns amber when a node has a login warning.
 
-## Stages (one PR each)
+**Chat (centre):**
+- **User messages:** bubbles on the right, with image thumbnails.
+- **Assistant messages:** markdown with tables, code blocks and links.
+- **Tool groups:** a collapsed row, "Worked for 2m 14s ›", that expands to one line per call.
+- **Notes:** dimmed.
+- **Loading:** the newest 200 items load first, and scrolling up pages back with `after`. The view stays pinned to the bottom unless you've scrolled up, in which case a "New messages ↓" chip appears.
+- **Prompt card:** pinned above the composer while a prompt is pending.
+  - A permission card has a button for each option. The first is marked as the default, and number keys 1 to 3 choose.
+  - A question card shows the options as buttons, with checkboxes for multi-select, and an "Other…" field.
+  - Lasagna approvals show as Approve and Decline.
+  - A 409 response reloads the prompt.
+- **Composer:**
+  - Return sends, Shift-Return makes a new line.
+  - ⌘V with an image, or dropping a file, uploads it as an attachment and puts its path in the message, as `a` does today.
+  - The composer is disabled, with "Waiting for your answer above", while a dialog is pending, because typing would go into the dialog.
+  - Esc sends Escape (interrupt) after a confirmation the first time.
+- **Header:**
+  - The summary, editable in place.
+  - The node badge.
+  - ⌘T switches between chat and terminal.
+  - A ⋯ menu with Resume, Open folder in Finder (local works only) and Complete.
 
-1. **Daemon: chat and decisions.**
-   - The transcript API and chat events.
-   - Permission prompts decided through the daemon.
-   - Structured questions.
-   - Tests use recorded transcript fixtures.
-2. **App skeleton.**
-   - `macapp/`, packaging, release job, and install and update.
-   - The sidebar with live status and a read-only chat view.
-3. **Talk to it.** The composer, approval and question cards, image paste and drop, and the terminal toggle.
-4. **Details and actions.** The right panel, new work (with Run on), edit, link, complete, and history.
-5. **Mac features.** Notifications with actions, the menu bar item, the dock badge, the hotkey, and the login item.
-6. **Polish.** Settings (web on/off, nodes, Jira), the icon, and an update prompt.
+**Terminal (⌘T):**
+- SwiftTerm connected to the screen stream.
+- It sends a resize when the view's size changes, and closes the stream when it is hidden.
+- Copy works, and so does scrollback within the frame.
+
+**Details (right, 260pt, ⌘⌥0 to toggle):**
+- **Tickets:** with their status.
+- **Repos:** each with its branch.
+- **PRs grouped by repo:** with the same glyphs as the work pane. Merged is a purple ◆, closed a grey ✕, draft ◌, and anything else shows its CI glyph.
+- **Docs and attachments:** clicking opens them.
+- **Actions:** "+ Link" (URL, optional title) and right-click → Remove.
+- **Run on:** read-only.
+
+**Sheets:**
+- **New work (⌘N):**
+  - A summary field with ticket keys detected.
+  - An optional Jira space, defaulting to `~/.lasagna/last-jira-space`.
+  - A Run on picker: this Mac by default, connected nodes enabled, offline ones disabled.
+  - Paste or drop screenshots.
+  - Create switches to the new work.
+- **Complete (⌘⌫):**
+  - Shows what will be removed, from `unsaved`.
+  - With unsaved work it says "Not completed: …" and offers "Discard and complete", with a warning.
+- **History:** completed works, newest first. A row opens its first PR or ticket in the browser.
+
+**Keyboard:**
+- ⌘1 to ⌘9 jump to works.
+- ⌘[ and ⌘] go to the previous and next work.
+- ⌘K focuses search.
+- ⌘N new, ⌘T terminal, ⌘⌫ complete, ⌘E edit summary, ⌘L add link.
+
+**Errors and offline:**
+- If the daemon isn't running, a full-window state shows "Lasagna isn't running", a "Start" button (runs `lasagna daemon` detached) and a retry with backoff.
+- An offline node greys its works and disables their actions, with a tooltip.
+
+### A4. Packaging, release, install
+
+**release.yml:**
+- New job `macapp` on `macos-latest`, after the CLI job.
+- It runs `macapp/scripts/bundle.sh` with the tag, uploads `Lasagna.app.zip`, and appends its sha256 to `checksums.txt` by re-uploading that file.
+- If this job fails, the CLI release still stands.
+
+**ci.yml:** new job `macapp`, path-filtered to `macapp/**` and `.github/workflows/**`, running `swift build` and `swift test`.
+
+**install.sh:**
+- After installing the binary, on macOS, if the release has `Lasagna.app.zip`: download it, verify the checksum and unzip it to `~/Applications/Lasagna.app`.
+- Skip it with `LASAGNA_NO_APP=1`.
+- Any failure only prints a warning.
+
+**`lasagna update`:** the same, replacing the app in place. If the app is running, show "Quit Lasagna.app to finish updating" and swap it on its next start instead of killing it.
+
+**`lasagna app`:** opens the app with `open -a`. This is a command the user runs, never something run in the background.
+
+### PR A by-hand checklist
+
+The user runs these on the real machines after release:
+
+1. `lasagna update` on both Macs. `~/Applications/Lasagna.app` exists and opens with no Gatekeeper prompt.
+2. **Sidebar:** shows every work, the second Mac's with `⇢`, with status changing live as an agent works.
+3. **Chat:** a busy work's chat grows live, tool groups collapse, and the PR table renders.
+4. **Composer:** send a message, and it appears in the TUI's agent pane too.
+5. **Permission prompt:** trigger one (a Bash command outside the allow list). The card appears, Allow works, and the TUI shows the dialog gone.
+6. **Question:** an AskUserQuestion appears as buttons, and choosing one answers it.
+7. **Screenshot:** paste one into the composer. The agent receives the path and reads the image.
+8. **Terminal:** ⌘T shows the terminal. Type in it, resize the window, switch back. Then check that the TUI window for that work fits its terminal, with no dotted filler.
+9. **New work:** ⌘N with Run on: mini creates the work there and opens it.
+10. **Links and complete:** add a link, remove it, then complete a work. It disappears from the app and the TUI, and doesn't come back.
+11. **History:** lists the completed work.
+12. **Daemon down and back:** quit the daemon (`lasagna stop`). The app shows its offline state, and Start brings it back.
+13. **TUI regression pass:** `n`, `e`, `a`, `l`, `x`, `h`, `w` and `f` on the rail all behave as before.
+
+## PR B: Mac extras and polish
+
+**Notifications:**
+- Posted with `UNUserNotificationCenter`, with permission asked on first launch, for:
+  - permission and question prompts,
+  - Lasagna approvals,
+  - done (only when the work isn't the one in front),
+  - errors,
+  - a node going offline or logged out.
+- **Categories with actions:**
+  - Permission: Allow / Decline, using `POST /works/{id}/prompt` with `seen`.
+  - Lasagna approval: Approve / Decline.
+  - Others: Open.
+- Clicking a notification opens the work.
+- **No duplicates:** at most one notification per work per prompt `seen`, replaced on change and removed when the prompt clears.
+- **Settings:** a switch per kind.
+
+**Menu bar item** (`MenuBarExtra`): the count of works waiting on you. The menu lists them with their pill, followed by Open Lasagna, New work…, and Quit.
+
+**Dock badge:** the same count.
+
+**Global hotkey:** default ⌥⌘L, configurable. It brings the window to the front, using a Carbon `RegisterEventHotKey` wrapper with no extra permissions.
+
+**Login item:**
+- `SMAppService.mainApp` keeps the app running at login. Off by default, with a switch in Settings.
+- The app starts the daemon if it isn't running. Recheck how `lasagna daemon` is started today, and keep the pid file and `lasagna stop` working.
+
+**Settings (⌘,):**
+- **General:** login item, hotkey, notifications.
+- **Web:** on/off and the URL, through `GET`/`POST /web`, with a Copy button.
+- **Machines:** list nodes, invite (shows the join command), remove.
+- **Jira:** shows `jira.via`.
+
+**Icon:** a simple layered-lasagna glyph, as `.icns` built from one SVG in the repo.
+
+**Update prompt:**
+- Reads `~/.lasagna/latest-release.json`, which the daemon already keeps.
+- When a newer release exists, shows "Lasagna vX is out · Update", which runs `lasagna update` and then relaunches.
+
+### PR B by-hand checklist
+
+1. With the app hidden, a permission prompt shows a notification. Allow from the notification works, and the notification goes away.
+2. The menu bar count and dock badge match the number of works waiting on you.
+3. ⌥⌘L brings the app forward from any app.
+4. Turn on the login item and log out and back in. The app and the daemon are running.
+5. Settings → Web shows the URL. Machines lists mini, and invite prints a join command.
+6. The update prompt appears when a newer release exists (test by faking `latest-release.json` in a throwaway HOME).
 
 ## Not now
 
 - The App Store, signing and notarization.
-- A Windows or Linux app.
-- Running agents headless (no TUI).
-- Diffs in the app. The PR card links to GitHub. A changed-files view is a possible later stage.
+- Windows and Linux apps.
+- Headless agents.
+- Diffs in the app (PR cards link to GitHub).
+- Adopting the chat view in the web UI. That is a natural follow-up, since the API is shared.
 
-The app can't be checked by eye from automation, because no GUI apps run in the background on Vaibhav's machine. Each UI stage ends with a short list of things to try by hand.
+## Risks
+
+- **Claude Code changes its dialog layout.** The dialog parser lives in one file and has screen fixtures. If it fails, the card shows "Answer in the terminal", with a ⌘T button. Nothing is pressed blind.
+- **Transcript format changes.** The parser skips unknown lines, and tests pin the formats we know. A work whose transcript can't be read shows the terminal view by default.
+- **The app can't be checked by eye from automation.** No GUI apps run in the background on Vaibhav's machine. Each PR ends with the checklist above, run by hand.
