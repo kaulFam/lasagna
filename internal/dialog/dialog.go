@@ -49,6 +49,9 @@ type Form struct {
 	TakesImages bool
 	// Clip is where Ctrl+V reads from; nil means the system clipboard.
 	Clip attach.Clipboard
+	// Width is the popup's width in cells, so long values wrap inside the
+	// box. Zero means no wrapping.
+	Width int
 }
 
 // NewWorkForm asks for a summary and an optional Jira space, prefilled with
@@ -184,10 +187,28 @@ func (f *Form) takePaths(text string) string {
 	return rest
 }
 
+// inner is the width text gets inside the box, or 0 for no wrapping.
+func (f Form) inner() int {
+	if f.Width <= 0 {
+		return 0
+	}
+	// The box's border and padding take two cells each side.
+	return max(f.Width-4, 10)
+}
+
+// wrap breaks s into lines at most width cells wide, at spaces where it can.
+func wrap(s string, width int) []string {
+	if width <= 0 {
+		return []string{s}
+	}
+	return strings.Split(lipgloss.NewStyle().Width(width).Render(s), "\n")
+}
+
 // View draws the form as a box.
 func (f Form) View() string {
+	inner := f.inner()
 	var b strings.Builder
-	b.WriteString(titleStyle.Render(f.Title) + "\n\n")
+	b.WriteString(titleStyle.Render(strings.Join(wrap(f.Title, inner), "\n")) + "\n\n")
 	for i, l := range f.labels {
 		cursor := " "
 		val := f.values[i]
@@ -195,7 +216,20 @@ func (f Form) View() string {
 			cursor = focusStyle.Render(">")
 			val += "_"
 		}
-		b.WriteString(cursor + " " + labelStyle.Render(l+":") + " " + val + "\n")
+		prefix := cursor + " " + labelStyle.Render(l+":") + " "
+		width := 0
+		if inner > 0 {
+			width = max(inner-lipgloss.Width(prefix), 10)
+		}
+		// Wrapped lines hang under the value, not under the label.
+		indent := strings.Repeat(" ", lipgloss.Width(prefix))
+		for j, line := range wrap(val, width) {
+			if j == 0 {
+				b.WriteString(prefix + strings.TrimRight(line, " ") + "\n")
+			} else {
+				b.WriteString(indent + strings.TrimRight(line, " ") + "\n")
+			}
+		}
 	}
 	if len(f.Images) > 0 {
 		names := make([]string, 0, len(f.Images))
@@ -206,13 +240,22 @@ func (f Form) View() string {
 		if len(f.Images) == 1 {
 			noun = "image"
 		}
-		b.WriteString(clipStyle.Render(fmt.Sprintf("📎 %d %s: %s", len(f.Images), noun, strings.Join(names, ", "))) + "\n")
+		b.WriteString(clipStyle.Render(strings.Join(wrap(fmt.Sprintf("📎 %d %s: %s", len(f.Images), noun, strings.Join(names, ", ")), inner), "\n")) + "\n")
 	}
-	b.WriteString("\n" + labelStyle.Render(f.Help))
+	var help []string
+	for _, line := range strings.Split(f.Help, "\n") {
+		help = append(help, wrap(line, inner)...)
+	}
+	b.WriteString("\n" + labelStyle.Render(strings.Join(help, "\n")))
 	if f.Err != "" {
-		b.WriteString("\n" + errStyle.Render(f.Err))
+		b.WriteString("\n" + errStyle.Render(strings.Join(wrap(f.Err, inner), "\n")))
 	}
-	return boxStyle.Render(b.String())
+	box := boxStyle
+	if inner > 0 {
+		// Width counts the padding but not the border.
+		box = box.Width(inner + 2)
+	}
+	return box.Render(b.String())
 }
 
 // lastSpaceFile remembers the Jira space the last new work used.
@@ -226,6 +269,10 @@ type popup struct {
 func (p popup) Init() tea.Cmd { return nil }
 
 func (p popup) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
+	if size, ok := msg.(tea.WindowSizeMsg); ok {
+		p.form.Width = size.Width
+		return p, nil
+	}
 	k, ok := msg.(tea.KeyMsg)
 	if !ok {
 		return p, nil

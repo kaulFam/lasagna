@@ -99,18 +99,18 @@ func (m model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 				_ = tmuxHere("switch-client", "-t", "="+w.Session).Run()
 			}
 		case "n":
-			Popup(m.exe, 15, "dialog", "new")
+			Popup(m.exe, 20, "dialog", "new")
 		case "a":
 			if w, ok := m.selected(); ok {
-				Popup(m.exe, 11, "dialog", "attach", w.ID)
+				Popup(m.exe, 13, "dialog", "attach", w.ID)
 			}
 		case "e":
 			if w, ok := m.selected(); ok {
-				Popup(m.exe, 9, "dialog", "edit", w.ID)
+				Popup(m.exe, 14, "dialog", "edit", w.ID)
 			}
 		case "l":
 			if w, ok := m.selected(); ok {
-				Popup(m.exe, 11, "dialog", "link", w.ID)
+				Popup(m.exe, 14, "dialog", "link", w.ID)
 			}
 		case "x":
 			if w, ok := m.selected(); ok && w.ID != m.current {

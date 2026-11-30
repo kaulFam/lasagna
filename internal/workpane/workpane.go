@@ -148,11 +148,11 @@ func (m Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 				open(ls[m.cursor].url)
 			}
 		case "e":
-			rail.Popup(m.exe, 9, "dialog", "edit", w.ID)
+			rail.Popup(m.exe, 14, "dialog", "edit", w.ID)
 		case "a":
-			rail.Popup(m.exe, 11, "dialog", "attach", w.ID)
+			rail.Popup(m.exe, 13, "dialog", "attach", w.ID)
 		case "l":
-			rail.Popup(m.exe, 11, "dialog", "link", w.ID)
+			rail.Popup(m.exe, 14, "dialog", "link", w.ID)
 		case "d":
 			if m.cursor < len(ls) && ls[m.cursor].doc != 0 {
 				m.confirm = ls[m.cursor].doc
