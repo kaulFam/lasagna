@@ -62,6 +62,8 @@ When a work is finished, `x` completes it. A popup says exactly what goes: the a
 
 **Docs show up on their own.** When the agent publishes a Claude artifact, creates or updates a Confluence page (through an Atlassian tool or a `curl` POST or PUT to the Confluence API), or creates a Google doc, sheet or slides, the daemon finds the address in that tool call and adds it to the work's Docs, with its title. A page the agent only read is not added, and publishing the same page again renames it rather than adding it twice. Anything else can be added by the agent with `link_add`, or by you with `l`. In the work pane, `o` opens a doc and `d` removes it after a y/n.
 
+**PRs and tickets the agent touches join the work too.** When the agent pushes a branch that has an open PR, or merges, edits, comments on, reviews, readies, closes, reopens, checks out or updates a PR with `gh` or the GitHub tools, that PR is linked under PRs. When it edits, transitions, comments on or assigns a ticket with `acli` or the Jira tools, the ticket is linked. Reads are not linked automatically; the agent is told to link a ticket it works from and a doc it reads or writes for the work with `ticket_link` and `link_add`, without being asked, and to skip what is already linked or belongs to other work.
+
 **For scripts and other agents.** `lasagna work new|list|show|summary|link-ticket|attach|end` drive the same API from the command line. You don't need them in the UI.
 
 ## Uninstall

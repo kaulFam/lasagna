@@ -901,6 +901,7 @@ func looksLikeList(p string) bool {
 func (s *Server) Hook(h api.Hook) error {
 	if h.Event == "PostToolUse" {
 		s.captureLinks(h)
+		s.captureTouches(h)
 	}
 	status, detail := StatusOf(h)
 	if status == "" {
