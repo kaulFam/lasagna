@@ -15,14 +15,17 @@ const (
 // Work is one piece of work on a node: a summary, the tickets and repos it
 // is linked to, and one lead agent running in its folder.
 type Work struct {
-	ID      string     `json:"id"`
-	Summary string     `json:"summary"`
-	Folder  string     `json:"folder"`
-	Session string     `json:"session"`
-	Status  string     `json:"status"`
-	Created int64      `json:"created"`
-	Tickets []Ticket   `json:"tickets"`
-	Repos   []WorkRepo `json:"repos"`
+	ID      string `json:"id"`
+	Summary string `json:"summary"`
+	Folder  string `json:"folder"`
+	Session string `json:"session"`
+	Status  string `json:"status"`
+	// StatusDetail says what a work needing input is waiting on ("asks
+	// permission: Bash", "has a question for you"). Empty otherwise.
+	StatusDetail string     `json:"status_detail,omitempty"`
+	Created      int64      `json:"created"`
+	Tickets      []Ticket   `json:"tickets"`
+	Repos        []WorkRepo `json:"repos"`
 	// Attachments are images added to the work, oldest first.
 	Attachments []Attachment `json:"attachments"`
 	// Links are the docs the work produced or uses: Claude artifacts, wiki
@@ -48,6 +51,8 @@ type Approval struct {
 	Work    string `json:"work"`
 	Kind    string `json:"kind"`
 	Summary string `json:"summary"` // what will happen, in a line
+	// Detail is what the rail says the work waits on while this is held.
+	Detail  string `json:"detail,omitempty"`
 	Created int64  `json:"created"`
 }
 
@@ -184,6 +189,7 @@ type Event struct {
 	Work   *Work  `json:"work,omitempty"`
 	ID     string `json:"id,omitempty"`
 	Status string `json:"status,omitempty"`
+	Detail string `json:"detail,omitempty"`
 }
 
 // Resize is the text message a client sends on an attach stream.

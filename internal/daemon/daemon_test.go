@@ -451,3 +451,42 @@ func TestRefreshPRs(t *testing.T) {
 		t.Fatalf("work = %+v", got)
 	}
 }
+
+// What a hook says the work waits on: Claude's permission and idle
+// notifications in words, a question asked with AskUserQuestion, and
+// nothing once a turn ends.
+func TestHookStatusDetail(t *testing.T) {
+	for _, tc := range []struct {
+		hook           api.Hook
+		status, detail string
+	}{
+		{api.Hook{Event: "Notification", Payload: map[string]any{"message": "Claude needs your permission to use Bash"}}, api.StatusNeedsInput, "asks permission: Bash"},
+		{api.Hook{Event: "Notification", Payload: map[string]any{"message": "Claude is waiting for your input"}}, api.StatusNeedsInput, "waiting for your reply"},
+		{api.Hook{Event: "PreToolUse", Payload: map[string]any{"tool_name": "AskUserQuestion"}}, api.StatusNeedsInput, "has a question for you"},
+		{api.Hook{Event: "PreToolUse", Payload: map[string]any{"tool_name": "Read"}}, api.StatusWorking, ""},
+		{api.Hook{Event: "Stop"}, api.StatusIdle, ""},
+	} {
+		status, detail := daemon.StatusOf(tc.hook)
+		if status != tc.status || detail != tc.detail {
+			t.Errorf("%s %v: got %q %q, want %q %q", tc.hook.Event, tc.hook.Payload, status, detail, tc.status, tc.detail)
+		}
+	}
+
+	c, _, srv := startServer(t)
+	w, err := c.Create(api.CreateWork{Summary: "Tidy the logs", Command: "sh"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := srv.Hook(api.Hook{Work: w.ID, Event: "Notification", Payload: map[string]any{"message": "Claude needs your permission to use Bash"}}); err != nil {
+		t.Fatal(err)
+	}
+	if got, _ := c.Get(w.ID); got.StatusDetail != "asks permission: Bash" {
+		t.Fatalf("detail after the notification = %q", got.StatusDetail)
+	}
+	if err := srv.Hook(api.Hook{Work: w.ID, Event: "Stop"}); err != nil {
+		t.Fatal(err)
+	}
+	if got, _ := c.Get(w.ID); got.Status != api.StatusIdle || got.StatusDetail != "" {
+		t.Fatalf("after Stop: status %q, detail %q", got.Status, got.StatusDetail)
+	}
+}

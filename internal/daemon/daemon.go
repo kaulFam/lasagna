@@ -628,17 +628,55 @@ func StatusFor(event string) string {
 	return ""
 }
 
+// StatusOf is what a hook event says about its work: a status, and for a
+// work that needs the user, what it waits on. An empty status means the
+// event says nothing about status.
+func StatusOf(h api.Hook) (status, detail string) {
+	status = StatusFor(h.Event)
+	switch h.Event {
+	case "Notification":
+		msg, _ := h.Payload["message"].(string)
+		return status, NotificationDetail(msg)
+	case "PreToolUse":
+		// Claude asking the user something is a tool call like any other,
+		// and the only sign of it before the user answers.
+		if tool, _ := h.Payload["tool_name"].(string); tool == "AskUserQuestion" {
+			return api.StatusNeedsInput, "has a question for you"
+		}
+	}
+	return status, ""
+}
+
+// NotificationDetail turns Claude Code's notification text into what the
+// rail says the work waits on.
+func NotificationDetail(msg string) string {
+	msg = strings.TrimSpace(msg)
+	const permission = "Claude needs your permission to use "
+	switch {
+	case strings.HasPrefix(msg, permission):
+		return "asks permission: " + strings.TrimSpace(strings.TrimPrefix(msg, permission))
+	case strings.Contains(strings.ToLower(msg), "waiting for your input"):
+		return "waiting for your reply"
+	}
+	return msg
+}
+
 // Hook applies one hook event. An agent that has become idle is given what
 // was queued for it.
 func (s *Server) Hook(h api.Hook) error {
 	if h.Event == "PostToolUse" {
 		s.captureLinks(h)
 	}
-	status := StatusFor(h.Event)
+	status, detail := StatusOf(h)
 	if status == "" {
 		return nil
 	}
-	if err := s.setStatus(h.Work, status); err != nil {
+	// While Lasagna holds an approval, the work waits on that, whatever the
+	// agent's other hooks say.
+	if pending := s.pendingFor(h.Work); len(pending) > 0 && status != api.StatusEnded {
+		status, detail = api.StatusNeedsInput, pending[0].Detail
+	}
+	if err := s.setStatus(h.Work, status, detail); err != nil {
 		return err
 	}
 	if status == api.StatusIdle {
@@ -647,13 +685,13 @@ func (s *Server) Hook(h api.Hook) error {
 	return nil
 }
 
-func (s *Server) setStatus(id, status string) error {
-	changed, err := s.Store.SetStatus(id, status)
+func (s *Server) setStatus(id, status, detail string) error {
+	changed, err := s.Store.SetStatus(id, status, detail)
 	if err != nil || !changed {
 		return err
 	}
 	s.mu.Lock()
-	s.broadcast(api.Event{Type: "status", ID: id, Status: status})
+	s.broadcast(api.Event{Type: "status", ID: id, Status: status, Detail: detail})
 	s.mu.Unlock()
 	return nil
 }
@@ -764,7 +802,7 @@ func (s *Server) reap() {
 	}
 	for _, w := range works {
 		if !alive[w.Session] && w.Status != api.StatusEnded {
-			_ = s.setStatus(w.ID, api.StatusEnded)
+			_ = s.setStatus(w.ID, api.StatusEnded, "")
 		}
 	}
 }

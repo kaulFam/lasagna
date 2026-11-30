@@ -29,6 +29,7 @@ CREATE TABLE IF NOT EXISTS works (
 	folder     TEXT NOT NULL,
 	session    TEXT NOT NULL,
 	status     TEXT NOT NULL DEFAULT 'starting',
+	status_detail TEXT NOT NULL DEFAULT '',
 	error      TEXT NOT NULL DEFAULT '',
 	created_at INTEGER NOT NULL
 );
@@ -86,7 +87,34 @@ func Open(path string) (*Store, error) {
 		db.Close()
 		return nil, fmt.Errorf("creating schema: %w", err)
 	}
+	if err := addColumn(db, "works", "status_detail", "TEXT NOT NULL DEFAULT ''"); err != nil {
+		db.Close()
+		return nil, fmt.Errorf("adding works.status_detail: %w", err)
+	}
 	return &Store{db: db}, nil
+}
+
+// addColumn adds a column a database made by an earlier build lacks.
+func addColumn(db *sql.DB, table, column, decl string) error {
+	rows, err := db.Query(`SELECT name FROM pragma_table_info(?)`, table)
+	if err != nil {
+		return err
+	}
+	defer rows.Close()
+	for rows.Next() {
+		var name string
+		if err := rows.Scan(&name); err != nil {
+			return err
+		}
+		if name == column {
+			return nil
+		}
+	}
+	if err := rows.Err(); err != nil {
+		return err
+	}
+	_, err = db.Exec(`ALTER TABLE ` + table + ` ADD COLUMN ` + column + ` ` + decl)
+	return err
 }
 
 // Close closes the database.
@@ -111,8 +139,8 @@ func (s *Store) Insert(w api.Work) (api.Work, error) {
 // Get returns one work with its tickets and repos.
 func (s *Store) Get(id string) (api.Work, error) {
 	var w api.Work
-	err := s.db.QueryRow(`SELECT id, summary, folder, session, status, error, created_at FROM works WHERE id = ?`, id).
-		Scan(&w.ID, &w.Summary, &w.Folder, &w.Session, &w.Status, &w.Error, &w.Created)
+	err := s.db.QueryRow(`SELECT id, summary, folder, session, status, status_detail, error, created_at FROM works WHERE id = ?`, id).
+		Scan(&w.ID, &w.Summary, &w.Folder, &w.Session, &w.Status, &w.StatusDetail, &w.Error, &w.Created)
 	if errors.Is(err, sql.ErrNoRows) {
 		return api.Work{}, ErrNotFound
 	}
@@ -261,9 +289,11 @@ func (s *Store) exec(q string, args ...any) error {
 	return nil
 }
 
-// SetStatus changes a work's status and reports whether it changed.
-func (s *Store) SetStatus(id, status string) (bool, error) {
-	res, err := s.db.Exec(`UPDATE works SET status = ? WHERE id = ? AND status != ?`, status, id, status)
+// SetStatus changes a work's status and what it is waiting on, and reports
+// whether either changed.
+func (s *Store) SetStatus(id, status, detail string) (bool, error) {
+	res, err := s.db.Exec(`UPDATE works SET status = ?, status_detail = ? WHERE id = ? AND (status != ? OR status_detail != ?)`,
+		status, detail, id, status, detail)
 	if err != nil {
 		return false, err
 	}

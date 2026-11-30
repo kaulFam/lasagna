@@ -1,7 +1,12 @@
 package rail
 
 import (
+	"fmt"
+	"strings"
 	"testing"
+
+	"github.com/charmbracelet/lipgloss"
+	"github.com/charmbracelet/x/ansi"
 
 	"github.com/vaibhavkaul/lasagna/internal/api"
 )
@@ -20,5 +25,50 @@ func TestApply(t *testing.T) {
 	}
 	if got := Truncate("Speed up the login page", 10); got != "Speed up …" {
 		t.Fatalf("Truncate = %q", got)
+	}
+}
+
+// Each work is a card: a heavy border when it needs the user, a double one
+// when selected, its summary cut at five lines with …, its status in words,
+// and no line wider than the rail.
+func TestCards(t *testing.T) {
+	long := strings.Repeat("look at the terraform PRs and see which ones still need a review ", 4)
+	m := model{width: 34, current: "w-1", cursor: 1, works: []api.Work{
+		{ID: "w-1", Summary: long, Status: api.StatusWorking},
+		{ID: "w-2", Summary: "Fix the PIN OTP", Status: api.StatusIdle},
+		{ID: "w-3", Summary: "Rekey git-crypt", Status: api.StatusNeedsInput, StatusDetail: "asks permission: Bash"},
+	}}
+	view := m.View()
+	plain := ansi.Strip(view)
+	for _, line := range strings.Split(view, "\n") {
+		if w := lipgloss.Width(line); w > 34 {
+			t.Fatalf("line is %d cells wide, rail is 34:\n%s", w, ansi.Strip(line))
+		}
+	}
+	for _, want := range []string{"▸ look", "…", "✻ working", "╔", "● done", "┏", "? asks permission: Bash"} {
+		if !strings.Contains(plain, want) {
+			t.Fatalf("%q missing from the rail:\n%s", want, plain)
+		}
+	}
+	card := ansi.Strip(Card(m.works[0], 34, false, true))
+	if n := strings.Count(card, "\n") + 1; n != 2+summaryLines+1 {
+		t.Fatalf("long summary card is %d lines, want %d:\n%s", n, 2+summaryLines+1, card)
+	}
+}
+
+// With more cards than fit, the selected one is still drawn, with markers
+// for what is out of view.
+func TestRailScrollsToTheCursor(t *testing.T) {
+	m := model{width: 34, height: 20}
+	for i := range 10 {
+		m.works = append(m.works, api.Work{ID: fmt.Sprintf("w-%d", i), Summary: fmt.Sprintf("work number %d", i), Status: api.StatusIdle})
+	}
+	m.cursor = 9
+	plain := ansi.Strip(m.View())
+	if !strings.Contains(plain, "work number 9") || !strings.Contains(plain, "↑") || strings.Contains(plain, "work number 0") {
+		t.Fatalf("cursor card not scrolled into view:\n%s", plain)
+	}
+	if n := strings.Count(plain, "\n") + 1; n > 20 {
+		t.Fatalf("rail drew %d lines in a 20-line pane", n)
 	}
 }

@@ -28,14 +28,14 @@ type pendingApproval struct {
 // Lasagna: the work shows as needing input, and the work pane lists what
 // will happen. It returns nil once approved. This is Lasagna's own check,
 // so it holds whatever permission mode Claude runs in.
-func (s *Server) Ask(workID, kind, summary string) error {
+func (s *Server) Ask(workID, kind, summary, detail string) error {
 	s.amu.Lock()
 	if s.approvals == nil {
 		s.approvals = map[string]*pendingApproval{}
 	}
 	s.aseq++
 	p := &pendingApproval{
-		a:    api.Approval{ID: fmt.Sprintf("a-%d", s.aseq), Work: workID, Kind: kind, Summary: summary, Created: time.Now().Unix()},
+		a:    api.Approval{ID: fmt.Sprintf("a-%d", s.aseq), Work: workID, Kind: kind, Summary: summary, Detail: detail, Created: time.Now().Unix()},
 		done: make(chan bool, 1),
 	}
 	s.approvals[p.a.ID] = p
@@ -56,7 +56,7 @@ func (s *Server) Ask(workID, kind, summary string) error {
 	delete(s.approvals, p.a.ID)
 	s.amu.Unlock()
 	// The agent's tool call carries on (or fails) either way.
-	_ = s.setStatus(workID, api.StatusWorking)
+	_ = s.setStatus(workID, api.StatusWorking, "")
 	s.approvalsChanged(workID)
 	switch {
 	case !answered:
@@ -105,8 +105,8 @@ func (s *Server) decorate(w api.Work) api.Work {
 // approvalsChanged shows the work as needing input while anything waits,
 // and sends the work out so panes redraw the list.
 func (s *Server) approvalsChanged(workID string) {
-	if len(s.pendingFor(workID)) > 0 {
-		_ = s.setStatus(workID, api.StatusNeedsInput)
+	if pending := s.pendingFor(workID); len(pending) > 0 {
+		_ = s.setStatus(workID, api.StatusNeedsInput, pending[0].Detail)
 	}
 	if w, err := s.Store.Get(workID); err == nil {
 		s.publish("updated", w)
@@ -122,7 +122,7 @@ func (s *Server) AskedCreateTicket(id string, req api.NewTicket) (api.Work, erro
 		kind = "ticket"
 	}
 	summary := fmt.Sprintf("Create a %s in %s: %q", kind, space, strings.TrimSpace(req.Summary))
-	if err := s.Ask(id, api.ApprovalTicket, summary); err != nil {
+	if err := s.Ask(id, api.ApprovalTicket, summary, "needs your OK: create ticket in "+space); err != nil {
 		return api.Work{}, err
 	}
 	return s.CreateTicket(id, req)
@@ -153,7 +153,7 @@ func (s *Server) OpenPR(id string, req api.NewPR) (api.OpenedPR, error) {
 		draft = " draft"
 	}
 	summary := fmt.Sprintf("Open a%s PR in %s from %s: %q", draft, repo.Name, repo.Branch, title)
-	if err := s.Ask(id, api.ApprovalPR, summary); err != nil {
+	if err := s.Ask(id, api.ApprovalPR, summary, "needs your OK: open PR in "+repo.Name); err != nil {
 		return api.OpenedPR{}, err
 	}
 	if out, err := run(repo.Worktree, "git", "push", "-u", "origin", repo.Branch); err != nil {

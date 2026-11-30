@@ -20,7 +20,6 @@ import (
 var (
 	headStyle    = lipgloss.NewStyle().Bold(true).Foreground(lipgloss.Color("11"))
 	currentStyle = lipgloss.NewStyle().Foreground(lipgloss.Color("10"))
-	cursorStyle  = lipgloss.NewStyle().Reverse(true)
 	dimStyle     = lipgloss.NewStyle().Foreground(lipgloss.Color("8"))
 )
 
@@ -34,6 +33,7 @@ type model struct {
 	err     string
 	exe     string
 	width   int
+	height  int
 }
 
 // tmuxHere talks to the server the rail's pane belongs to. TMUX stays set,
@@ -69,7 +69,7 @@ func (m model) Init() tea.Cmd { return nil }
 func (m model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 	switch msg := msg.(type) {
 	case tea.WindowSizeMsg:
-		m.width = msg.Width
+		m.width, m.height = msg.Width, msg.Height
 	case eventMsg:
 		m.works = Apply(m.works, api.Event(msg))
 		if api.Event(msg).Type == "snapshot" {
@@ -160,6 +160,7 @@ func Apply(works []api.Work, ev api.Event) []api.Work {
 		for i := range works {
 			if works[i].ID == ev.ID {
 				works[i].Status = ev.Status
+				works[i].StatusDetail = ev.Detail
 			}
 		}
 	}
@@ -178,54 +179,201 @@ func Truncate(s string, n int) string {
 	return string(r[:n-1]) + "…"
 }
 
+// summaryLines is the most a card shows of a summary.
+const summaryLines = 5
+
+const railHelp = "↵ switch · n new · e edit · a image · l link · x end · q quit"
+
+// View draws one bordered card per work, coloured by what its agent is
+// doing, and scrolls so the selected card is always in view.
 func (m model) View() string {
 	width := m.width
 	if width == 0 {
 		width = 34
 	}
-	var b strings.Builder
-	b.WriteString(headStyle.Render("🍝 lasagna") + "\n\n")
+	head := headStyle.Render("🍝 lasagna") + "\n"
+	help := dimStyle.Render(strings.Join(wrapLines(railHelp, width), "\n"))
+	var cards []string
 	for i, w := range m.works {
-		mark := " "
-		if w.ID == m.current {
-			mark = currentStyle.Render("▸")
-		}
-		key := ""
-		if len(w.Tickets) > 0 && !strings.Contains(w.Summary, w.Tickets[0].Key) {
-			key = " " + w.Tickets[0].Key
-		}
-		room := width - 3 - len([]rune(key))
-		if room < 8 {
-			room, key = width-3, ""
-		}
-		summary := Truncate(w.Summary, room)
-		if i == m.cursor {
-			summary = cursorStyle.Render(summary)
-		}
-		b.WriteString(mark + Glyph(w.Status) + " " + summary + dimStyle.Render(key) + "\n")
+		cards = append(cards, Card(w, width, i == m.cursor, w.ID == m.current))
 	}
-	b.WriteString("\n" + dimStyle.Render("enter switch · n new · e edit\na attach image · l add link\nx end · q detach"))
-	if m.err != "" {
-		b.WriteString("\n" + m.err)
+	if len(cards) == 0 {
+		cards = append(cards, dimStyle.Render(strings.Join(wrapLines("no work yet: n starts one", width), "\n")))
 	}
-	return b.String()
+	room := 0
+	if m.height > 0 {
+		room = m.height - lipgloss.Height(head) - lipgloss.Height(help) - 1
+	}
+	return head + strings.Join(visible(cards, m.cursor, room), "\n") + "\n" + help + m.errLine(width)
 }
 
-var (
-	workingStyle = lipgloss.NewStyle().Foreground(lipgloss.Color("214"))
-	inputStyle   = lipgloss.NewStyle().Foreground(lipgloss.Color("12")).Bold(true)
-	idleStyle    = lipgloss.NewStyle().Foreground(lipgloss.Color("10"))
-)
+func (m model) errLine(width int) string {
+	if m.err == "" {
+		return ""
+	}
+	return "\n" + strings.Join(wrapLines(m.err, width), "\n")
+}
+
+// visible picks the cards that fit in room lines, always including the one
+// at cursor, with a line saying how many are out of view above or below.
+// room 0 means everything fits.
+func visible(cards []string, cursor, room int) []string {
+	total := 0
+	for _, c := range cards {
+		total += lipgloss.Height(c)
+	}
+	if room <= 0 || total <= room {
+		return cards
+	}
+	cursor = min(max(cursor, 0), len(cards)-1)
+	// Two lines go to the "more" markers.
+	fit := room - 2
+	first, last := cursor, cursor
+	used := lipgloss.Height(cards[cursor])
+	for first > 0 && used+lipgloss.Height(cards[first-1]) <= fit {
+		first--
+		used += lipgloss.Height(cards[first])
+	}
+	for last < len(cards)-1 && used+lipgloss.Height(cards[last+1]) <= fit {
+		last++
+		used += lipgloss.Height(cards[last])
+	}
+	var out []string
+	if first > 0 {
+		out = append(out, dimStyle.Render("↑ "+itoa(first)+" more"))
+	}
+	out = append(out, cards[first:last+1]...)
+	if last < len(cards)-1 {
+		out = append(out, dimStyle.Render("↓ "+itoa(len(cards)-1-last)+" more"))
+	}
+	return out
+}
+
+// wrapLines breaks s into lines at most width cells wide.
+func wrapLines(s string, width int) []string {
+	if width <= 0 {
+		return []string{s}
+	}
+	lines := strings.Split(lipgloss.NewStyle().Width(width).Render(s), "\n")
+	for i := range lines {
+		lines[i] = strings.TrimRight(lines[i], " ")
+	}
+	return lines
+}
+
+// statusColor is the colour of a work's card: orange while it works, blue
+// when it needs the user, green when it is done and waiting for the next
+// prompt, grey otherwise.
+func statusColor(status string) lipgloss.Color {
+	switch status {
+	case api.StatusWorking:
+		return lipgloss.Color("214")
+	case api.StatusNeedsInput:
+		return lipgloss.Color("12")
+	case api.StatusIdle:
+		return lipgloss.Color("10")
+	}
+	return lipgloss.Color("8")
+}
+
+// Label is a work's status in words, with what it waits on when it needs
+// the user: "✻ working", "? asks permission: Bash", "● done".
+func Label(w api.Work) string {
+	switch w.Status {
+	case api.StatusWorking:
+		return "✻ working"
+	case api.StatusNeedsInput:
+		if w.StatusDetail != "" {
+			return "? " + w.StatusDetail
+		}
+		return "? needs you"
+	case api.StatusIdle:
+		return "● done"
+	case api.StatusStarting:
+		return "… starting"
+	case api.StatusEnded:
+		return "✕ ended"
+	}
+	return "· running"
+}
+
+func statusStyle(status string) lipgloss.Style {
+	st := lipgloss.NewStyle().Foreground(statusColor(status))
+	if status == api.StatusNeedsInput {
+		st = st.Bold(true)
+	}
+	return st
+}
+
+// StatusLine is Label cut to width cells, in the status's colour, bold
+// when the work needs the user. Width 0 means no cut.
+func StatusLine(w api.Work, width int) string {
+	label := Label(w)
+	if width > 0 {
+		label = Truncate(label, width)
+	}
+	return statusStyle(w.Status).Render(label)
+}
+
+// Card is one work in the rail, width cells wide: up to five lines of its
+// summary, then its status. A work that needs the user gets a heavy border;
+// the selected card a double one; ▸ marks the work this session shows.
+func Card(w api.Work, width int, selected, current bool) string {
+	inner := max(width-4, 4) // border and padding, two cells each side
+	gutter := ""
+	if current {
+		gutter = "▸ "
+	}
+	room := inner - len([]rune(gutter))
+	lines := wrapLines(w.Summary, room)
+	if len(lines) > summaryLines {
+		lines = lines[:summaryLines]
+		last := []rune(lines[summaryLines-1])
+		if len(last) >= room {
+			last = last[:room-1]
+		}
+		lines[summaryLines-1] = strings.TrimRight(string(last), " ") + "…"
+	}
+	text := lipgloss.NewStyle()
+	if selected {
+		text = text.Bold(true)
+	}
+	var b strings.Builder
+	for i, line := range lines {
+		pad := strings.Repeat(" ", len([]rune(gutter)))
+		if i == 0 && current {
+			pad = currentStyle.Render(gutter)
+		}
+		b.WriteString(pad + text.Render(line) + "\n")
+	}
+	line := StatusLine(w, inner)
+	if len(w.Tickets) > 0 && !strings.Contains(w.Summary, w.Tickets[0].Key) {
+		key := " " + w.Tickets[0].Key
+		if lipgloss.Width(line)+len(key) <= inner {
+			line += dimStyle.Render(key)
+		}
+	}
+	b.WriteString(line)
+	border := lipgloss.RoundedBorder()
+	switch {
+	case w.Status == api.StatusNeedsInput:
+		border = lipgloss.ThickBorder()
+	case selected:
+		border = lipgloss.DoubleBorder()
+	}
+	return lipgloss.NewStyle().Border(border).BorderForeground(statusColor(w.Status)).
+		Padding(0, 1).Width(inner + 2).Render(b.String())
+}
 
 // Glyph is a work's status at a glance.
 func Glyph(status string) string {
 	switch status {
 	case api.StatusWorking:
-		return workingStyle.Render("✻")
+		return statusStyle(status).Render("✻")
 	case api.StatusNeedsInput:
-		return inputStyle.Render("?")
+		return statusStyle(status).Render("?")
 	case api.StatusIdle:
-		return idleStyle.Render("●")
+		return statusStyle(status).Render("●")
 	case api.StatusEnded:
 		return dimStyle.Render("✕")
 	case api.StatusStarting:

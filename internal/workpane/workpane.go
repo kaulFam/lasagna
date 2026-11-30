@@ -239,8 +239,10 @@ func (m Model) View() string {
 		return dimStyle.Render("waiting for the daemon…")
 	}
 	var b strings.Builder
-	b.WriteString(headStyle.Render("Work "+w.ID) + " " + rail.Glyph(w.Status) + "\n")
+	b.WriteString(headStyle.Render("Work "+w.ID) + "\n")
 	b.WriteString(wrap(w.Summary, width) + "\n")
+	// The same colour and words as the work's card in the rail.
+	b.WriteString(rail.StatusLine(w, width) + "\n")
 
 	n := 0 // index into links, to draw the cursor
 	mark := func(s string) string {
