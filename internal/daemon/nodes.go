@@ -52,6 +52,7 @@ type nodeConn struct {
 	id      string
 	c       *websocket.Conn
 	version string
+	logins  []string
 	mu      sync.Mutex
 	seq     int
 	pending map[string]chan api.NodeMsg
@@ -270,11 +271,26 @@ func (s *Server) nodeEvent(n api.Node, nc *nodeConn, m api.NodeMsg) {
 			return
 		}
 		nc.mu.Lock()
-		nc.version = info.Version
+		nc.version, nc.logins = info.Version, info.Logins
 		nc.mu.Unlock()
 		_ = s.Store.SeenNode(n.ID, info.Version, time.Now().Unix())
 		s.warnVersion(n.Name, info.Version)
 		s.nodesChanged()
+	case "logins":
+		var info api.NodeInfo
+		if json.Unmarshal(m.Body, &info) != nil {
+			return
+		}
+		nc.mu.Lock()
+		same := strings.Join(nc.logins, ",") == strings.Join(info.Logins, ",")
+		nc.logins = info.Logins
+		nc.mu.Unlock()
+		if !same {
+			if len(info.Logins) > 0 {
+				log.Printf("node %s: %s", n.Name, strings.Join(info.Logins, ", "))
+			}
+			s.nodesChanged()
+		}
 	case "works.changed":
 		var works []api.Work
 		if json.Unmarshal(m.Body, &works) == nil {
@@ -384,6 +400,7 @@ func (s *Server) Nodes() ([]api.Node, error) {
 			if nc.version != "" {
 				nodes[i].Version = nc.version
 			}
+			nodes[i].Logins = nc.logins
 			nc.mu.Unlock()
 		}
 		nodes[i].Warning = s.versionWarning(nodes[i].Version)

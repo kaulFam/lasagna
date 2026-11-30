@@ -165,7 +165,7 @@ func TestRunOnChoice(t *testing.T) {
 	if strings.Contains(ansi.Strip(f.WithRunOn(nil).View()), "run on") {
 		t.Fatal("run on shown with no joined machines")
 	}
-	f = f.WithRunOn([]api.Node{{Name: "away"}, {Name: "mini", Connected: true}})
+	f = f.WithRunOn([]api.Node{{Name: "away"}, {Name: "mini", Connected: true, Logins: []string{api.ClaudeLoggedOut}}})
 	if v := ansi.Strip(f.View()); !strings.Contains(v, "run on:") || !strings.Contains(v, "away (offline)") || f.RunOn() != "" {
 		t.Fatalf("default: %q\n%s", f.RunOn(), v)
 	}
@@ -175,6 +175,9 @@ func TestRunOnChoice(t *testing.T) {
 	key(tea.KeyMsg{Type: tea.KeyRight})
 	if f.RunOn() != "mini" {
 		t.Fatalf("after right: %q", f.RunOn())
+	}
+	if v := ansi.Strip(f.View()); !strings.Contains(v, "Claude is logged out on mini: type /login in its agent pane") {
+		t.Fatalf("no note that mini's Claude is logged out:\n%s", v)
 	}
 	key(tea.KeyMsg{Type: tea.KeyRunes, Runes: []rune("x")})
 	key(tea.KeyMsg{Type: tea.KeyLeft})

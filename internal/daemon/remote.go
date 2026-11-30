@@ -257,6 +257,7 @@ func (s *Server) remoteOnce(ctx context.Context, r setup.Remote) error {
 	pctx, stop := context.WithCancel(ctx)
 	defer stop()
 	go s.pushWorks(pctx, c)
+	go s.watchLogins(pctx, c)
 	terms := newTerms(pctx, s, c)
 	defer terms.closeAll()
 	for {
@@ -326,7 +327,7 @@ func (s *Server) serveMain(method string, body json.RawMessage, name string) (an
 
 func (s *Server) nodeInfo(name string) api.NodeInfo {
 	host, _ := os.Hostname()
-	info := api.NodeInfo{Name: name, Hostname: host, Version: s.Version}
+	info := api.NodeInfo{Name: name, Hostname: host, Version: s.Version, Logins: s.cachedLogins()}
 	if s.Store != nil {
 		if works, err := s.Store.List(); err == nil {
 			info.Works = len(works)

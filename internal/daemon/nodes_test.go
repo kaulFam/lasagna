@@ -8,6 +8,7 @@ import (
 	"net/http"
 	"path/filepath"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 
@@ -44,7 +45,10 @@ func nodeDaemon(t *testing.T, dir, addr string, db *store.Store) *daemon.Server 
 	}
 	srv := &daemon.Server{Token: "test-token", Store: db, StateDir: dir, Version: "v1.0.0",
 		Addr: ln.Addr().String(), ReconnectMin: 20 * time.Millisecond, ReconnectMax: 100 * time.Millisecond,
-		Tailnet: func() (daemon.Tailnet, error) { return daemon.Tailnet{}, errors.New("no tailscale here") }}
+		Tailnet: func() (daemon.Tailnet, error) { return daemon.Tailnet{}, errors.New("no tailscale here") },
+		// Never this machine's real Claude and gh: gh's check reads the
+		// keychain.
+		LoginCheck: func() []string { return nil }}
 	hs := &http.Server{Handler: srv.Handler()}
 	go func() { _ = hs.Serve(ln) }()
 	stops[srv] = func() { srv.StopRemote(); srv.CloseNodes(); _ = hs.Close() }
@@ -189,4 +193,51 @@ func TestNodeReconnects(t *testing.T) {
 	node2 := nodeDaemon(t, nodeDir, "", nil)
 	node2.RestoreRemote()
 	eventually(t, "the restarted node to connect from its config", connected(main2))
+}
+
+// A node tells the main when a login runs out there, and when it's fixed;
+// the main flags it.
+func TestNodeLoginWarning(t *testing.T) {
+	main := nodeDaemon(t, t.TempDir(), "", nil)
+	node := nodeDaemon(t, t.TempDir(), "", nil)
+	var mu sync.Mutex
+	problems := []string{api.ClaudeLoggedOut}
+	node.LoginEvery = 20 * time.Millisecond
+	node.LoginCheck = func() []string {
+		mu.Lock()
+		defer mu.Unlock()
+		return problems
+	}
+	join(t, main, node)
+	flagged := func(want bool) func() bool {
+		return func() bool {
+			nodes, _ := main.Nodes()
+			return len(nodes) == 1 && (len(nodes[0].Logins) > 0) == want && strings.HasSuffix(api.NodeCount(nodes), " !") == want
+		}
+	}
+	eventually(t, "the main to flag the login", flagged(true))
+	mu.Lock()
+	problems = nil
+	mu.Unlock()
+	eventually(t, "the flag to clear", flagged(false))
+}
+
+// The login check reads Claude's JSON and gh's exit status, and leaves out
+// a tool that isn't installed.
+func TestLoginProblems(t *testing.T) {
+	run := func(claude string, ghErr error) daemon.LoginRunner {
+		return func(name string, _ ...string) (string, error) {
+			if name == "claude" {
+				return claude, nil
+			}
+			return "", ghErr
+		}
+	}
+	if got := daemon.LoginProblems(run(`{"loggedIn":true}`, nil)); len(got) != 0 {
+		t.Fatalf("all logged in: %v", got)
+	}
+	got := daemon.LoginProblems(run(`{"loggedIn":false}`, errors.New("exit status 1")))
+	if strings.Join(got, ",") != "claude logged out,gh logged out" {
+		t.Fatalf("both logged out: %v", got)
+	}
 }

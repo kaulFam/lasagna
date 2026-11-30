@@ -359,6 +359,9 @@ type Node struct {
 	Created  int64 `json:"created"`
 	// Warning is set when its version differs from this daemon's.
 	Warning string `json:"warning,omitempty"`
+	// Logins are its logins that have run out, as it last said, such as
+	// "claude logged out": its agents use its own.
+	Logins []string `json:"logins,omitempty"`
 }
 
 // NodeInvite is POST /nodes/invite: a one-time code another machine joins
@@ -402,7 +405,15 @@ type NodeInfo struct {
 	Hostname string `json:"hostname"`
 	Version  string `json:"version"`
 	Works    int    `json:"works"`
+	// Logins are its logins that have run out ("claude logged out", "gh
+	// logged out"). Sent with its hello and again in a "logins" event
+	// whenever it checks.
+	Logins []string `json:"logins,omitempty"`
 }
+
+// ClaudeLoggedOut is the login problem a node reports when its Claude Code
+// isn't signed in, so its agents can't work.
+const ClaudeLoggedOut = "claude logged out"
 
 // RemoteStatus is GET /remote on a machine that joined another: which main
 // it joined and whether it is connected.
@@ -434,7 +445,14 @@ func NodeCount(nodes []Node) string {
 			on++
 		}
 	}
-	return fmt.Sprintf("%d/%d", on, len(nodes))
+	count := fmt.Sprintf("%d/%d", on, len(nodes))
+	for _, n := range nodes {
+		if n.Connected && len(n.Logins) > 0 {
+			// A login ran out there: `lasagna node ls` says which.
+			return count + " !"
+		}
+	}
+	return count
 }
 
 // NodeHTTP is the body of the "http" request the main sends a node: one of

@@ -81,6 +81,11 @@ type Server struct {
 	// ReconnectMin and ReconnectMax bound the wait between a joined node's
 	// tries to reach its main; zero means one and thirty seconds.
 	ReconnectMin, ReconnectMax time.Duration
+	// LoginCheck lists this machine's logins that have run out, for its
+	// main; nil checks Claude Code and gh. LoginEvery is how often, while
+	// joined; zero means ten minutes.
+	LoginCheck func() []string
+	LoginEvery time.Duration
 
 	// web is the web UI's listener on the tailnet, under wmu.
 	wmu sync.Mutex

@@ -24,6 +24,7 @@ var (
 	dimStyle     = lipgloss.NewStyle().Foreground(lipgloss.Color("8"))
 	webStyle     = lipgloss.NewStyle().Foreground(lipgloss.Color("10"))
 	nodeStyle    = lipgloss.NewStyle().Foreground(lipgloss.Color("13"))
+	warnStyle    = lipgloss.NewStyle().Foreground(lipgloss.Color("11"))
 )
 
 type eventMsg api.Event
@@ -320,7 +321,12 @@ func (m model) layout() frame {
 		head += "  " + webStyle.Render("web ●")
 	}
 	if m.nodes != "" {
-		head += "  " + dimStyle.Render("nodes "+m.nodes)
+		style := dimStyle
+		if strings.HasSuffix(m.nodes, "!") {
+			// A login ran out on a joined machine.
+			style = warnStyle
+		}
+		head += "  " + style.Render("nodes "+m.nodes)
 	}
 	head += "\n"
 	if m.latest != "" {

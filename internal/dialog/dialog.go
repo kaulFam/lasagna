@@ -28,6 +28,7 @@ var (
 	errStyle   = lipgloss.NewStyle().Foreground(lipgloss.Color("9"))
 	boxStyle   = lipgloss.NewStyle().Border(lipgloss.RoundedBorder()).Padding(0, 1)
 	clipStyle  = lipgloss.NewStyle().Foreground(lipgloss.Color("13"))
+	warnStyle  = lipgloss.NewStyle().Foreground(lipgloss.Color("11"))
 )
 
 // Image is a screenshot waiting to be uploaded with the form.
@@ -58,6 +59,9 @@ type Form struct {
 	runOn   []string
 	runOnOK []bool
 	pick    int
+	// runOnNote is a note per machine to show while it's picked, such as
+	// its Claude being logged out.
+	runOnNote []string
 }
 
 // thisMachine is how the "run on" choice names the machine it runs on.
@@ -77,9 +81,18 @@ func (f Form) WithRunOn(nodes []api.Node) Form {
 	}
 	f.runOn = []string{thisMachine()}
 	f.runOnOK = []bool{true}
+	f.runOnNote = []string{""}
 	for _, n := range nodes {
 		f.runOn = append(f.runOn, n.Name)
 		f.runOnOK = append(f.runOnOK, n.Connected)
+		note := ""
+		for _, l := range n.Logins {
+			if l == api.ClaudeLoggedOut {
+				// The work still starts; its agent waits for a login.
+				note = "Claude is logged out on " + n.Name + ": type /login in its agent pane"
+			}
+		}
+		f.runOnNote = append(f.runOnNote, note)
 	}
 	f.pick = 0
 	f.Help += "\n←/→ on run on: which machine runs it"
@@ -325,6 +338,15 @@ func (f Form) View() string {
 			}
 		}
 		b.WriteString(cursor + " " + labelStyle.Render("run on:") + " " + strings.Join(opts, "  ") + "\n")
+		if f.pick < len(f.runOnNote) && f.runOnNote[f.pick] != "" {
+			w := 0
+			if inner > 0 {
+				w = max(inner-2, 10)
+			}
+			for _, line := range wrap(f.runOnNote[f.pick], w) {
+				b.WriteString("  " + warnStyle.Render(strings.TrimRight(line, " ")) + "\n")
+			}
+		}
 	}
 	if len(f.Images) > 0 {
 		names := make([]string, 0, len(f.Images))
