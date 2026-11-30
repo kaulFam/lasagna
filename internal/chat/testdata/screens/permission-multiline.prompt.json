@@ -1,0 +1,21 @@
+{
+  "kind": "permission",
+  "tool": "Bash",
+  "input": "SP=/tmp/q-sasrepro2/scratch\nrm -rf \"$SP/old\"\necho done",
+  "prompt": "Do you want to proceed?",
+  "options": [
+    {
+      "key": "1",
+      "label": "Yes"
+    },
+    {
+      "key": "2",
+      "label": "Yes, and switch to auto mode · auto mode handles these prompts for you"
+    },
+    {
+      "key": "3",
+      "label": "No"
+    }
+  ],
+  "seen": "6a5490de123c06ac"
+}

@@ -3,6 +3,7 @@ package chat_test
 import (
 	"encoding/json"
 	"os"
+	"path/filepath"
 	"strings"
 	"testing"
 
@@ -143,5 +144,33 @@ func TestPromptJSON(t *testing.T) {
 	b, _ = json.Marshal(api.Prompt{Kind: api.PromptQuestion, Prompt: "Which repo?", Options: []api.PromptOption{{Key: "1", Label: "a"}}, Seen: "x"})
 	if string(b) != `{"kind":"question","prompt":"Which repo?","options":[{"key":"1","label":"a"}],"seen":"x","multi":false}` {
 		t.Fatalf("question = %s", b)
+	}
+}
+
+// Each screen's prompt as GET /works/{id}/prompt gives it, kept beside the
+// screen as <name>.prompt.json: the Mac app's tests decode the same files.
+func TestDialogGolden(t *testing.T) {
+	files, _ := filepath.Glob("testdata/screens/*.txt")
+	for _, f := range files {
+		name := strings.TrimSuffix(filepath.Base(f), ".txt")
+		p := api.Prompt{}
+		if d := chat.ReadDialog(screen(t, name)); d != nil {
+			p = d.Prompt
+		}
+		got, _ := json.MarshalIndent(p, "", "  ")
+		got = append(got, '\n')
+		golden := strings.TrimSuffix(f, ".txt") + ".prompt.json"
+		if *update {
+			if err := os.WriteFile(golden, got, 0o644); err != nil {
+				t.Fatal(err)
+			}
+		}
+		want, err := os.ReadFile(golden)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if string(got) != string(want) {
+			t.Fatalf("%s differs (go test ./internal/chat -update rewrites it):\n%s", golden, got)
+		}
 	}
 }

@@ -46,3 +46,44 @@ jobs:
 
       - name: Build
         run: CGO_ENABLED=0 go build ./cmd/lasagna
+
+  # Whether the Mac app or the workflows changed, so the Swift job runs only
+  # then.
+  changes:
+    name: Changes
+    runs-on: ubuntu-latest
+    outputs:
+      macapp: ${{ steps.diff.outputs.macapp }}
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          fetch-depth: 0
+
+      - id: diff
+        env:
+          BASE: ${{ github.event.pull_request.base.sha || github.event.before }}
+        run: |
+          if [ -z "$BASE" ] || ! git cat-file -e "$BASE^{commit}" 2>/dev/null; then
+            echo "macapp=true" >> "$GITHUB_OUTPUT"
+          elif git diff --name-only "$BASE" HEAD | grep -qE '^(macapp/|\.github/workflows/)'; then
+            echo "macapp=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "macapp=false" >> "$GITHUB_OUTPUT"
+          fi
+
+  macapp:
+    name: Mac app
+    needs: changes
+    if: needs.changes.outputs.macapp == 'true'
+    runs-on: macos-latest
+    defaults:
+      run:
+        working-directory: macapp
+    steps:
+      - uses: actions/checkout@v7
+
+      - name: Build
+        run: swift build
+
+      - name: Test
+        run: swift test

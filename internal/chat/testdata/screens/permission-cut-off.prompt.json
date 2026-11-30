@@ -1,0 +1,16 @@
+{
+  "kind": "permission",
+  "input": "creates them.\n\n## Cleanup\nKilled the inner server (via -S), stub sleeps killed, temp homes and copies\nremoved. Kept: this file and transcripts in scratch.\n\n## Notes\n- one\n- two\n- three\nEOF",
+  "prompt": "Do you want to proceed?",
+  "options": [
+    {
+      "key": "1",
+      "label": "Yes"
+    },
+    {
+      "key": "2",
+      "label": "No"
+    }
+  ],
+  "seen": "6b30f5ce1f4792a6"
+}

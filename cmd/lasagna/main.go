@@ -23,6 +23,7 @@ import (
 	"github.com/vaibhavkaul/lasagna/internal/daemon"
 	"github.com/vaibhavkaul/lasagna/internal/dialog"
 	"github.com/vaibhavkaul/lasagna/internal/hook"
+	"github.com/vaibhavkaul/lasagna/internal/macapp"
 	"github.com/vaibhavkaul/lasagna/internal/mcpserver"
 	"github.com/vaibhavkaul/lasagna/internal/migrate"
 	"github.com/vaibhavkaul/lasagna/internal/mockrail"
@@ -55,6 +56,7 @@ const usage = `lasagna
   lasagna node [ls|invite|remove <name>]   the machines joined to this one (the main)
   lasagna join <host[:port]> <code> [--name N] | --leave
                                            join this machine to a main; it keeps a connection open
+  lasagna app                              open the Mac app (~/Applications/Lasagna.app)
   lasagna update [--force]                 install the latest release and restart Lasagna's own
                                            daemon and panes on it; agents keep running
   lasagna bench [--cols 273 --rows 123 --reps 5]
@@ -141,6 +143,8 @@ func main() {
 		err = runWeb(os.Args[2:])
 	case "update":
 		err = runUpdate(os.Args[2:])
+	case "app":
+		err = macapp.Open()
 	case "node":
 		err = runNode(os.Args[2:])
 	case "join":
