@@ -92,3 +92,29 @@ func TestInstallSkipsSetupWhenDeclinedOrNoTerminal(t *testing.T) {
 		}
 	}
 }
+
+// With no release to download, the installer says so and fails, instead of
+// leaving a bare curl 404.
+func TestInstallSaysWhenThereIsNoRelease(t *testing.T) {
+	srv := httptest.NewServer(http.NotFoundHandler())
+	t.Cleanup(srv.Close)
+	dir := t.TempDir()
+	script, err := filepath.Abs("../../install.sh")
+	if err != nil {
+		t.Fatal(err)
+	}
+	cmd := exec.Command("sh", script)
+	cmd.Dir = dir
+	cmd.Env = []string{"HOME=" + dir, "PATH=/usr/bin:/bin", "SHELL=/bin/zsh",
+		"LASAGNA_RELEASES_URL=" + srv.URL, "LASAGNA_BIN_DIR=" + filepath.Join(dir, "bin")}
+	out, err := cmd.CombinedOutput()
+	if err == nil {
+		t.Fatalf("install.sh succeeded with no release:\n%s", out)
+	}
+	if !strings.Contains(string(out), "no published release has lasagna-") {
+		t.Fatalf("no clear message:\n%s", out)
+	}
+	if _, err := os.Stat(filepath.Join(dir, "bin", "lasagna")); !os.IsNotExist(err) {
+		t.Fatal("a binary was left behind")
+	}
+}

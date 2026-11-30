@@ -39,7 +39,14 @@ mkdir -p "$bin_dir"
 tmp="$(mktemp "$bin_dir/.lasagna.XXXXXX")"
 trap 'rm -f "$tmp"' EXIT
 echo "Downloading $url"
-curl -fsSL "$url" -o "$tmp"
+if ! curl -fsSL "$url" -o "$tmp"; then
+    if [ -n "${LASAGNA_VERSION:-}" ]; then
+        echo "lasagna: release $LASAGNA_VERSION has no $asset (see $base)" >&2
+    else
+        echo "lasagna: no published release has $asset yet (see $base)" >&2
+    fi
+    exit 1
+fi
 chmod +x "$tmp"
 mv "$tmp" "$bin_dir/lasagna"
 trap - EXIT
