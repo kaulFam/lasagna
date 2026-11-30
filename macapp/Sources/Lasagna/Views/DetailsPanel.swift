@@ -8,7 +8,7 @@ struct DetailsPanel: View {
 
     var body: some View {
         ScrollView {
-            VStack(alignment: .leading, spacing: 16) {
+            VStack(alignment: .leading, spacing: Theme.large + 2) {
                 section("Tickets") {
                     if (work.tickets ?? []).isEmpty { none }
                     ForEach(work.tickets ?? [], id: \.key) { t in
@@ -101,19 +101,19 @@ struct DetailsPanel: View {
                     Text(e).font(.caption).foregroundStyle(.red).textSelection(.enabled)
                 }
             }
-            .padding(14)
+            .padding(Theme.large)
             .frame(maxWidth: .infinity, alignment: .leading)
         }
         .background(.background.secondary)
     }
 
     private var none: some View {
-        Text("None").font(.caption).foregroundStyle(.tertiary)
+        Text("None yet").font(Theme.meta).foregroundStyle(.tertiary)
     }
 
     private func section(_ title: String, @ViewBuilder _ content: () -> some View) -> some View {
         VStack(alignment: .leading, spacing: 6) {
-            Text(title.uppercased()).font(.caption2.weight(.semibold)).foregroundStyle(.secondary)
+            Text(title.uppercased()).font(Theme.sectionTitle).foregroundStyle(.secondary)
             content()
         }
     }

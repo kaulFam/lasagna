@@ -15,8 +15,8 @@ struct Sidebar: View {
                     .buttonStyle(.borderless)
                     .help("New work (⌘N)")
             }
-            .padding(.horizontal, 10)
-            .padding(.vertical, 8)
+            .padding(.horizontal, Theme.medium)
+            .padding(.vertical, Theme.small)
 
             List(selection: Binding(get: { store.selectedID }, set: { store.select($0) })) {
                 ForEach(store.shownWorks) { w in
@@ -27,6 +27,18 @@ struct Sidebar: View {
                 }
             }
             .listStyle(.sidebar)
+            .overlay {
+                if store.state.works.isEmpty {
+                    if case .live = store.connection {
+                        ContentUnavailableView("No works", systemImage: "square.stack.3d.up",
+                                               description: Text("Start one with ⌘N."))
+                    } else {
+                        ProgressView("Connecting…").controlSize(.small)
+                    }
+                } else if store.shownWorks.isEmpty {
+                    ContentUnavailableView.search(text: store.search)
+                }
+            }
 
             Divider()
             HStack {
@@ -38,8 +50,8 @@ struct Sidebar: View {
                 NodeStatus(nodes: store.nodes)
             }
             .font(.callout)
-            .padding(.horizontal, 12)
-            .padding(.vertical, 8)
+            .padding(.horizontal, Theme.medium)
+            .padding(.vertical, Theme.small)
         }
         .onReceive(NotificationCenter.default.publisher(for: .focusSearch)) { _ in searching = true }
     }

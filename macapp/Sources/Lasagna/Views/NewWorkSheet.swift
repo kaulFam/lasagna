@@ -13,6 +13,7 @@ struct NewWorkSheet: View {
     @State private var images: [(name: String, data: Data)] = []
     @State private var busy = false
     @State private var error: String?
+    @FocusState private var summaryFocused: Bool
 
     static let keyPattern = try! NSRegularExpression(pattern: #"\b[A-Z][A-Z0-9]+-[0-9]+\b"#)
 
@@ -33,6 +34,7 @@ struct NewWorkSheet: View {
             TextField("What's the work? Ticket keys are linked.", text: $summary, axis: .vertical)
                 .lineLimit(3...8)
                 .textFieldStyle(.roundedBorder)
+                .focused($summaryFocused)
                 .onKeyPress(characters: ["v"], phases: .down) { press in
                     guard press.modifiers.contains(.command), let img = Composer.pastedImage() else { return .ignored }
                     images.append(img)
@@ -82,7 +84,10 @@ struct NewWorkSheet: View {
         }
         .padding(20)
         .frame(width: 480)
-        .onAppear { space = store.client.config.lastJiraSpace }
+        .onAppear {
+            space = store.client.config.lastJiraSpace
+            summaryFocused = true
+        }
     }
 
     private func create() {

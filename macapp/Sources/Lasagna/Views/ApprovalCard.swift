@@ -17,9 +17,8 @@ struct ApprovalCard: View {
             Button("Approve") { store.decide(approval, approve: true) }
                 .buttonStyle(.borderedProminent)
         }
-        .padding(12)
-        .background(Color.orange.opacity(0.08), in: RoundedRectangle(cornerRadius: 10))
-        .padding(.horizontal, 10)
-        .padding(.top, 6)
+        .card()
+        .padding(.horizontal, Theme.medium)
+        .padding(.top, Theme.small)
     }
 }

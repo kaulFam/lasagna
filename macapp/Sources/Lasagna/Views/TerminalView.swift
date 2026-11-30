@@ -71,6 +71,9 @@ struct TerminalRepresentable: NSViewRepresentable {
         let view = SwiftTerm.TerminalView(frame: NSRect(x: 0, y: 0, width: 640, height: 400))
         view.terminalDelegate = context.coordinator
         view.font = NSFont.monospacedSystemFont(ofSize: 12, weight: .regular)
+        // The window's own colours, so it reads in light and dark mode.
+        view.nativeBackgroundColor = .textBackgroundColor
+        view.nativeForegroundColor = .textColor
         context.coordinator.attach(view)
         return view
     }

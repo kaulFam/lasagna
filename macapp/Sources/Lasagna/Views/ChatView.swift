@@ -83,8 +83,8 @@ struct WorkHeader: View {
             .menuStyle(.borderlessButton)
             .fixedSize()
         }
-        .padding(.horizontal, 14)
-        .padding(.vertical, 8)
+        .padding(.horizontal, Theme.large)
+        .padding(.vertical, Theme.small)
     }
 }
 
@@ -99,7 +99,7 @@ struct ChatView: View {
         ScrollViewReader { proxy in
             ZStack(alignment: .bottom) {
                 ScrollView {
-                    LazyVStack(alignment: .leading, spacing: 12) {
+                    LazyVStack(alignment: .leading, spacing: Theme.medium) {
                         if thread.cursor != nil {
                             ProgressView()
                                 .controlSize(.small)
@@ -111,15 +111,23 @@ struct ChatView: View {
                                 .id(item.id)
                         }
                         if let e = thread.error {
-                            Label(e, systemImage: "exclamationmark.triangle")
-                                .foregroundStyle(.secondary)
-                            Button("Show the terminal") { store.showTerminal = true }
+                            ContentUnavailableView {
+                                Label("Can't read this chat", systemImage: "exclamationmark.bubble")
+                            } description: {
+                                Text(e)
+                            } actions: {
+                                Button("Show the terminal") { store.showTerminal = true }
+                            }
                         } else if !thread.loaded {
-                            ProgressView().frame(maxWidth: .infinity)
+                            VStack(spacing: Theme.small) {
+                                ProgressView().controlSize(.small)
+                                Text("Loading the conversation…").font(Theme.meta).foregroundStyle(.secondary)
+                            }
+                            .frame(maxWidth: .infinity)
+                            .padding(.top, 60)
                         } else if thread.items.isEmpty {
-                            Text("Nothing said yet.")
-                                .foregroundStyle(.secondary)
-                                .frame(maxWidth: .infinity)
+                            ContentUnavailableView("Nothing said yet", systemImage: "bubble.left.and.bubble.right",
+                                                   description: Text("The agent's conversation shows here as it goes."))
                         }
                         Color.clear.frame(height: 1).id("bottom")
                             .onAppear {
@@ -128,7 +136,7 @@ struct ChatView: View {
                             }
                             .onDisappear { atBottom = false }
                     }
-                    .padding(16)
+                    .padding(Theme.large)
                 }
                 .onAppear { proxy.scrollTo("bottom", anchor: .bottom) }
                 .onChange(of: thread.items.last) { old, new in
@@ -167,7 +175,8 @@ struct ErrorBar: View {
             Button("Dismiss", action: dismiss).buttonStyle(.borderless)
         }
         .font(.callout)
-        .padding(10)
+        .padding(.horizontal, Theme.large)
+        .padding(.vertical, Theme.small)
         .background(.orange.opacity(0.12))
     }
 }

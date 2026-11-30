@@ -60,8 +60,8 @@ struct Composer: View {
                     }
             }
             .padding(.horizontal, 8)
-            .background(.background, in: RoundedRectangle(cornerRadius: 8))
-            .overlay(RoundedRectangle(cornerRadius: 8).stroke(.quaternary))
+            .background(.background, in: RoundedRectangle(cornerRadius: Theme.corner))
+            .overlay(RoundedRectangle(cornerRadius: Theme.corner).strokeBorder(focused ? Color.accentColor.opacity(0.6) : Color.secondary.opacity(0.25)))
             .dropDestination(for: URL.self) { urls, _ in
                 let files = urls.compactMap { u -> (String, Data)? in
                     guard let d = try? Data(contentsOf: u) else { return nil }
@@ -76,7 +76,7 @@ struct Composer: View {
                 .disabled(disabled || text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
                 .padding(.bottom, 6)
         }
-        .padding(10)
+        .padding(Theme.medium)
         .onAppear { focused = true }
         .confirmationDialog("Interrupt the agent?", isPresented: $askInterrupt) {
             Button("Interrupt") {

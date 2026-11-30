@@ -11,11 +11,12 @@ struct PromptCard: View {
     @State private var ticked: Set<String> = []
     @State private var other = ""
     @State private var reply = ""
+    @FocusState private var focused: Bool
 
     var options: [PromptOption] { prompt.options ?? [] }
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 8) {
+        VStack(alignment: .leading, spacing: Theme.small) {
             header
             if prompt.kind == PromptKind.permission {
                 permission
@@ -23,13 +24,18 @@ struct PromptCard: View {
                 question
             }
         }
-        .padding(12)
-        .background(Color.orange.opacity(0.08), in: RoundedRectangle(cornerRadius: 10))
-        .overlay(RoundedRectangle(cornerRadius: 10).stroke(Color.orange.opacity(0.4)))
-        .padding(.horizontal, 10)
-        .padding(.top, 6)
+        .card()
+        .padding(.horizontal, Theme.medium)
+        .padding(.top, Theme.small)
         .disabled(work.isOffline)
-        .onAppear { ticked = Set(options.filter { $0.checked == true }.map(\.key)) }
+        // Focused, so its number keys answer it; the composer is off.
+        .focusable()
+        .focusEffectDisabled()
+        .focused($focused)
+        .onAppear {
+            ticked = Set(options.filter { $0.checked == true }.map(\.key))
+            focused = true
+        }
         .onChange(of: prompt.seen) { ticked = Set(options.filter { $0.checked == true }.map(\.key)) }
         .onKeyPress(characters: .decimalDigits) { press in
             guard prompt.kind == PromptKind.permission || prompt.multi != true,
