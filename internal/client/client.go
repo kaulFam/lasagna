@@ -153,6 +153,18 @@ func (c *Client) AddLink(id string, req api.AddLink) (api.Work, error) {
 	return w, c.do("POST", "/works/"+url.PathEscape(id)+"/links", req, &w)
 }
 
+// LinkPR adds an existing pull request to a work by its address.
+func (c *Client) LinkPR(id, prURL string) (api.Work, error) {
+	var w api.Work
+	return w, c.do("POST", "/works/"+url.PathEscape(id)+"/linked-prs", map[string]string{"url": prURL}, &w)
+}
+
+// UnlinkPR removes a linked pull request from a work.
+func (c *Client) UnlinkPR(id, prURL string) (api.Work, error) {
+	var w api.Work
+	return w, c.do("DELETE", "/works/"+url.PathEscape(id)+"/linked-prs?url="+url.QueryEscape(prURL), nil, &w)
+}
+
 // DeleteLink forgets link n of a work.
 func (c *Client) DeleteLink(id string, n int) (api.Work, error) {
 	var w api.Work

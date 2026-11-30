@@ -43,6 +43,11 @@ func (f *fake) AddLink(_ string, req api.AddLink) (api.Work, error) {
 	return f.w, nil
 }
 
+func (f *fake) LinkPR(_ string, u string) (api.Work, error) {
+	f.w.LinkedPRs = append(f.w.LinkedPRs, api.PR{URL: u})
+	return f.w, nil
+}
+
 func call(t *testing.T, cs *mcp.ClientSession, name string, args map[string]any) string {
 	t.Helper()
 	res, err := cs.CallTool(context.Background(), &mcp.CallToolParams{Name: name, Arguments: args})
@@ -79,7 +84,7 @@ func TestTools(t *testing.T) {
 	for _, tl := range tools.Tools {
 		names = append(names, tl.Name)
 	}
-	if got := strings.Join(names, ","); !strings.Contains(got, "work_get") || !strings.Contains(got, "ticket_create") || !strings.Contains(got, "pr_create") || len(names) != 7 {
+	if got := strings.Join(names, ","); !strings.Contains(got, "work_get") || !strings.Contains(got, "ticket_create") || !strings.Contains(got, "pr_create") || !strings.Contains(got, "pr_link") || len(names) != 8 {
 		t.Fatalf("tools = %s", got)
 	}
 

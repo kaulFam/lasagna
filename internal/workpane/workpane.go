@@ -43,10 +43,14 @@ type Model struct {
 	err    string
 	exe    string
 	// confirm is the number of the doc waiting for y/n before it is
-	// removed; 0 means none.
-	confirm int
+	// removed; 0 means none. confirmPR is the linked PR waiting to be
+	// unlinked, or "".
+	confirm   int
+	confirmPR string
 	// remove forgets a doc; nil means the daemon's API.
 	remove func(id string, n int) error
+	// unlink forgets a linked PR; nil means the daemon's API.
+	unlink func(id, url string) error
 	// decide answers an approval; nil means the daemon's API.
 	decide func(approvalID string, approve bool) error
 }
@@ -59,6 +63,24 @@ type link struct {
 	url      string
 	doc      int
 	approval string
+	linkedPR bool
+}
+
+// linkedPRs are a work's linked PRs that its branches didn't already find.
+func linkedPRs(w api.Work) []api.PR {
+	seen := map[string]bool{}
+	for _, r := range w.Repos {
+		for _, p := range r.PRs {
+			seen[p.URL] = true
+		}
+	}
+	var out []api.PR
+	for _, p := range w.LinkedPRs {
+		if !seen[p.URL] {
+			out = append(out, p)
+		}
+	}
+	return out
 }
 
 func (m Model) work() (api.Work, bool) {
@@ -85,6 +107,9 @@ func links(w api.Work) []link {
 		for _, p := range r.PRs {
 			out = append(out, link{label: fmt.Sprintf("%s#%d", r.Name, p.Number), url: p.URL})
 		}
+	}
+	for _, p := range linkedPRs(w) {
+		out = append(out, link{label: fmt.Sprintf("%s#%d", p.Repo, p.Number), url: p.URL, linkedPR: true})
 	}
 	for _, l := range w.Links {
 		out = append(out, link{label: l.Title, url: l.URL, doc: l.N})
@@ -119,6 +144,15 @@ func (m Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 				}
 			}
 			m.confirm = 0
+			return m, nil
+		}
+		if m.confirmPR != "" {
+			if msg.String() == "y" {
+				if err := m.unlinkPR(w.ID, m.confirmPR); err != nil {
+					m.err = err.Error()
+				}
+			}
+			m.confirmPR = ""
 			return m, nil
 		}
 		switch msg.String() {
@@ -159,6 +193,9 @@ func (m Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 			if m.cursor < len(ls) && ls[m.cursor].doc != 0 {
 				m.confirm = ls[m.cursor].doc
 			}
+			if m.cursor < len(ls) && ls[m.cursor].linkedPR {
+				m.confirmPR = ls[m.cursor].url
+			}
 		}
 	}
 	return m, nil
@@ -184,6 +221,18 @@ func (m Model) forget(id string, n int) error {
 		return err
 	}
 	_, err = c.DeleteLink(id, n)
+	return err
+}
+
+func (m Model) unlinkPR(id, url string) error {
+	if m.unlink != nil {
+		return m.unlink(id, url)
+	}
+	c, err := client.Local()
+	if err != nil {
+		return err
+	}
+	_, err = c.UnlinkPR(id, url)
 	return err
 }
 
@@ -304,24 +353,18 @@ func (m Model) View() string {
 	for _, r := range w.Repos {
 		for _, p := range r.PRs {
 			any = true
-			state := strings.ToLower(p.State)
-			if p.Draft {
-				state = "draft"
-			}
-			review := ""
-			switch p.Review {
-			case "APPROVED":
-				review = " approved"
-			case "CHANGES_REQUESTED":
-				review = " changes requested"
-			case "REVIEW_REQUIRED":
-				review = " needs review"
-			}
-			text := fmt.Sprintf("%s #%d %s%s", r.Name, p.Number, state, review)
-			if p.Title != "" {
-				text += " · " + p.Title
-			}
-			b.WriteString(item("  "+ciGlyph(p.CI)+" ", text))
+			b.WriteString(item("  "+ciGlyph(p.CI)+" ", prText(r.Name, p)))
+		}
+	}
+	for _, p := range linkedPRs(w) {
+		any = true
+		name := p.Repo
+		if i := strings.LastIndex(name, "/"); i >= 0 {
+			name = name[i+1:]
+		}
+		b.WriteString(item("  "+ciGlyph(p.CI)+" ", prText(name, p)))
+		if p.URL == m.confirmPR {
+			b.WriteString(waitStyle.Render("    unlink this PR? y/n (the PR itself stays)") + "\n")
 		}
 	}
 	if !any {
@@ -348,7 +391,7 @@ func (m Model) View() string {
 	if m.err != "" {
 		b.WriteString("\n" + errStyle.Render(m.err) + "\n")
 	}
-	b.WriteString("\n" + dimStyle.Render("j/k select · o open · e edit summary\na attach image · l add link · d remove doc"))
+	b.WriteString("\n" + dimStyle.Render(wrap("j/k select · o open · e edit summary · a attach image · l add link · d remove doc or unlink PR · x complete", width)))
 	return b.String()
 }
 
@@ -382,4 +425,29 @@ func itemLines(text string, width int) []string {
 		lines = []string{lines[0], strings.TrimRight(string(last), " ") + "…"}
 	}
 	return lines
+}
+
+// prText is a PR's line: repo, number, state, review and title.
+func prText(repo string, p api.PR) string {
+	state := strings.ToLower(p.State)
+	if state == "" {
+		state = "…"
+	}
+	if p.Draft {
+		state = "draft"
+	}
+	review := ""
+	switch p.Review {
+	case "APPROVED":
+		review = " approved"
+	case "CHANGES_REQUESTED":
+		review = " changes requested"
+	case "REVIEW_REQUIRED":
+		review = " needs review"
+	}
+	text := fmt.Sprintf("%s #%d %s%s", repo, p.Number, state, review)
+	if p.Title != "" {
+		text += " · " + p.Title
+	}
+	return text
 }

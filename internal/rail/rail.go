@@ -280,16 +280,16 @@ func statusColor(status string) lipgloss.Color {
 // ReadyToComplete reports whether every PR a work opened is merged or
 // closed, and it has at least one.
 func ReadyToComplete(w api.Work) bool {
-	n := 0
+	prs := append([]api.PR{}, w.LinkedPRs...)
 	for _, r := range w.Repos {
-		for _, p := range r.PRs {
-			if p.State != "MERGED" && p.State != "CLOSED" {
-				return false
-			}
-			n++
+		prs = append(prs, r.PRs...)
+	}
+	for _, p := range prs {
+		if p.State != "MERGED" && p.State != "CLOSED" {
+			return false
 		}
 	}
-	return n > 0
+	return len(prs) > 0
 }
 
 // Label is a work's status in words, with what it waits on when it needs

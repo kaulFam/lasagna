@@ -115,6 +115,8 @@ func (s *Server) routes(guard func(http.HandlerFunc) http.HandlerFunc) http.Hand
 	mux.HandleFunc("POST /works/{id}/attachments", guard(s.attachmentHandler))
 	mux.HandleFunc("GET /works/{id}/attachments/{n}", guard(s.attachmentFileHandler))
 	mux.HandleFunc("POST /works/{id}/links", guard(s.addLinkHandler))
+	mux.HandleFunc("POST /works/{id}/linked-prs", guard(s.linkPRHandler))
+	mux.HandleFunc("DELETE /works/{id}/linked-prs", guard(s.unlinkPRHandler))
 	mux.HandleFunc("DELETE /works/{id}/links/{n}", guard(s.deleteLinkHandler))
 	mux.HandleFunc("POST /hooks", guard(s.hookHandler))
 	mux.HandleFunc("GET /events", guard(s.eventsHandler))

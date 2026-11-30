@@ -118,6 +118,10 @@ func HistoryLine(w api.Work) string {
 			refs = append(refs, fmt.Sprintf("%s#%d %s", r.Name, p.Number, strings.ToLower(p.State)))
 		}
 	}
+	for _, p := range w.LinkedPRs {
+		name := p.Repo[strings.LastIndex(p.Repo, "/")+1:]
+		refs = append(refs, fmt.Sprintf("%s#%d %s", name, p.Number, strings.ToLower(p.State)))
+	}
 	if len(refs) > 0 {
 		line += "  (" + strings.Join(refs, ", ") + ")"
 	}
@@ -132,6 +136,11 @@ func FirstURL(w api.Work) string {
 			if p.URL != "" {
 				return p.URL
 			}
+		}
+	}
+	for _, p := range w.LinkedPRs {
+		if p.URL != "" {
+			return p.URL
 		}
 	}
 	for _, t := range w.Tickets {

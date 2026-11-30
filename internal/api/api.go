@@ -33,6 +33,9 @@ type Work struct {
 	Repos     []WorkRepo `json:"repos"`
 	// Attachments are images added to the work, oldest first.
 	Attachments []Attachment `json:"attachments"`
+	// LinkedPRs are existing pull requests linked to the work by their
+	// address (any repo), beside the ones found from its branches.
+	LinkedPRs []PR `json:"linked_prs,omitempty"`
 	// Links are the docs the work produced or uses: Claude artifacts, wiki
 	// pages, Google docs and other links, oldest first.
 	Links []Link `json:"links"`
@@ -107,6 +110,9 @@ type WorkRepo struct {
 
 // PR is a pull request from a work's branch.
 type PR struct {
+	// Repo is owner/name, set on a PR linked to the work by its address
+	// rather than found from one of the work's branches.
+	Repo   string `json:"repo,omitempty"`
 	Number int    `json:"number"`
 	Title  string `json:"title"`
 	State  string `json:"state"` // OPEN, MERGED, CLOSED
