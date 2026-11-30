@@ -102,6 +102,15 @@ func TestTools(t *testing.T) {
 	if got := strings.Join(names, ","); !strings.Contains(got, "work_get") || !strings.Contains(got, "ticket_create") || !strings.Contains(got, "pr_create") || !strings.Contains(got, "pr_link") || !strings.Contains(got, "work_create") || len(names) != 9 {
 		t.Fatalf("tools = %s", got)
 	}
+	// The link tools tell the agent to link what it touches without being asked.
+	for _, tl := range tools.Tools {
+		switch tl.Name {
+		case "pr_link", "ticket_link", "link_add":
+			if !strings.Contains(tl.Description, "without being asked") || !strings.Contains(tl.Description, "already") {
+				t.Fatalf("%s description doesn't ask for unprompted, harmless linking: %q", tl.Name, tl.Description)
+			}
+		}
+	}
 
 	var v View
 	if err := json.Unmarshal([]byte(call(t, cs, "work_get", nil)), &v); err != nil {

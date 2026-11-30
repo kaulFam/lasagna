@@ -1,12 +1,15 @@
 package daemon
 
 import (
+	"context"
 	"encoding/json"
 	"errors"
 	"net/http"
 	"net/url"
+	"os/exec"
 	"strconv"
 	"strings"
+	"time"
 
 	"github.com/vaibhavkaul/lasagna/internal/api"
 	"github.com/vaibhavkaul/lasagna/internal/doclinks"
@@ -166,4 +169,132 @@ func (s *Server) linkPRHandler(w http.ResponseWriter, r *http.Request) {
 func (s *Server) unlinkPRHandler(w http.ResponseWriter, r *http.Request) {
 	wk, err := s.UnlinkPR(r.PathValue("id"), r.URL.Query().Get("url"))
 	reply(w, http.StatusOK, wk, err)
+}
+
+// lookupTimeout bounds each gh call made to find a PR a tool call touched.
+const lookupTimeout = 15 * time.Second
+
+// captureTouches links the PRs and tickets a tool call of the agent changed:
+// a PR pushed to, merged, commented on or edited with gh or the GitHub
+// tools, and a ticket edited, transitioned or commented on with acli or the
+// Jira tools. Reads are left to the agent's own judgement. What the call
+// names outright is linked now; a PR known only by its branch or number is
+// looked up with gh after the hook has returned, so Claude never waits.
+func (s *Server) captureTouches(h api.Hook) {
+	tool, _ := h.Payload["tool_name"].(string)
+	if tool == "" {
+		return
+	}
+	cwd, _ := h.Payload["cwd"].(string)
+	for _, t := range doclinks.Touches(tool, h.Payload["tool_input"], h.Payload["tool_response"], cwd) {
+		switch {
+		case t.Ticket != "":
+			if !s.hasTicket(h.Work, t.Ticket) {
+				// Linking reads the ticket from Jira, which takes a moment.
+				go func(key string) { _, _ = s.LinkTicket(h.Work, key) }(t.Ticket)
+			}
+		case !t.NeedsLookup():
+			if _, err := s.linkTouchedPR(h.Work, t.URL()); err != nil {
+				continue
+			}
+		default:
+			go func(t doclinks.Touch) {
+				if u := lookupPR(t); u != "" {
+					_, _ = s.linkTouchedPR(h.Work, u)
+				}
+			}(t)
+		}
+	}
+}
+
+// linkTouchedPR links a PR the agent touched, unless the work has it
+// already (linked, or found from one of its branches).
+func (s *Server) linkTouchedPR(id, raw string) (api.Work, error) {
+	_, _, u, ok := doclinks.PullRequest(raw)
+	if !ok {
+		return api.Work{}, errors.New("not a pull request address: " + raw)
+	}
+	if w, err := s.Store.Get(id); err == nil {
+		for _, r := range w.Repos {
+			for _, p := range r.PRs {
+				if p.URL == u {
+					return w, nil
+				}
+			}
+		}
+		for _, p := range w.LinkedPRs {
+			if p.URL == u {
+				return w, nil
+			}
+		}
+	}
+	return s.LinkPR(id, u)
+}
+
+// hasTicket reports whether a work has a ticket linked already.
+func (s *Server) hasTicket(id, key string) bool {
+	w, err := s.Store.Get(id)
+	if err != nil {
+		return false
+	}
+	for _, t := range w.Tickets {
+		if t.Key == key {
+			return true
+		}
+	}
+	return false
+}
+
+// lookupPR asks gh, in the touched checkout, which PR a touch means: an open
+// PR for a pushed branch, or the PR a gh pr command acted on by number,
+// branch or the current branch. Empty when there is none or gh can't tell.
+func lookupPR(t doclinks.Touch) string {
+	ctx, cancel := context.WithTimeout(context.Background(), lookupTimeout)
+	defer cancel()
+	run := func(name string, args ...string) []byte {
+		cmd := exec.CommandContext(ctx, name, args...)
+		cmd.Dir = t.Dir
+		out, err := cmd.Output()
+		if err != nil {
+			return nil
+		}
+		return out
+	}
+	repo := func(args []string) []string {
+		if t.Repo != "" {
+			return append(args, "--repo", t.Repo)
+		}
+		return args
+	}
+	if t.Push {
+		branch := t.Branch
+		if branch == "" {
+			branch = strings.TrimSpace(string(run("git", "rev-parse", "--abbrev-ref", "HEAD")))
+		}
+		if branch == "" || branch == "HEAD" {
+			return ""
+		}
+		var prs []struct {
+			URL string `json:"url"`
+		}
+		out := run("gh", repo([]string{"pr", "list", "--head", branch, "--state", "open", "--json", "url", "--limit", "1"})...)
+		if json.Unmarshal(out, &prs) != nil || len(prs) == 0 {
+			return ""
+		}
+		return prs[0].URL
+	}
+	args := []string{"pr", "view"}
+	switch {
+	case t.Number > 0:
+		args = append(args, strconv.Itoa(t.Number))
+	case t.Branch != "":
+		args = append(args, t.Branch)
+	}
+	var pr struct {
+		URL string `json:"url"`
+	}
+	if json.Unmarshal(run("gh", repo(append(args, "--json", "url"))...), &pr) != nil {
+		return ""
+	}
+	return pr.URL
 }

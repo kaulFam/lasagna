@@ -78,6 +78,8 @@ Each work's folder is also added as trusted in `~/.claude.json`, so Claude start
 
 Approvals for tickets and PRs are Lasagna's own: pending ones live in the daemon's memory, so restarting the daemon drops them and the waiting tool call fails.
 
+**PRs and tickets the agent touches join the work too.** When the agent pushes a branch that has an open PR, or merges, edits, comments on, reviews, readies, closes, reopens, checks out or updates a PR with `gh` or the GitHub tools, that PR is linked under PRs. When it edits, transitions, comments on or assigns a ticket with `acli` or the Jira tools, the ticket is linked. Reads are not linked automatically; the agent is told to link a ticket it works from and a doc it reads or writes for the work with `ticket_link` and `link_add`, without being asked, and to skip what is already linked or belongs to other work.
+
 ## Uninstall
 
 ```sh
