@@ -15,6 +15,12 @@ import (
 type fake struct {
 	w       api.Work
 	created []api.NewTicket
+	prs     []api.NewPR
+}
+
+func (f *fake) OpenPR(_ string, req api.NewPR) (api.OpenedPR, error) {
+	f.prs = append(f.prs, req)
+	return api.OpenedPR{Repo: req.Repo, URL: "https://g/pr/1"}, nil
 }
 
 func (f *fake) Get(string) (api.Work, error) { return f.w, nil }
@@ -73,7 +79,7 @@ func TestTools(t *testing.T) {
 	for _, tl := range tools.Tools {
 		names = append(names, tl.Name)
 	}
-	if got := strings.Join(names, ","); !strings.Contains(got, "work_get") || !strings.Contains(got, "ticket_create") || len(names) != 6 {
+	if got := strings.Join(names, ","); !strings.Contains(got, "work_get") || !strings.Contains(got, "ticket_create") || !strings.Contains(got, "pr_create") || len(names) != 7 {
 		t.Fatalf("tools = %s", got)
 	}
 
@@ -105,5 +111,9 @@ func TestTools(t *testing.T) {
 	}
 	if out := call(t, cs, "work_get", nil); !strings.Contains(out, "https://example.com/runbook") {
 		t.Fatalf("work_get lacks the link: %s", out)
+	}
+	out = call(t, cs, "pr_create", map[string]any{"repo": "tb", "title": "B2B-1 Fix login", "draft": true})
+	if !strings.Contains(out, "https://g/pr/1") || len(f.prs) != 1 || f.prs[0].Repo != "tb" || !f.prs[0].Draft {
+		t.Fatalf("pr_create = %s, prs = %+v", out, f.prs)
 	}
 }

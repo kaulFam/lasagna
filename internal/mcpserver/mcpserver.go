@@ -25,6 +25,7 @@ type Backend interface {
 	LinkTicket(id, key string) (api.Work, error)
 	CreateTicket(id string, req api.NewTicket) (api.Work, error)
 	AddLink(id string, req api.AddLink) (api.Work, error)
+	OpenPR(id string, req api.NewPR) (api.OpenedPR, error)
 }
 
 // View is what work_get returns: the work, with paths made absolute, and the
@@ -90,6 +91,13 @@ type linkIn struct {
 	URL   string `json:"url" jsonschema:"the doc's web address"`
 	Title string `json:"title,omitempty" jsonschema:"what to call it; empty names it from the address"`
 	Kind  string `json:"kind,omitempty" jsonschema:"artifact, wiki, doc or link; empty works it out from the address"`
+}
+
+type newPRIn struct {
+	Repo  string `json:"repo" jsonschema:"the work dir repo to open the PR in, such as tts-business (the work must have a worktree of it)"`
+	Title string `json:"title" jsonschema:"the PR title, starting with the ticket key"`
+	Body  string `json:"body,omitempty" jsonschema:"the PR description"`
+	Draft bool   `json:"draft,omitempty" jsonschema:"open it as a draft"`
 }
 
 type newTicketIn struct {
@@ -159,7 +167,7 @@ func New(b Backend, workID string) *mcp.Server {
 		})
 
 	mcp.AddTool(s, &mcp.Tool{Name: "ticket_create",
-		Description: "Create a Jira ticket in a space (project) and link it to this work. The user is asked first."},
+		Description: "Create a Jira ticket in a space (project) and link it to this work. Lasagna asks the user first, in its work pane, and this call waits for the answer (up to ten minutes). If the user declines, don't try another way."},
 		func(_ context.Context, _ *mcp.CallToolRequest, in newTicketIn) (*mcp.CallToolResult, any, error) {
 			before, err := b.Get(workID)
 			if err != nil {
@@ -179,6 +187,15 @@ func New(b Backend, workID string) *mcp.Server {
 				}
 			}
 			return result(w.Tickets)
+		})
+	mcp.AddTool(s, &mcp.Tool{Name: "pr_create",
+		Description: "Open a pull request from this work's branch of a repo: pushes the branch and runs gh pr create in the work's worktree. Lasagna asks the user first, in its work pane, and this call waits for the answer (up to ten minutes). Use this, not gh pr create, which is blocked. If the user declines, don't try another way."},
+		func(_ context.Context, _ *mcp.CallToolRequest, in newPRIn) (*mcp.CallToolResult, any, error) {
+			pr, err := b.OpenPR(workID, api.NewPR{Repo: in.Repo, Title: in.Title, Body: in.Body, Draft: in.Draft})
+			if err != nil {
+				return nil, nil, err
+			}
+			return result(pr)
 		})
 	return s
 }

@@ -1,0 +1,217 @@
+package daemon
+
+import (
+	"encoding/json"
+	"errors"
+	"fmt"
+	"net/http"
+	"os/exec"
+	"sort"
+	"strings"
+	"time"
+
+	"github.com/vaibhavkaul/lasagna/internal/api"
+)
+
+// What an agent is told when the user says no, or doesn't answer.
+var (
+	ErrDeclined = errors.New("the user declined; don't try another way")
+	ErrNoAnswer = errors.New("the user didn't answer in time; ask them in the conversation before trying again")
+)
+
+type pendingApproval struct {
+	a    api.Approval
+	done chan bool
+}
+
+// Ask holds an outward action until the user approves or declines it in
+// Lasagna: the work shows as needing input, and the work pane lists what
+// will happen. It returns nil once approved. This is Lasagna's own check,
+// so it holds whatever permission mode Claude runs in.
+func (s *Server) Ask(workID, kind, summary string) error {
+	s.amu.Lock()
+	if s.approvals == nil {
+		s.approvals = map[string]*pendingApproval{}
+	}
+	s.aseq++
+	p := &pendingApproval{
+		a:    api.Approval{ID: fmt.Sprintf("a-%d", s.aseq), Work: workID, Kind: kind, Summary: summary, Created: time.Now().Unix()},
+		done: make(chan bool, 1),
+	}
+	s.approvals[p.a.ID] = p
+	s.amu.Unlock()
+	s.approvalsChanged(workID)
+
+	timeout := s.ApprovalTimeout
+	if timeout == 0 {
+		timeout = 10 * time.Minute
+	}
+	var approved, answered bool
+	select {
+	case approved = <-p.done:
+		answered = true
+	case <-time.After(timeout):
+	}
+	s.amu.Lock()
+	delete(s.approvals, p.a.ID)
+	s.amu.Unlock()
+	// The agent's tool call carries on (or fails) either way.
+	_ = s.setStatus(workID, api.StatusWorking)
+	s.approvalsChanged(workID)
+	switch {
+	case !answered:
+		return ErrNoAnswer
+	case !approved:
+		return ErrDeclined
+	}
+	return nil
+}
+
+// Decide answers a waiting approval.
+func (s *Server) Decide(id string, approve bool) error {
+	s.amu.Lock()
+	p, ok := s.approvals[id]
+	s.amu.Unlock()
+	if !ok {
+		return fmt.Errorf("no approval %s is waiting", id)
+	}
+	select {
+	case p.done <- approve:
+	default: // answered already
+	}
+	return nil
+}
+
+// pendingFor lists a work's waiting approvals, oldest first.
+func (s *Server) pendingFor(workID string) []api.Approval {
+	s.amu.Lock()
+	defer s.amu.Unlock()
+	var out []api.Approval
+	for _, p := range s.approvals {
+		if p.a.Work == workID {
+			out = append(out, p.a)
+		}
+	}
+	sort.Slice(out, func(i, j int) bool { return out[i].ID < out[j].ID })
+	return out
+}
+
+// decorate adds what lives only in the daemon's memory to a stored work.
+func (s *Server) decorate(w api.Work) api.Work {
+	w.Approvals = s.pendingFor(w.ID)
+	return w
+}
+
+// approvalsChanged shows the work as needing input while anything waits,
+// and sends the work out so panes redraw the list.
+func (s *Server) approvalsChanged(workID string) {
+	if len(s.pendingFor(workID)) > 0 {
+		_ = s.setStatus(workID, api.StatusNeedsInput)
+	}
+	if w, err := s.Store.Get(workID); err == nil {
+		s.publish("updated", w)
+	}
+}
+
+// AskedCreateTicket is ticket creation for a work's agent: the user says
+// yes first.
+func (s *Server) AskedCreateTicket(id string, req api.NewTicket) (api.Work, error) {
+	space := strings.ToUpper(strings.TrimSpace(req.Space))
+	kind := strings.TrimSpace(req.Type)
+	if kind == "" {
+		kind = "ticket"
+	}
+	summary := fmt.Sprintf("Create a %s in %s: %q", kind, space, strings.TrimSpace(req.Summary))
+	if err := s.Ask(id, api.ApprovalTicket, summary); err != nil {
+		return api.Work{}, err
+	}
+	return s.CreateTicket(id, req)
+}
+
+// OpenPR pushes the work's branch of a repo and opens a pull request from
+// it, once the user says yes.
+func (s *Server) OpenPR(id string, req api.NewPR) (api.OpenedPR, error) {
+	w, err := s.Store.Get(id)
+	if err != nil {
+		return api.OpenedPR{}, err
+	}
+	title := strings.TrimSpace(req.Title)
+	if title == "" {
+		return api.OpenedPR{}, errors.New("a PR needs a title")
+	}
+	var repo api.WorkRepo
+	for _, r := range w.Repos {
+		if r.Name == req.Repo {
+			repo = r
+		}
+	}
+	if repo.Worktree == "" {
+		return api.OpenedPR{}, fmt.Errorf("this work has no worktree of %q: its first edit there makes one", req.Repo)
+	}
+	draft := ""
+	if req.Draft {
+		draft = " draft"
+	}
+	summary := fmt.Sprintf("Open a%s PR in %s from %s: %q", draft, repo.Name, repo.Branch, title)
+	if err := s.Ask(id, api.ApprovalPR, summary); err != nil {
+		return api.OpenedPR{}, err
+	}
+	if out, err := run(repo.Worktree, "git", "push", "-u", "origin", repo.Branch); err != nil {
+		return api.OpenedPR{}, fmt.Errorf("git push: %w: %s", err, out)
+	}
+	args := []string{"pr", "create", "--head", repo.Branch, "--title", title, "--body", req.Body}
+	if req.Draft {
+		args = append(args, "--draft")
+	}
+	out, err := run(repo.Worktree, "gh", args...)
+	if err != nil {
+		return api.OpenedPR{}, fmt.Errorf("gh pr create: %w: %s", err, out)
+	}
+	s.Refresh() // the poller finds the PR by its branch
+	lines := strings.Split(strings.TrimSpace(out), "\n")
+	return api.OpenedPR{Repo: repo.Name, URL: strings.TrimSpace(lines[len(lines)-1])}, nil
+}
+
+func run(dir, name string, args ...string) (string, error) {
+	cmd := exec.Command(name, args...)
+	cmd.Dir = dir
+	out, err := cmd.CombinedOutput()
+	return string(out), err
+}
+
+// askReply sends a declined or unanswered request back as 403, so the
+// agent sees the reason rather than a server error.
+func askReply(w http.ResponseWriter, v any, err error) {
+	if errors.Is(err, ErrDeclined) || errors.Is(err, ErrNoAnswer) {
+		http.Error(w, err.Error(), http.StatusForbidden)
+		return
+	}
+	reply(w, http.StatusOK, v, err)
+}
+
+func (s *Server) openPRHandler(w http.ResponseWriter, r *http.Request) {
+	var req api.NewPR
+	if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
+		http.Error(w, err.Error(), http.StatusBadRequest)
+		return
+	}
+	pr, err := s.OpenPR(r.PathValue("id"), req)
+	askReply(w, pr, err)
+}
+
+func (s *Server) approvalsHandler(w http.ResponseWriter, r *http.Request) {
+	writeJSON(w, http.StatusOK, s.pendingFor(r.PathValue("id")))
+}
+
+func (s *Server) decideHandler(w http.ResponseWriter, r *http.Request) {
+	var d api.Decision
+	if err := json.NewDecoder(r.Body).Decode(&d); err != nil {
+		http.Error(w, err.Error(), http.StatusBadRequest)
+		return
+	}
+	if err := s.Decide(r.PathValue("id"), d.Approve); err != nil {
+		http.Error(w, err.Error(), http.StatusNotFound)
+		return
+	}
+	writeJSON(w, http.StatusOK, map[string]bool{"ok": true})
+}

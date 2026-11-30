@@ -5,6 +5,7 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
 	"net"
@@ -81,6 +82,10 @@ func (c *Client) do(method, path string, body any, out any) error {
 	defer resp.Body.Close()
 	if resp.StatusCode >= 300 {
 		msg, _ := io.ReadAll(resp.Body)
+		if resp.StatusCode == http.StatusForbidden {
+			// The user's no (or no answer): the reason alone is the message.
+			return errors.New(strings.TrimSpace(string(msg)))
+		}
 		return fmt.Errorf("%s %s: %s: %s", method, path, resp.Status, strings.TrimSpace(string(msg)))
 	}
 	if out != nil {
@@ -229,6 +234,19 @@ func (c *Client) CreateTicket(id string, req api.NewTicket) (api.Work, error) {
 	var w api.Work
 	err := c.do("POST", "/works/"+url.PathEscape(id)+"/tickets/new", req, &w)
 	return w, err
+}
+
+// OpenPR asks to open a PR from the work's branch of a repo. It waits for
+// the user's yes or no in Lasagna.
+func (c *Client) OpenPR(id string, req api.NewPR) (api.OpenedPR, error) {
+	var pr api.OpenedPR
+	err := c.do("POST", "/works/"+url.PathEscape(id)+"/prs", req, &pr)
+	return pr, err
+}
+
+// Decide answers a waiting approval.
+func (c *Client) Decide(approvalID string, approve bool) error {
+	return c.do("POST", "/approvals/"+url.PathEscape(approvalID), api.Decision{Approve: approve}, nil)
 }
 
 // Repos lists the work dir's repos.

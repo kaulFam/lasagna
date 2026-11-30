@@ -58,6 +58,14 @@ type Server struct {
 	// ClaudeConfig is Claude Code's ~/.claude.json, where work folders are
 	// pre-trusted. Empty means the real one.
 	ClaudeConfig string
+	// ApprovalTimeout is how long an agent's request waits for the user's
+	// yes or no. Zero means ten minutes.
+	ApprovalTimeout time.Duration
+
+	// approvals are the requests waiting for the user, by id.
+	amu       sync.Mutex
+	approvals map[string]*pendingApproval
+	aseq      int
 
 	mu       sync.Mutex
 	subs     map[chan api.Event]struct{}
@@ -97,6 +105,9 @@ func (s *Server) routes(guard func(http.HandlerFunc) http.HandlerFunc) http.Hand
 	mux.HandleFunc("POST /works/{id}/repos", guard(s.addRepoHandler))
 	mux.HandleFunc("POST /works/{id}/tickets", guard(s.linkTicketHandler))
 	mux.HandleFunc("POST /works/{id}/tickets/new", guard(s.newTicketHandler))
+	mux.HandleFunc("POST /works/{id}/prs", guard(s.openPRHandler))
+	mux.HandleFunc("GET /works/{id}/approvals", guard(s.approvalsHandler))
+	mux.HandleFunc("POST /approvals/{id}", guard(s.decideHandler))
 	mux.HandleFunc("GET /repos", guard(s.reposHandler))
 	mux.HandleFunc("POST /guard", guard(s.guardHandler))
 	mux.HandleFunc("POST /works/{id}/start", guard(s.startHandler))
@@ -148,7 +159,13 @@ func (s *Server) Watch(ctx context.Context) {
 }
 
 // Works lists the node's works.
-func (s *Server) Works() ([]api.Work, error) { return s.Store.List() }
+func (s *Server) Works() ([]api.Work, error) {
+	works, err := s.Store.List()
+	for i := range works {
+		works[i] = s.decorate(works[i])
+	}
+	return works, err
+}
 
 func (s *Server) config() setup.Config {
 	cfg, _ := setup.Load(s.StateDir)
@@ -486,7 +503,13 @@ func (s *Server) start(w api.Work, command, prompt string) error {
 }
 
 // Get returns one work.
-func (s *Server) Get(id string) (api.Work, error) { return s.Store.Get(id) }
+func (s *Server) Get(id string) (api.Work, error) {
+	w, err := s.Store.Get(id)
+	if err != nil {
+		return w, err
+	}
+	return s.decorate(w), nil
+}
 
 // SetSummary changes a work's summary and rewrites its CLAUDE.md. Branches
 // already made keep their names.
@@ -583,6 +606,7 @@ func (s *Server) changed(id string) (api.Work, error) {
 }
 
 func (s *Server) publish(kind string, w api.Work) {
+	w = s.decorate(w)
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	s.broadcast(api.Event{Type: kind, Work: &w})

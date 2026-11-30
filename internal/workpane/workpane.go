@@ -28,6 +28,7 @@ var (
 	badStyle    = lipgloss.NewStyle().Foreground(lipgloss.Color("9"))
 	waitStyle   = lipgloss.NewStyle().Foreground(lipgloss.Color("214"))
 	errStyle    = lipgloss.NewStyle().Foreground(lipgloss.Color("9"))
+	askStyle    = lipgloss.NewStyle().Bold(true).Foreground(lipgloss.Color("0")).Background(lipgloss.Color("214"))
 )
 
 type eventMsg api.Event
@@ -46,14 +47,18 @@ type Model struct {
 	confirm int
 	// remove forgets a doc; nil means the daemon's API.
 	remove func(id string, n int) error
+	// decide answers an approval; nil means the daemon's API.
+	decide func(approvalID string, approve bool) error
 }
 
-// link is something in the pane that `o` can open. doc is the number of
-// the work's doc it is, or 0.
+// link is something in the pane the cursor can rest on: what `o` opens, or
+// an approval `y` and `n` answer. doc is the number of the work's doc it
+// is, or 0; approval is the approval's id, or "".
 type link struct {
-	label string
-	url   string
-	doc   int
+	label    string
+	url      string
+	doc      int
+	approval string
 }
 
 func (m Model) work() (api.Work, bool) {
@@ -70,19 +75,22 @@ func (m Model) work() (api.Work, bool) {
 // node that holds it.
 func links(w api.Work) []link {
 	var out []link
+	for _, a := range w.Approvals {
+		out = append(out, link{label: a.Summary, approval: a.ID})
+	}
 	for _, t := range w.Tickets {
-		out = append(out, link{t.Key, t.URL, 0})
+		out = append(out, link{label: t.Key, url: t.URL})
 	}
 	for _, r := range w.Repos {
 		for _, p := range r.PRs {
-			out = append(out, link{fmt.Sprintf("%s#%d", r.Name, p.Number), p.URL, 0})
+			out = append(out, link{label: fmt.Sprintf("%s#%d", r.Name, p.Number), url: p.URL})
 		}
 	}
 	for _, l := range w.Links {
-		out = append(out, link{l.Title, l.URL, l.N})
+		out = append(out, link{label: l.Title, url: l.URL, doc: l.N})
 	}
 	for _, a := range w.Attachments {
-		out = append(out, link{a.Path, filepath.Join(w.Folder, a.Path), 0})
+		out = append(out, link{label: a.Path, url: filepath.Join(w.Folder, a.Path)})
 	}
 	return out
 }
@@ -114,6 +122,19 @@ func (m Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 			return m, nil
 		}
 		switch msg.String() {
+		case "y", "n":
+			// The selected approval, else the oldest one waiting.
+			id := ""
+			if m.cursor < len(ls) && ls[m.cursor].approval != "" {
+				id = ls[m.cursor].approval
+			} else if len(w.Approvals) > 0 {
+				id = w.Approvals[0].ID
+			}
+			if id != "" {
+				if err := m.answer(id, msg.String() == "y"); err != nil {
+					m.err = err.Error()
+				}
+			}
 		case "j", "down":
 			if m.cursor < len(ls)-1 {
 				m.cursor++
@@ -139,6 +160,17 @@ func (m Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		}
 	}
 	return m, nil
+}
+
+func (m Model) answer(approvalID string, approve bool) error {
+	if m.decide != nil {
+		return m.decide(approvalID, approve)
+	}
+	c, err := client.Local()
+	if err != nil {
+		return err
+	}
+	return c.Decide(approvalID, approve)
 }
 
 func (m Model) forget(id string, n int) error {
@@ -217,6 +249,18 @@ func (m Model) View() string {
 		}
 		n++
 		return s
+	}
+
+	if len(w.Approvals) > 0 {
+		b.WriteString("\n" + askStyle.Render(" Needs your OK ") + "\n")
+		for _, a := range w.Approvals {
+			lines := strings.Split(wrap(a.Summary, width-2), "\n")
+			b.WriteString("  " + mark(lines[0]) + "\n")
+			for _, l := range lines[1:] {
+				b.WriteString("  " + l + "\n")
+			}
+		}
+		b.WriteString(waitStyle.Render("  y approve · n decline") + "\n")
 	}
 
 	b.WriteString("\n" + sectStyle.Render("Tickets") + "\n")

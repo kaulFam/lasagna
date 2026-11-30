@@ -93,9 +93,9 @@ func ClaudeMD(w api.Work) string {
 	b.WriteString("- Call the lasagna `work_get` tool to see the work: its tickets, the repos it touches, their branches and worktrees, PRs, docs, and the screenshots attached to it.\n")
 	b.WriteString("- You can read every repo of the work dir. Edits never go to a repo's main checkout: the first time you edit one, Lasagna makes this work's worktree of that repo in this folder, on the work's branch, and tells you the path to edit instead. Run git (commit, push) inside those worktrees too.\n")
 	b.WriteString("- Tickets: `ticket_link` links an existing ticket; `ticket_create` creates one in a Jira space and links it. Keep the summary current with `work_set_summary` when the work becomes clearer.\n")
-	b.WriteString("- PRs: open one per repo with `gh pr create` from that repo's worktree, on the work's branch, with the ticket key at the start of the title. Lasagna finds PRs by branch, so there is nothing to link.\n")
+	b.WriteString("- PRs: commit in the repo's worktree, then open one PR per repo with the `pr_create` tool (it pushes the work's branch), with the ticket key at the start of the title. `gh pr create` is blocked. Lasagna finds PRs by branch, so there is nothing to link.\n")
 	b.WriteString("- Docs: artifacts and wiki pages you publish for this work are recorded automatically; use `link_add` for anything else (a doc made some other way, or one the work relies on).\n")
-	b.WriteString("- Creating a ticket or opening a PR asks the user first. That is expected; don't look for a way around it.\n")
+	b.WriteString("- `ticket_create` and `pr_create` wait while Lasagna asks the user in its work pane. That is expected; if the user declines, don't look for a way around it.\n")
 	return b.String()
 }
 

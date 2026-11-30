@@ -17,23 +17,20 @@ import (
 	"github.com/vaibhavkaul/lasagna/internal/work"
 )
 
-// What a work's lead agent may do through Lasagna without being asked, and
-// what Claude Code asks the user about first. Reading, renaming the work and
-// linking a ticket that already exists are free; creating a ticket and
-// opening a PR are seen by other people, so the user says yes each time.
-var (
-	allowedTools = []string{
-		"mcp__lasagna__work_get",
-		"mcp__lasagna__work_set_summary",
-		"mcp__lasagna__ticket_link",
-		"mcp__lasagna__attachments_list",
-		"mcp__lasagna__link_add",
-	}
-	askTools = []string{
-		"mcp__lasagna__ticket_create",
-		"Bash(gh pr create:*)",
-	}
-)
+// What a work's lead agent may call through Lasagna without Claude Code
+// asking. Creating a ticket and opening a PR are seen by other people, so
+// Lasagna itself holds them for the user's yes in its work pane (Ask): that
+// holds in every Claude permission mode, auto included, and Claude asking
+// as well would only ask twice.
+var allowedTools = []string{
+	"mcp__lasagna__work_get",
+	"mcp__lasagna__work_set_summary",
+	"mcp__lasagna__ticket_link",
+	"mcp__lasagna__attachments_list",
+	"mcp__lasagna__link_add",
+	"mcp__lasagna__ticket_create",
+	"mcp__lasagna__pr_create",
+}
 
 // Settings is what a lead agent is given with --settings: hooks that report
 // its status, the guard that keeps its edits out of the main checkouts, and
@@ -61,7 +58,6 @@ func Settings(exe string) map[string]any {
 		"hooks": hooks,
 		"permissions": map[string]any{
 			"allow": allowedTools,
-			"ask":   askTools,
 		},
 	}
 }
@@ -149,9 +145,12 @@ func (s *Server) CreateTicket(id string, req api.NewTicket) (api.Work, error) {
 // gitWrite finds git commands that change a checkout. Reading (status, log,
 // diff) is left alone.
 var (
-	gitWrite = regexp.MustCompile(`\bgit\b[^;&|\n]*?\s(commit|push|merge|rebase|reset|cherry-pick|stash|tag|am|apply|checkout\s+-[bB]|switch\s+-[cC]|branch\s+-[dDmM])\b`)
-	gitDashC = regexp.MustCompile(`\bgit\s+-C\s+("[^"]+"|'[^']+'|\S+)`)
-	leadCd   = regexp.MustCompile(`^\s*cd\s+("[^"]+"|'[^']+'|\S+)\s*(&&|;)`)
+	// ghPRCreate is a PR opened past Lasagna, which the user wouldn't see
+	// first.
+	ghPRCreate = regexp.MustCompile(`\bgh\s+pr\s+create\b`)
+	gitWrite   = regexp.MustCompile(`\bgit\b[^;&|\n]*?\s(commit|push|merge|rebase|reset|cherry-pick|stash|tag|am|apply|checkout\s+-[bB]|switch\s+-[cC]|branch\s+-[dDmM])\b`)
+	gitDashC   = regexp.MustCompile(`\bgit\s+-C\s+("[^"]+"|'[^']+'|\S+)`)
+	leadCd     = regexp.MustCompile(`^\s*cd\s+("[^"]+"|'[^']+'|\S+)\s*(&&|;)`)
 )
 
 // Guard keeps a work's edits out of the work dir's main checkouts, which
@@ -187,6 +186,9 @@ func (s *Server) Guard(g api.Guard) (api.GuardDecision, error) {
 			p, repo.Name, repo.Name, filepath.Join(target, rel))}, nil
 	case "Bash":
 		cmd, _ := g.Input["command"].(string)
+		if ghPRCreate.MatchString(cmd) {
+			return api.GuardDecision{Decision: "deny", Reason: "Opening a PR goes through Lasagna so the user can approve it first: use the lasagna pr_create tool (repo, title, body) instead of gh pr create."}, nil
+		}
 		if !gitWrite.MatchString(cmd) {
 			return api.GuardDecision{}, nil
 		}
@@ -273,8 +275,9 @@ func (s *Server) newTicketHandler(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, err.Error(), http.StatusBadRequest)
 		return
 	}
-	wk, err := s.CreateTicket(r.PathValue("id"), req)
-	reply(w, http.StatusOK, wk, err)
+	// This is the agent's way to create a ticket, so the user says yes first.
+	wk, err := s.AskedCreateTicket(r.PathValue("id"), req)
+	askReply(w, wk, err)
 }
 
 func (s *Server) reposHandler(w http.ResponseWriter, _ *http.Request) {

@@ -75,13 +75,15 @@ func TestClaudeStartsWithToolsSettingsAndWorkdir(t *testing.T) {
 	}
 	readJSON(t, settingsPath, &settings)
 	allow, ask := strings.Join(settings.Permissions.Allow, ","), strings.Join(settings.Permissions.Ask, ",")
-	for _, tool := range []string{"mcp__lasagna__work_get", "mcp__lasagna__work_set_summary", "mcp__lasagna__ticket_link", "mcp__lasagna__attachments_list", "mcp__lasagna__link_add"} {
+	// Every Lasagna tool is allowed: Lasagna itself holds ticket_create and
+	// pr_create for the user's yes, so Claude asking too would ask twice.
+	for _, tool := range []string{"mcp__lasagna__work_get", "mcp__lasagna__work_set_summary", "mcp__lasagna__ticket_link", "mcp__lasagna__attachments_list", "mcp__lasagna__link_add", "mcp__lasagna__ticket_create", "mcp__lasagna__pr_create"} {
 		if !strings.Contains(allow, tool) {
 			t.Fatalf("%s is not allowed: %s", tool, allow)
 		}
 	}
-	if ask != "mcp__lasagna__ticket_create,Bash(gh pr create:*)" || strings.Contains(allow, "ticket_create") {
-		t.Fatalf("ask = %s, allow = %s", ask, allow)
+	if ask != "" {
+		t.Fatalf("ask = %s, want none", ask)
 	}
 	var guarded bool
 	for _, e := range settings.Hooks["PreToolUse"] {

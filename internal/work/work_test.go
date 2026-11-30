@@ -92,7 +92,7 @@ func TestPreTrustNewFile(t *testing.T) {
 
 func TestClaudeMD(t *testing.T) {
 	md := ClaudeMD(api.Work{ID: "w-1", Summary: "Fix login"})
-	for _, want := range []string{"Lasagna work w-1", "Fix login", "`work_get`", "`ticket_create`", "`ticket_link`", "`work_set_summary`", "gh pr create", "asks the user first"} {
+	for _, want := range []string{"Lasagna work w-1", "Fix login", "`work_get`", "`ticket_create`", "`ticket_link`", "`work_set_summary`", "`pr_create`", "asks the user in its work pane"} {
 		if !strings.Contains(md, want) {
 			t.Fatalf("CLAUDE.md lacks %q:\n%s", want, md)
 		}

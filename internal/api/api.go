@@ -30,6 +30,44 @@ type Work struct {
 	Links []Link `json:"links"`
 	// Error is the last problem refreshing the work's tickets or PRs.
 	Error string `json:"error,omitempty"`
+	// Approvals are the outward actions the work's agent asked for that
+	// wait for the user's yes or no.
+	Approvals []Approval `json:"approvals,omitempty"`
+}
+
+// Kinds of approval.
+const (
+	ApprovalTicket = "ticket_create"
+	ApprovalPR     = "pr_create"
+)
+
+// Approval is something a work's agent asked to do that other people will
+// see (a new ticket, a PR), held until the user says yes or no.
+type Approval struct {
+	ID      string `json:"id"`
+	Work    string `json:"work"`
+	Kind    string `json:"kind"`
+	Summary string `json:"summary"` // what will happen, in a line
+	Created int64  `json:"created"`
+}
+
+// Decision is the user's answer to an approval.
+type Decision struct {
+	Approve bool `json:"approve"`
+}
+
+// NewPR asks to open a pull request from the work's branch of a repo.
+type NewPR struct {
+	Repo  string `json:"repo"`
+	Title string `json:"title"`
+	Body  string `json:"body,omitempty"`
+	Draft bool   `json:"draft,omitempty"`
+}
+
+// OpenedPR is the pull request a NewPR opened.
+type OpenedPR struct {
+	Repo string `json:"repo"`
+	URL  string `json:"url"`
 }
 
 // Ticket is an issue linked to a work.

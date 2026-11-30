@@ -1,6 +1,7 @@
 package workpane
 
 import (
+	"fmt"
 	"strings"
 	"testing"
 
@@ -60,5 +61,37 @@ func TestDocs(t *testing.T) {
 	m, _ = m.Update(tea.KeyMsg{Type: tea.KeyRunes, Runes: []rune("y")})
 	if len(removed) != 1 || removed[0] != 2 {
 		t.Fatalf("removed = %v, want [2]", removed)
+	}
+}
+
+// A waiting approval shows on top and takes the cursor first; y and n
+// answer the one selected.
+func TestApprovalsAnsweredWithYAndN(t *testing.T) {
+	w := api.Work{ID: "w-1", Summary: "Speed up login", Status: api.StatusNeedsInput,
+		Tickets: []api.Ticket{{Key: "B2B-1", Status: "To Do"}},
+		Approvals: []api.Approval{
+			{ID: "a-1", Work: "w-1", Kind: api.ApprovalTicket, Summary: `Create a Story in B2B: "Login is slow"`},
+			{ID: "a-2", Work: "w-1", Kind: api.ApprovalPR, Summary: `Open a PR in tb from B2B-1-x: "B2B-1 Speed up"`},
+		}}
+	var answers []string
+	var m tea.Model = Model{id: "w-1", width: 60, decide: func(id string, ok bool) error {
+		answers = append(answers, fmt.Sprintf("%s=%v", id, ok))
+		return nil
+	}}
+	m, _ = m.Update(eventMsg(api.Event{Type: "snapshot", Works: []api.Work{w}}))
+	view := m.View()
+	if i, j := strings.Index(view, "Needs your OK"), strings.Index(view, "Tickets"); i < 0 || j < i {
+		t.Fatalf("approvals not above the tickets:\n%s", view)
+	}
+	for _, want := range []string{`Create a Story in B2B: "Login is slow"`, "Open a PR in tb", "y approve · n decline"} {
+		if !strings.Contains(view, want) {
+			t.Fatalf("view lacks %q:\n%s", want, view)
+		}
+	}
+	m, _ = m.Update(tea.KeyMsg{Type: tea.KeyRunes, Runes: []rune("y")})
+	m, _ = m.Update(tea.KeyMsg{Type: tea.KeyRunes, Runes: []rune("j")})
+	m, _ = m.Update(tea.KeyMsg{Type: tea.KeyRunes, Runes: []rune("n")})
+	if got := strings.Join(answers, " "); got != "a-1=true a-2=false" {
+		t.Fatalf("answers = %s", got)
 	}
 }

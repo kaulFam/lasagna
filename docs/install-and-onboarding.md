@@ -51,8 +51,10 @@ A bare `lasagna` on a machine with no config runs setup first, in the current fo
 **What the agent gets, without a plugin.** The daemon starts each lead agent with three flags, for that one process, so your own settings and other Claude sessions are untouched:
 
 - `--add-dir <work dir>`: it can read every repo, and the work dir's own `CLAUDE.md` is loaded.
-- `--mcp-config <state>/mcp/<work>.json`: Lasagna's tools (`work_get`, `work_set_summary`, `ticket_link`, `ticket_create`, `attachments_list`, `link_add`), served by `lasagna mcp` for that work.
-- `--settings <state>/claude-settings.json`: hooks that report the agent's status (`lasagna hook <event>`), a guard (`lasagna hook guard`), and a PostToolUse hook that reports each finished tool call so the docs it publishes are recorded; and permissions that allow the reading tools, `work_set_summary`, `ticket_link` and `link_add`, and ask you before `ticket_create` or `gh pr create`.
+- `--mcp-config <state>/mcp/<work>.json`: Lasagna's tools (`work_get`, `work_set_summary`, `ticket_link`, `ticket_create`, `pr_create`, `attachments_list`, `link_add`), served by `lasagna mcp` for that work.
+- `--settings <state>/claude-settings.json`: hooks that report the agent's status (`lasagna hook <event>`), a guard (`lasagna hook guard`), and a PostToolUse hook that reports each finished tool call so the docs it publishes are recorded; and permissions that allow every Lasagna tool, so Claude doesn't ask about them.
+
+**You approve tickets and PRs in Lasagna.** `ticket_create` and `pr_create` wait while the work pane shows what will happen under "Needs your OK" and the rail marks the work `?`; `y` approves, `n` declines, and no answer in ten minutes counts as no. This is Lasagna's own check, so it holds in every Claude permission mode, auto included. `gh pr create` typed by the agent is refused with a pointer to `pr_create`. Pending approvals live in the daemon's memory: restarting the daemon drops them, and the waiting tool call fails.
 
 **Edits stay out of your main checkouts.** When the agent edits a file in a repo's main checkout, the guard makes this work's worktree of that repo (on the work's branch, inside the work's folder) and refuses the edit with the path to use instead, so the agent edits there through its normal permissions. It does the same for git commands that change a checkout (`commit`, `push`, `checkout -b`, ...) run in a main checkout. Other shell commands that write files can't be caught this way, so the work's `CLAUDE.md` also tells the agent to work in its worktrees.
 
