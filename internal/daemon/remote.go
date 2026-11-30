@@ -96,7 +96,7 @@ func (s *Server) JoinMain(ctx context.Context, req api.JoinMain) (api.RemoteStat
 	defer resp.Body.Close()
 	if resp.StatusCode != http.StatusOK {
 		msg, _ := io.ReadAll(io.LimitReader(resp.Body, 1<<12))
-		return s.RemoteStatus(), fmt.Errorf("the main machine said no: %s", strings.TrimSpace(string(msg)))
+		return s.RemoteStatus(), &refusedJoin{strings.TrimSpace(string(msg))}
 	}
 	var joined api.NodeJoined
 	if err := json.NewDecoder(resp.Body).Decode(&joined); err != nil {
@@ -182,6 +182,11 @@ func (s *Server) setRemote(connected bool, err string) {
 	l.connected, l.err = connected, err
 	l.mu.Unlock()
 }
+
+// refusedJoin is the main's no to a join, with its reason.
+type refusedJoin struct{ reason string }
+
+func (e *refusedJoin) Error() string { return "the main machine said no: " + e.reason }
 
 // errRefused means the main no longer knows this node's token: it was
 // removed there, so retrying can't help.
@@ -307,6 +312,11 @@ func (s *Server) joinMainHandler(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	st, err := s.JoinMain(r.Context(), req)
+	var refused *refusedJoin
+	if errors.As(err, &refused) {
+		http.Error(w, err.Error(), http.StatusForbidden)
+		return
+	}
 	if err != nil {
 		http.Error(w, err.Error(), http.StatusBadGateway)
 		return
