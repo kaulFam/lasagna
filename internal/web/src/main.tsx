@@ -361,9 +361,10 @@ function WorkPane({ w, works, onPick, onResume, onDialog }: any) {
   const [summary, setSummary] = useState(w.summary);
   useEffect(() => { setEditing(false); setSummary(w.summary); }, [w.id, w.summary]);
   const id = enc(w.id);
-  // Another machine's work is only shown here, as it last said.
-  const remote = !!w.node;
-  const done = w.status === 'completed' || remote;
+  // Another machine's work, while that machine is offline, is only shown
+  // here, as it last said.
+  const ro = !!w.offline;
+  const done = w.status === 'completed' || ro;
   const save = async () => {
     try { await api('/works/' + id, { method: 'PATCH', body: { summary } }); setEditing(false); } catch (e) { fail(e); }
   };
@@ -398,7 +399,7 @@ function WorkPane({ w, works, onPick, onResume, onDialog }: any) {
         </div>
       )}
       <div class={'s-' + tone(w)}>{label(w)}</div>
-      {remote && <div class="muted small">On {w.node} · {w.offline ? 'offline, as it last said' : 'read-only, driving it from here comes next'}</div>}
+      {w.node && <div class="muted small">On {w.node}{ro ? ' · offline, as it last said' : ''}</div>}
       {w.error && <div class="s-needs small">{w.error}</div>}
 
       {(w.approvals || []).length > 0 && (
@@ -407,14 +408,14 @@ function WorkPane({ w, works, onPick, onResume, onDialog }: any) {
             <div class="approval" key={a.id}>
               <div>{a.summary}</div>
               {a.detail && <pre>{a.detail}</pre>}
-              {remote ? <div class="muted small">Answer it on {w.node} for now.</div>
+              {ro ? <div class="muted small">Answer it once {w.node} is back.</div>
                 : <div class="row"><button class="primary" onClick={() => decide(a.id, true)}>Approve</button><button class="danger" onClick={() => decide(a.id, false)}>Decline</button></div>}
             </div>
           ))}
         </section>
       )}
 
-      {!remote && <div class="actions">
+      {!ro && <div class="actions">
         {w.status === 'queued' && <button class="primary" onClick={() => api('/works/' + id + '/start', { method: 'POST' }).catch(fail)}>Start</button>}
         {w.status === 'ended' && <button class="primary" onClick={onResume}>Resume</button>}
         {!done && <button onClick={() => onDialog({ kind: 'link', w })}>Add link</button>}
@@ -443,7 +444,7 @@ function WorkPane({ w, works, onPick, onResume, onDialog }: any) {
           </li>
         ))}</ul>
       </Section>
-      <Section title="Attachments" show={!remote && (w.attachments || []).length > 0}>
+      <Section title="Attachments" show={!ro && (w.attachments || []).length > 0}>
         <div class="thumbs">{w.attachments?.map((a: any) => (
           <a key={a.n} href={'/works/' + id + '/attachments/' + a.n} target="_blank" rel="noopener" title={a.name}>
             <img src={'/works/' + id + '/attachments/' + a.n} alt={a.name} loading="lazy" />
@@ -482,6 +483,10 @@ function NewWork({ onClose, onMade }: any) {
   const [files, setFiles] = useState<File[]>([]);
   const [over, setOver] = useState(false);
   const [busy, setBusy] = useState(false);
+  // Which machine runs it: this one, or one joined to it.
+  const [nodes, setNodes] = useState<any[]>([]);
+  const [node, setNode] = useState('');
+  useEffect(() => { api('/nodes').then((n: any) => setNodes(n || [])).catch(() => {}); }, []);
   const add = (list: FileList | File[] | null) => {
     const imgs = [...(list || [])].filter((f) => f.type.startsWith('image/'));
     if (imgs.length) setFiles((cur) => [...cur, ...imgs]);
@@ -495,7 +500,7 @@ function NewWork({ onClose, onMade }: any) {
     try {
       ls.set('space', space.trim());
       // Made held so the images are there before the agent starts.
-      const w = await api('/works', { method: 'POST', body: { summary: summary.trim(), jira_space: space.trim() || undefined, hold: true } });
+      const w = await api('/works', { method: 'POST', body: { summary: summary.trim(), jira_space: space.trim() || undefined, hold: true, node: node || undefined } });
       for (const [i, f] of files.entries()) {
         const name = f.name && f.name !== 'image.png' ? f.name : `pasted-${i + 1}.${(f.type.split('/')[1] || 'png')}`;
         await api('/works/' + enc(w.id) + '/attachments?name=' + enc(name), { method: 'POST', raw: f });
@@ -512,6 +517,13 @@ function NewWork({ onClose, onMade }: any) {
           onKeyDown={(e: any) => { if (e.key === 'Enter' && (e.metaKey || e.ctrlKey)) make(e); }} />
         <label for="nw-space">Jira space <span class="muted small">(optional)</span></label>
         <input id="nw-space" value={space} onInput={(e: any) => setSpace(e.target.value.toUpperCase())} placeholder="e.g. B2B" autocapitalize="characters" />
+        {nodes.length > 0 && <Fragment>
+          <label for="nw-node">Run on</label>
+          <select id="nw-node" value={node} onChange={(e: any) => setNode(e.target.value)}>
+            <option value="">This machine</option>
+            {nodes.map((n: any) => <option key={n.id} value={n.name} disabled={!n.connected}>{n.name}{n.connected ? '' : ' (offline)'}</option>)}
+          </select>
+        </Fragment>}
         <div class={'drop' + (over ? ' over' : '')}
           onDragOver={(e: any) => { e.preventDefault(); setOver(true); }} onDragLeave={() => setOver(false)}
           onDrop={(e: any) => { e.preventDefault(); setOver(false); add(e.dataTransfer?.files); }}>
@@ -666,13 +678,13 @@ function Main({ onLogout }: { onLogout: () => void }) {
             </div>
             <History sel={old?.id} onPick={(x: Work) => { setOld(x); if (isPhone()) setTab('details'); }} />
           </Fragment>
-        ) : w && w.node ? (
+        ) : w && w.offline ? (
           <Fragment>
             <div class="term-head">
               <button class="ghost menu" onClick={() => setDrawer(true)} aria-label="Show works">☰</button>
               <span class="title grow">{w.summary || w.id}</span>
             </div>
-            <div style="position:relative;flex:1"><div class="term-empty"><p>On {w.node}: its terminal here is coming soon.</p></div></div>
+            <div style="position:relative;flex:1"><div class="term-empty"><p>{w.node} is offline: its terminal comes back when it reconnects.</p></div></div>
           </Fragment>
         ) : w ? (
           <Fragment>

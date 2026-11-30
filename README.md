@@ -34,7 +34,15 @@ Its daemon trades the code for a node token, keeps both in its `~/.lasagna/confi
 
 Inviting serves the main on its Tailscale address (as `lasagna web on` does) for the joins and connections; that alone doesn't turn the web UI on there. The main keeps only a hash of each node's token.
 
-**Its works on the main.** The main's rail and web UI list the second machine's works after its own, each marked `⇢ mini`, with their status kept live (the second machine sends its works when it connects and whenever they change). On the main they're named `mini:<id>`, so they never clash with its own. While the second machine is offline its works stay listed, greyed, as `○ offline`, as it last described them. For now they're read-only on the main: Enter on one shows its details (tickets, repos, PRs, docs) over the panes, and the web UI shows the same details with its terminal still to come. Driving them from the main, and starting new works there, come next. The second machine's own rail shows only its own works.
+**Its works on the main.** The main's rail and web UI list the second machine's works after its own, each marked `⇢ mini`, with their status kept live (the second machine sends its works when it connects and whenever they change). On the main they're named `mini:<id>`, so they never clash with its own. The second machine's own rail shows only its own works.
+
+**Start and drive them from the main.** Both machines need this version: run `lasagna update` on each.
+
+- **Start one there:** `n` on the main's rail has a `run on:` row (shown once a machine has joined). It picks this Mac unless you change it with ←/→; an offline machine is listed but can't be picked. The work is made on the second machine exactly as if you'd pressed `n` there: its folder, its agent and its tmux session all live there, pasted screenshots included. The web UI's New work has the same "Run on" choice, `lasagna work new ... --node mini` does it from a script, and an agent's `work_create` takes `node`.
+- **Drive one:** Enter or a click on its card opens it like a local work. The main makes a session of its own for it: its rail, the work pane, and in the middle `lasagna attach mini:<id>`, which streams the second machine's agent pane (what's on screen comes down, your keys go up, and the second machine sizes that pane to yours). The work pane works as usual: edit the summary, add images and links, remove links, answer approvals with y/n, and `x` to complete (the second machine checks for unsaved work). The web UI's terminal and input bar work the same way.
+- **When it drops:** the agent pane says `mini is offline, reconnecting…` and picks up again once the second machine is back. Closing or detaching on the main never stops the agent there. While it's offline its works stay listed, greyed, as `○ offline`, as it last described them, and Enter only shows those details.
+
+The second machine only does what's on its allow-list for the main: its works' API calls (read, create, start, resume, edit, links, images, approvals, complete, typing into the agent) and the terminal stream. It always runs Claude in works the main starts there; the main can't choose another command. A machine on an older version answers that it needs `lasagna update`.
 
 ## Install
 
@@ -206,7 +214,7 @@ Each work's Claude starts in its own folder, with:
 - **An API** (HTTP, plus a WebSocket for live events and for streaming a work's terminal) is what the UI and the CLI use, and what remote UIs and other agents will use.
 - **Claude Code hooks** report each agent's status to the daemon, and **`lasagna mcp`** serves the tools above. Both are passed per agent with `--settings` and `--mcp-config`.
 
-Next: the main's UI showing and driving a second machine's works (see Second machine), and a Mac app on the same API.
+Next: a Mac app on the same API, and updating joined machines from the main.
 
 For scripts and other agents, `lasagna work new|list|show|summary|link-ticket|attach|complete` drive the same API (`lasagna --help`).
 

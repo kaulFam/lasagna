@@ -177,8 +177,8 @@ func (s *Server) webRoutes(mux *http.ServeMux, guard func(http.HandlerFunc) http
 	mux.HandleFunc("POST /web/code", guard(func(w http.ResponseWriter, _ *http.Request) {
 		writeJSON(w, http.StatusOK, map[string]string{"code": s.LoginCode()})
 	}))
-	mux.HandleFunc("POST /works/{id}/send", guard(s.sendHandler))
-	mux.HandleFunc("POST /works/{id}/keys", guard(s.keysHandler))
+	mux.HandleFunc("POST /works/{id}/send", guard(s.remoteOr(answerRaw, s.sendHandler)))
+	mux.HandleFunc("POST /works/{id}/keys", guard(s.remoteOr(answerRaw, s.keysHandler)))
 	mux.HandleFunc("GET /works/{id}/screen", guard(s.screenHandler))
 }
 
@@ -316,6 +316,8 @@ type Screen struct {
 	Text []string `json:"lines"`
 	CX   int      `json:"cx"`
 	CY   int      `json:"cy"`
+	// Cursor says the program shows the cursor.
+	Cursor bool `json:"cursor"`
 	// Fitted says the window was resized to this browser's screen.
 	Fitted bool `json:"fitted"`
 }
@@ -332,17 +334,121 @@ type screenMsg struct {
 // screenInterval is how often the screen stream looks at the pane.
 const screenInterval = 120 * time.Millisecond
 
+// paneView is a work's agent pane as a stream of frames: what is on it,
+// and what is typed into it. A view can fit the work's window to its
+// viewer's screen and puts it back when done.
+type paneView struct {
+	s       *Server
+	session string
+	pane    string
+	mu      sync.Mutex
+	fitted  bool
+}
+
+func (s *Server) paneView(wk api.Work) (*paneView, error) {
+	pane, err := s.agentPane(wk)
+	if err != nil {
+		return nil, err
+	}
+	return &paneView{s: s, session: wk.Session, pane: pane}, nil
+}
+
+// input types what the viewer's terminal produced.
+func (v *paneView) input(data string) { _ = v.s.typeRaw(v.pane, data) }
+
+// fit resizes the work's window so its agent pane is cols by rows.
+func (v *paneView) fit(cols, rows int) {
+	if cols < 20 || rows < 5 {
+		return
+	}
+	// The window also holds the rail and the work pane, so it is made
+	// wider than the agent pane by their width.
+	geo, err := v.s.Tmux.Run("display-message", "-p", "-t", v.pane, "#{window_width} #{pane_width} #{window_height} #{pane_height}")
+	if err != nil {
+		return
+	}
+	f := strings.Fields(geo)
+	if len(f) != 4 {
+		return
+	}
+	ww, pw, wh, ph := atoi(f[0]), atoi(f[1]), atoi(f[2]), atoi(f[3])
+	v.mu.Lock()
+	v.fitted = true
+	v.mu.Unlock()
+	_, _ = v.s.Tmux.Run("resize-window", "-t", "="+v.session+":",
+		"-x", strconv.Itoa(cols+ww-pw), "-y", strconv.Itoa(rows+wh-ph))
+}
+
+// unfit hands the window's size back to the clients attached to it.
+func (v *paneView) unfit() {
+	v.mu.Lock()
+	defer v.mu.Unlock()
+	if !v.fitted {
+		return
+	}
+	v.fitted = false
+	// Back to following the most recent client, as the TUI expects.
+	_, _ = v.s.Tmux.Run("set-option", "-w", "-t", "="+v.session+":", "window-size", "latest")
+	_, _ = v.s.Tmux.Run("resize-window", "-A", "-t", "="+v.session+":")
+}
+
+// frame is what the pane shows now.
+func (v *paneView) frame() (Screen, error) {
+	f, err := v.s.capture(v.pane)
+	if err != nil {
+		return f, err
+	}
+	v.mu.Lock()
+	f.Fitted = v.fitted
+	v.mu.Unlock()
+	return f, nil
+}
+
+// frames sends each new frame to send until ctx ends or the pane goes,
+// which it reports as errPaneGone.
+func (v *paneView) frames(ctx context.Context, send func([]byte) error) error {
+	var last string
+	t := time.NewTicker(screenInterval)
+	defer t.Stop()
+	for {
+		frame, err := v.frame()
+		if err != nil {
+			return errPaneGone
+		}
+		b, _ := json.Marshal(frame)
+		if string(b) != last {
+			last = string(b)
+			if err := send(b); err != nil {
+				return err
+			}
+		}
+		select {
+		case <-ctx.Done():
+			return ctx.Err()
+		case <-t.C:
+		}
+	}
+}
+
+// errPaneGone means a work's agent pane closed: its agent ended.
+var errPaneGone = errors.New("the agent's pane is gone")
+
 // screenHandler streams the agent pane alone, not the whole window the TUI
 // shows it in, by reading the pane's contents and sending what the browser
 // types as keys. Reading beats attaching a client here: an attached client
-// gets the rail and the work pane too.
+// gets the rail and the work pane too. Another machine's work streams the
+// same way, from that machine.
 func (s *Server) screenHandler(w http.ResponseWriter, r *http.Request) {
+	if isRemote(r.PathValue("id")) {
+		s.remoteScreen(w, r)
+		return
+	}
 	wk, err := s.Store.Get(r.PathValue("id"))
 	if err != nil {
 		http.Error(w, "no such work", http.StatusNotFound)
 		return
 	}
-	pane, err := s.agentPane(wk)
+	v, err := s.paneView(wk)
 	if err != nil {
 		http.Error(w, err.Error(), http.StatusNotFound)
 		return
@@ -355,21 +461,7 @@ func (s *Server) screenHandler(w http.ResponseWriter, r *http.Request) {
 	c.SetReadLimit(1 << 20)
 	ctx, cancel := context.WithCancel(r.Context())
 	defer cancel()
-
-	var fitMu sync.Mutex
-	fitted := false
-	unfit := func() {
-		fitMu.Lock()
-		defer fitMu.Unlock()
-		if !fitted {
-			return
-		}
-		fitted = false
-		// Back to following the most recent client, as the TUI expects.
-		_, _ = s.Tmux.Run("set-option", "-w", "-t", "="+wk.Session+":", "window-size", "latest")
-		_, _ = s.Tmux.Run("resize-window", "-A", "-t", "="+wk.Session+":")
-	}
-	defer unfit()
+	defer v.unfit()
 
 	go func() {
 		defer cancel()
@@ -380,57 +472,17 @@ func (s *Server) screenHandler(w http.ResponseWriter, r *http.Request) {
 			}
 			switch m.T {
 			case "input":
-				_ = s.typeRaw(pane, m.Data)
+				v.input(m.Data)
 			case "fit":
-				if m.Cols < 20 || m.Rows < 5 {
-					continue
-				}
-				// The window also holds the rail and the work pane, so it
-				// is made wider than the agent pane by their width.
-				geo, err := s.Tmux.Run("display-message", "-p", "-t", pane, "#{window_width} #{pane_width} #{window_height} #{pane_height}")
-				if err != nil {
-					continue
-				}
-				f := strings.Fields(geo)
-				if len(f) != 4 {
-					continue
-				}
-				ww, pw, wh, ph := atoi(f[0]), atoi(f[1]), atoi(f[2]), atoi(f[3])
-				fitMu.Lock()
-				fitted = true
-				fitMu.Unlock()
-				_, _ = s.Tmux.Run("resize-window", "-t", "="+wk.Session+":",
-					"-x", strconv.Itoa(m.Cols+ww-pw), "-y", strconv.Itoa(m.Rows+wh-ph))
+				v.fit(m.Cols, m.Rows)
 			case "unfit":
-				unfit()
+				v.unfit()
 			}
 		}
 	}()
-
-	var last string
-	t := time.NewTicker(screenInterval)
-	defer t.Stop()
-	for {
-		frame, err := s.capture(pane)
-		if err != nil {
-			_ = c.Close(websocket.StatusNormalClosure, "the agent's pane is gone")
-			return
-		}
-		fitMu.Lock()
-		frame.Fitted = fitted
-		fitMu.Unlock()
-		b, _ := json.Marshal(frame)
-		if string(b) != last {
-			last = string(b)
-			if err := c.Write(ctx, websocket.MessageText, b); err != nil {
-				return
-			}
-		}
-		select {
-		case <-ctx.Done():
-			return
-		case <-t.C:
-		}
+	err = v.frames(ctx, func(b []byte) error { return c.Write(ctx, websocket.MessageText, b) })
+	if errors.Is(err, errPaneGone) {
+		_ = c.Close(websocket.StatusNormalClosure, errPaneGone.Error())
 	}
 }
 
@@ -438,12 +490,12 @@ func atoi(s string) int { n, _ := strconv.Atoi(s); return n }
 
 // capture reads a pane's size, cursor and lines with their colours.
 func (s *Server) capture(pane string) (Screen, error) {
-	geo, err := s.Tmux.Run("display-message", "-p", "-t", pane, "#{pane_width} #{pane_height} #{cursor_x} #{cursor_y}")
+	geo, err := s.Tmux.Run("display-message", "-p", "-t", pane, "#{pane_width} #{pane_height} #{cursor_x} #{cursor_y} #{cursor_flag}")
 	if err != nil {
 		return Screen{}, err
 	}
 	f := strings.Fields(geo)
-	if len(f) != 4 {
+	if len(f) != 5 {
 		return Screen{}, fmt.Errorf("unexpected pane geometry %q", geo)
 	}
 	text, err := s.Tmux.Run("capture-pane", "-p", "-e", "-t", pane)
@@ -451,7 +503,7 @@ func (s *Server) capture(pane string) (Screen, error) {
 		return Screen{}, err
 	}
 	lines := strings.Split(strings.TrimRight(text, "\n"), "\n")
-	return Screen{T: "screen", Cols: atoi(f[0]), Rows: atoi(f[1]), CX: atoi(f[2]), CY: atoi(f[3]), Text: lines}, nil
+	return Screen{T: "screen", Cols: atoi(f[0]), Rows: atoi(f[1]), CX: atoi(f[2]), CY: atoi(f[3]), Cursor: f[4] == "1", Text: lines}, nil
 }
 
 // typeRaw sends what a browser terminal produced (letters, Enter, escape

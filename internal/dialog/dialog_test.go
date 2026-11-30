@@ -157,3 +157,28 @@ func TestLongSummaryWraps(t *testing.T) {
 		}
 	}
 }
+
+// The new-work form asks which machine runs it only when others have
+// joined; this one is picked unless changed, and an offline one is skipped.
+func TestRunOnChoice(t *testing.T) {
+	f := dialog.NewWorkForm("")
+	if strings.Contains(ansi.Strip(f.WithRunOn(nil).View()), "run on") {
+		t.Fatal("run on shown with no joined machines")
+	}
+	f = f.WithRunOn([]api.Node{{Name: "away"}, {Name: "mini", Connected: true}})
+	if v := ansi.Strip(f.View()); !strings.Contains(v, "run on:") || !strings.Contains(v, "away (offline)") || f.RunOn() != "" {
+		t.Fatalf("default: %q\n%s", f.RunOn(), v)
+	}
+	key := func(k tea.KeyMsg) { f.Key(k) }
+	key(tea.KeyMsg{Type: tea.KeyTab})
+	key(tea.KeyMsg{Type: tea.KeyTab})
+	key(tea.KeyMsg{Type: tea.KeyRight})
+	if f.RunOn() != "mini" {
+		t.Fatalf("after right: %q", f.RunOn())
+	}
+	key(tea.KeyMsg{Type: tea.KeyRunes, Runes: []rune("x")})
+	key(tea.KeyMsg{Type: tea.KeyLeft})
+	if f.RunOn() != "" || f.Value(0) != "" {
+		t.Fatalf("after left: %q, summary %q", f.RunOn(), f.Value(0))
+	}
+}

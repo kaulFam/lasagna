@@ -248,7 +248,7 @@ func (s *Server) remoteOnce(ctx context.Context, r setup.Remote) error {
 		return fmt.Errorf("can't reach %s: %w", r.Main, err)
 	}
 	defer c.CloseNow()
-	c.SetReadLimit(16 << 20)
+	c.SetReadLimit(nodeReadLimit)
 	hello, _ := json.Marshal(s.nodeInfo(r.Name))
 	if err := wsjson.Write(ctx, c, api.NodeMsg{Type: "event", Method: "hello", Body: hello}); err != nil {
 		return err
@@ -257,6 +257,8 @@ func (s *Server) remoteOnce(ctx context.Context, r setup.Remote) error {
 	pctx, stop := context.WithCancel(ctx)
 	defer stop()
 	go s.pushWorks(pctx, c)
+	terms := newTerms(pctx, s, c)
+	defer terms.closeAll()
 	for {
 		var m api.NodeMsg
 		if err := wsjson.Read(ctx, c, &m); err != nil {
@@ -267,6 +269,15 @@ func (s *Server) remoteOnce(ctx context.Context, r setup.Remote) error {
 			return err
 		}
 		if m.Type != "req" {
+			continue
+		}
+		if strings.HasPrefix(m.Method, "term.") {
+			// In order, as they came: they are keystrokes.
+			res := api.NodeMsg{ID: m.ID, Type: "res"}
+			if err := terms.serve(m.Method, m.Body); err != nil {
+				res.Error = err.Error()
+			}
+			_ = wsjson.Write(ctx, c, res)
 			continue
 		}
 		go func(m api.NodeMsg) {
@@ -303,6 +314,12 @@ func (s *Server) serveMain(method string, body json.RawMessage, name string) (an
 			return nil, err
 		}
 		return s.Get(req.ID)
+	case "http":
+		var req api.NodeHTTP
+		if err := json.Unmarshal(body, &req); err != nil {
+			return nil, err
+		}
+		return s.serveForMain(req), nil
 	}
 	return nil, fmt.Errorf("unknown method %s", method)
 }

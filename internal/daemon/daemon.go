@@ -50,6 +50,10 @@ type Server struct {
 	// pane (tests, remote-only nodes).
 	RailCommand     string
 	WorkpaneCommand string
+	// AttachCommand is the shell command that streams another machine's
+	// work's agent pane into a pane here, given its id. Empty means this
+	// daemon doesn't show other machines' works in tmux.
+	AttachCommand string
 	// Version is the daemon's own version, compared with the latest
 	// release for the rail's update hint.
 	Version string
@@ -125,26 +129,27 @@ func (s *Server) routes(guard func(http.HandlerFunc) http.HandlerFunc) http.Hand
 	mux.HandleFunc("GET /works", guard(s.listHandler))
 	mux.HandleFunc("POST /works", guard(s.createHandler))
 	mux.HandleFunc("GET /works/{id}", guard(s.getHandler))
-	mux.HandleFunc("PATCH /works/{id}", guard(s.patchHandler))
+	mux.HandleFunc("PATCH /works/{id}", guard(s.remoteOr(answerWork, s.patchHandler)))
 	mux.HandleFunc("DELETE /works/{id}", guard(s.deleteHandler))
-	mux.HandleFunc("POST /works/{id}/complete", guard(s.completeHandler))
-	mux.HandleFunc("GET /works/{id}/unsaved", guard(s.unsavedHandler))
-	mux.HandleFunc("POST /works/{id}/repos", guard(s.addRepoHandler))
-	mux.HandleFunc("POST /works/{id}/tickets", guard(s.linkTicketHandler))
+	mux.HandleFunc("POST /works/{id}/complete", guard(s.remoteOr(answerWork, s.completeHandler)))
+	mux.HandleFunc("GET /works/{id}/unsaved", guard(s.remoteOr(answerRaw, s.unsavedHandler)))
+	mux.HandleFunc("POST /works/{id}/repos", guard(s.remoteOr(answerWork, s.addRepoHandler)))
+	mux.HandleFunc("POST /works/{id}/tickets", guard(s.remoteOr(answerWork, s.linkTicketHandler)))
 	mux.HandleFunc("POST /works/{id}/tickets/new", guard(s.newTicketHandler))
 	mux.HandleFunc("POST /works/{id}/prs", guard(s.openPRHandler))
-	mux.HandleFunc("GET /works/{id}/approvals", guard(s.approvalsHandler))
-	mux.HandleFunc("POST /approvals/{id}", guard(s.decideHandler))
+	mux.HandleFunc("GET /works/{id}/approvals", guard(s.remoteOr(answerApprovals, s.approvalsHandler)))
+	mux.HandleFunc("POST /approvals/{id}", guard(s.remoteOr(answerRaw, s.decideHandler)))
 	mux.HandleFunc("GET /repos", guard(s.reposHandler))
 	mux.HandleFunc("POST /guard", guard(s.guardHandler))
-	mux.HandleFunc("POST /works/{id}/start", guard(s.startHandler))
-	mux.HandleFunc("POST /works/{id}/resume", guard(s.resumeHandler))
-	mux.HandleFunc("POST /works/{id}/attachments", guard(s.attachmentHandler))
-	mux.HandleFunc("GET /works/{id}/attachments/{n}", guard(s.attachmentFileHandler))
-	mux.HandleFunc("POST /works/{id}/links", guard(s.addLinkHandler))
-	mux.HandleFunc("POST /works/{id}/linked-prs", guard(s.linkPRHandler))
-	mux.HandleFunc("DELETE /works/{id}/linked-prs", guard(s.unlinkPRHandler))
-	mux.HandleFunc("DELETE /works/{id}/links/{n}", guard(s.deleteLinkHandler))
+	mux.HandleFunc("POST /works/{id}/start", guard(s.remoteOr(answerWork, s.startHandler)))
+	mux.HandleFunc("POST /works/{id}/resume", guard(s.remoteOr(answerWork, s.resumeHandler)))
+	mux.HandleFunc("POST /works/{id}/attachments", guard(s.remoteOr(answerRaw, s.attachmentHandler)))
+	mux.HandleFunc("GET /works/{id}/attachments/{n}", guard(s.remoteOr(answerRaw, s.attachmentFileHandler)))
+	mux.HandleFunc("POST /works/{id}/links", guard(s.remoteOr(answerWork, s.addLinkHandler)))
+	mux.HandleFunc("POST /works/{id}/linked-prs", guard(s.remoteOr(answerWork, s.linkPRHandler)))
+	mux.HandleFunc("DELETE /works/{id}/linked-prs", guard(s.remoteOr(answerWork, s.unlinkPRHandler)))
+	mux.HandleFunc("DELETE /works/{id}/links/{n}", guard(s.remoteOr(answerWork, s.deleteLinkHandler)))
+	mux.HandleFunc("POST /works/{id}/mirror", guard(s.mirrorHandler))
 	mux.HandleFunc("POST /hooks", guard(s.hookHandler))
 	mux.HandleFunc("GET /events", guard(s.eventsHandler))
 	mux.HandleFunc("GET /works/{id}/attach", guard(s.attachHandler))
@@ -1210,6 +1215,10 @@ func (s *Server) createHandler(w http.ResponseWriter, r *http.Request) {
 	var req api.CreateWork
 	if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
 		http.Error(w, err.Error(), http.StatusBadRequest)
+		return
+	}
+	if req.Node != "" {
+		s.createRemote(w, r, req)
 		return
 	}
 	wk, err := s.CreateWork(req)

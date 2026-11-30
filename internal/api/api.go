@@ -217,6 +217,9 @@ type CreateWork struct {
 	// CopyAttachments names images of the parent work to copy into this
 	// one.
 	CopyAttachments []string `json:"copy_attachments,omitempty"`
+	// Node is the joined machine to run the work on, by name; empty means
+	// this one. Only the main machine takes it.
+	Node string `json:"node,omitempty"`
 }
 
 // Patch is the body of PATCH /works/{id}.
@@ -432,4 +435,42 @@ func NodeCount(nodes []Node) string {
 		}
 	}
 	return fmt.Sprintf("%d/%d", on, len(nodes))
+}
+
+// NodeHTTP is the body of the "http" request the main sends a node: one of
+// the node's own API calls about its works, made for the main's UI. The
+// node serves only an allow-list of them.
+type NodeHTTP struct {
+	Method      string `json:"method"`
+	Path        string `json:"path"`
+	Query       string `json:"query,omitempty"`
+	ContentType string `json:"content_type,omitempty"`
+	Body        []byte `json:"body,omitempty"`
+}
+
+// NodeHTTPRes is the node's answer to a NodeHTTP.
+type NodeHTTPRes struct {
+	Status      int    `json:"status"`
+	ContentType string `json:"content_type,omitempty"`
+	Body        []byte `json:"body,omitempty"`
+}
+
+// TermMsg is a request about a terminal stream on a node's connection:
+// term.open (ID is the node's work id), term.input (Data), term.fit (Cols,
+// Rows), term.unfit and term.close. The node sends the frames back as
+// "term.frame" events with Stream and Frame, and "term.end" with Reason.
+type TermMsg struct {
+	Stream string          `json:"stream"`
+	ID     string          `json:"id,omitempty"`
+	Data   string          `json:"data,omitempty"`
+	Cols   int             `json:"cols,omitempty"`
+	Rows   int             `json:"rows,omitempty"`
+	Frame  json.RawMessage `json:"frame,omitempty"`
+	Reason string          `json:"reason,omitempty"`
+}
+
+// Mirror is POST /works/{id}/mirror on the main: the local tmux session that
+// shows another machine's work beside the main's rail.
+type Mirror struct {
+	Session string `json:"session"`
 }

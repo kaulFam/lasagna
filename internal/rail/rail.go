@@ -60,10 +60,10 @@ func (m model) pop(height int, args ...string) {
 	Popup(m.exe, height, args...)
 }
 
-// elsewhere is what the rail says about a work on another machine, which
-// this one can only show for now.
-func elsewhere(w api.Work) string {
-	return "on " + w.Node + ", driving it from here comes next"
+// offline is what the rail says about a work on another machine that
+// isn't connected: it can only show what that machine last said.
+func offline(w api.Work) string {
+	return w.Node + " is offline: showing what it last said"
 }
 
 // tmuxHere talks to the server the rail's pane belongs to. TMUX stays set,
@@ -165,13 +165,13 @@ func (m model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 				m = m.show(w)
 			}
 		case "n":
-			Popup(m.exe, 20, "dialog", "new")
+			Popup(m.exe, 23, "dialog", "new")
 		case "a", "e", "l", "x":
 			w, ok := m.selected()
 			switch {
 			case !ok:
-			case w.Node != "":
-				m.err = elsewhere(w)
+			case w.Offline:
+				m.err = offline(w)
 			case msg.String() == "a":
 				m.pop(13, "dialog", "attach", w.ID)
 			case msg.String() == "e":
@@ -201,29 +201,37 @@ func (m model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 // queued (a queued work has no session yet) and restarting its agent when
 // it ended.
 func (m model) show(w api.Work) model {
-	if w.Node != "" {
-		// Another machine's work: its details, read-only, over the panes.
-		m.err = elsewhere(w)
+	if w.Offline {
+		// Another machine's work while it's away: its details as it last
+		// said, read-only, over the panes.
+		m.err = offline(w)
 		m.pop(30, "workpane", w.ID)
 		return m
 	}
 	open := m.open
 	if open == nil {
 		open = func(w api.Work) error {
+			c, err := client.Local()
+			if err != nil {
+				return err
+			}
 			if w.Status == api.StatusQueued || w.Status == api.StatusEnded {
-				c, err := client.Local()
-				if err == nil {
-					if w.Status == api.StatusEnded {
-						_, err = c.Resume(w.ID)
-					} else {
-						_, err = c.Start(w.ID)
-					}
+				if w.Status == api.StatusEnded {
+					_, err = c.Resume(w.ID)
+				} else {
+					_, err = c.Start(w.ID)
 				}
 				if err != nil {
 					return fmt.Errorf("starting %s: %w", w.ID, err)
 				}
 			}
-			return tmuxHere("switch-client", "-t", "="+w.Session).Run()
+			// Another machine's work shows in a session here that streams
+			// it, made on first use.
+			session, err := c.SessionFor(w)
+			if err != nil {
+				return err
+			}
+			return tmuxHere("switch-client", "-t", "="+session).Run()
 		}
 	}
 	if err := open(w); err != nil {
