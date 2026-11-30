@@ -188,7 +188,7 @@ func New(b Backend, workID string) *mcp.Server {
 		})
 
 	mcp.AddTool(s, &mcp.Tool{Name: "ticket_link",
-		Description: "Link an existing Jira ticket to this work. Lasagna checks Jira knows it."},
+		Description: "Link a Jira ticket to this work. Do it without being asked whenever you read a ticket to do this work, comment on it, transition or edit it. Linking one that's already linked does nothing. Lasagna checks Jira knows it."},
 		func(_ context.Context, _ *mcp.CallToolRequest, in keyIn) (*mcp.CallToolResult, any, error) {
 			w, err := b.LinkTicket(workID, in.Key)
 			if err != nil {
@@ -198,7 +198,7 @@ func New(b Backend, workID string) *mcp.Server {
 		})
 
 	mcp.AddTool(s, &mcp.Tool{Name: "link_add",
-		Description: "Record a doc for this work so it shows with the work: a page, doc or link made some other way, or one the work relies on. Artifacts and wiki pages you publish are recorded automatically; there is no need to add those."},
+		Description: "Record a doc for this work so it shows with the work. Do it without being asked whenever you read or write a Confluence page, Google doc or Claude artifact for this work, or rely on any other page. Docs you publish are usually recorded automatically, and adding one that's already there does nothing. Skip pages you only glanced at or that belong to other work."},
 		func(_ context.Context, _ *mcp.CallToolRequest, in linkIn) (*mcp.CallToolResult, any, error) {
 			w, err := b.AddLink(workID, api.AddLink{URL: in.URL, Title: in.Title, Kind: in.Kind, Source: api.SourceAgent})
 			if err != nil {
@@ -219,7 +219,7 @@ func New(b Backend, workID string) *mcp.Server {
 		})
 
 	mcp.AddTool(s, &mcp.Tool{Name: "pr_link",
-		Description: "Link an existing GitHub pull request (any repo) to this work by its address, so it shows under the work's PRs with its state, checks and review. PRs opened from this work's own branches are found without this."},
+		Description: "Link a GitHub pull request (any repo) to this work by its address, so it shows under the work's PRs with its state, checks and review. Do it without being asked whenever, for this work, you push to or sync a PR with main, resolve its conflicts, answer its review comments, change its title or description, or merge it. Linking one that's already linked does nothing; PRs from this work's own branches are found without it."},
 		func(_ context.Context, _ *mcp.CallToolRequest, in urlIn) (*mcp.CallToolResult, any, error) {
 			w, err := b.LinkPR(workID, in.URL)
 			if err != nil {

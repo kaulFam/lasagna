@@ -44,7 +44,7 @@ func TestClaudeStartsWithToolsSettingsAndWorkdir(t *testing.T) {
 		t.Fatalf("claude args = %q", args)
 	}
 	// The prompt is the one argument left, over several lines.
-	if prompt := strings.Join(args[len(want):], "\n"); !strings.HasPrefix(prompt, "B2B-1 speed up login") || !strings.HasSuffix(prompt, "and pr_link for an existing pull request.") {
+	if prompt := strings.Join(args[len(want):], "\n"); !strings.HasPrefix(prompt, "B2B-1 speed up login") || !strings.HasSuffix(prompt, "link_add a doc you read or write for it.") {
 		t.Fatalf("prompt = %q", prompt)
 	}
 

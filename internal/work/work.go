@@ -94,8 +94,7 @@ func ClaudeMD(w api.Work) string {
 	b.WriteString("- You can read every repo of the work dir. Edits never go to a repo's main checkout: the first time you edit one, Lasagna makes this work's worktree of that repo in this folder, on the work's branch, and tells you the path to edit instead. Run git (commit, push) inside those worktrees too.\n")
 	b.WriteString("- Tickets: `ticket_link` links an existing ticket; `ticket_create` creates one in a Jira space and links it. Keep the summary current with `work_set_summary` when the work becomes clearer.\n")
 	b.WriteString("- PRs: commit in the repo's worktree, then open one PR per repo with the `pr_create` tool (it pushes the work's branch), with the ticket key at the start of the title. `gh pr create` is blocked. Lasagna finds PRs by branch, so there is nothing to link.\n")
-	b.WriteString("- Docs: artifacts and wiki pages you publish for this work are recorded automatically; use `link_add` for anything else (a doc made some other way, or one the work relies on).\n")
-	b.WriteString("- Existing PRs: link one this work relies on or continues with `pr_link`; it shows with its state and checks. PRs from this work's branches are found without it.\n")
+	b.WriteString("- " + LinkRule + "\n")
 	b.WriteString("- Separate work: when the user asks to split off, queue or hand off something, call `work_create` with a clear summary and a self-contained handoff (what's known, files, links, open questions). It waits on their rail; don't start it unless they ask.\n")
 	b.WriteString("- `ticket_create` and `pr_create` wait while Lasagna asks the user in its work pane. That is expected; if the user declines, don't look for a way around it.\n")
 	return b.String()
@@ -128,8 +127,19 @@ func FirstPromptFrom(w api.Work, parentSummary string) string {
 		}
 		p += "\n\nScreenshots attached for this work: " + strings.Join(paths, ", ") + ". Read them first."
 	}
-	return p + "\n\nUse the lasagna tools (work_get) to see this work's tickets and repos. Artifacts and wiki pages you publish for this work are recorded automatically; use link_add for anything else, and pr_link for an existing pull request."
+	return p + "\n\nUse the lasagna tools (work_get) to see this work's tickets and repos. Keep the work's links complete without being asked: pr_link a PR you push to, sync, fix or merge for it, ticket_link a ticket you work from or change, link_add a doc you read or write for it."
 }
+
+// LinkRule is what the lead agent is told about keeping the work's links
+// complete. Lasagna also links what it can see for itself (PRs pushed to or
+// changed with gh, tickets changed with acli or the Jira tools, docs
+// published), but reads and other tools are the agent's to link.
+const LinkRule = "Keep this work's links complete without being asked. " +
+	"When, for this work, you push to or sync a PR with main, resolve its conflicts, answer its review comments, change its title or description, or merge it: `pr_link` it. " +
+	"When you read a ticket to do the work, comment on it, transition or edit it: `ticket_link` it. " +
+	"When you read or write a Confluence page, Google doc or Claude artifact for this work: `link_add` it. " +
+	"Skip anything already linked (`work_get` lists them; linking again is harmless), anything you only glanced at for reference, and anything that belongs to other work. " +
+	"PRs from this work's own branches are found without linking."
 
 // AttachedMessage is what is typed into a running agent when an image is
 // added to its work.
