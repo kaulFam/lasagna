@@ -18,6 +18,7 @@ type fake struct {
 	created []api.NewTicket
 	prs     []api.NewPR
 	spun    []api.CreateWork
+	do      string
 }
 
 func (f *fake) Create(req api.CreateWork) (api.Work, error) {
@@ -43,14 +44,17 @@ func (f *fake) Repos() ([]work.RepoRef, error) {
 	return []work.RepoRef{{Name: "tb", Path: "/code/tb"}}, nil
 }
 func (f *fake) SetSummary(_, s string) (api.Work, error) { f.w.Summary = s; return f.w, nil }
-func (f *fake) LinkTicket(_, key string) (api.Work, error) {
-	f.w.Tickets = append(f.w.Tickets, api.Ticket{Key: key, How: api.TicketLinked})
+func (f *fake) LinkTicket(_ string, req api.LinkTicket) (api.Work, error) {
+	f.w.Tickets = append(f.w.Tickets, api.Ticket{Key: req.Key, How: api.TicketLinked, Status: req.Status})
 	return f.w, nil
 }
-func (f *fake) CreateTicket(_ string, req api.NewTicket) (api.Work, error) {
+func (f *fake) CreateTicket(_ string, req api.NewTicket) (api.NewTicketResult, error) {
 	f.created = append(f.created, req)
+	if f.do != "" {
+		return api.NewTicketResult{Work: f.w, Do: f.do}, nil
+	}
 	f.w.Tickets = append(f.w.Tickets, api.Ticket{Key: "NEW-9", How: api.TicketCreated, Title: req.Summary})
-	return f.w, nil
+	return api.NewTicketResult{Work: f.w}, nil
 }
 
 func (f *fake) AddLink(_ string, req api.AddLink) (api.Work, error) {
@@ -127,13 +131,19 @@ func TestTools(t *testing.T) {
 	if f.w.Summary != "Fix login on Safari" {
 		t.Fatalf("summary = %q", f.w.Summary)
 	}
-	if out := call(t, cs, "ticket_link", map[string]any{"key": "B2B-2"}); !strings.Contains(out, "B2B-2") {
+	if out := call(t, cs, "ticket_link", map[string]any{"key": "B2B-2", "status": "In Progress"}); !strings.Contains(out, "B2B-2") || !strings.Contains(out, "In Progress") {
 		t.Fatalf("ticket_link = %s", out)
 	}
 	out := call(t, cs, "ticket_create", map[string]any{"space": "B2B", "summary": "Safari login", "description": "It hangs"})
 	if !strings.Contains(out, `"key": "NEW-9"`) || len(f.created) != 1 || f.created[0].Description != "It hangs" {
 		t.Fatalf("ticket_create = %s, created = %+v", out, f.created)
 	}
+	// Through the Atlassian connector, the approved call says what to do.
+	f.do = "Approved: create it now"
+	if out := call(t, cs, "ticket_create", map[string]any{"space": "B2B", "summary": "Two"}); out != f.do {
+		t.Fatalf("ticket_create via connector = %q", out)
+	}
+	f.do = ""
 	call(t, cs, "link_add", map[string]any{"url": "https://example.com/runbook", "title": "Runbook"})
 	if len(f.w.Links) != 1 || f.w.Links[0].Source != api.SourceAgent || f.w.Links[0].Title != "Runbook" {
 		t.Fatalf("links after link_add = %+v", f.w.Links)

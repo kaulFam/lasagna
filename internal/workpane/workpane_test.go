@@ -4,6 +4,7 @@ import (
 	"fmt"
 	"strings"
 	"testing"
+	"time"
 
 	tea "github.com/charmbracelet/bubbletea"
 	"github.com/charmbracelet/lipgloss"
@@ -282,5 +283,16 @@ func TestClickAndWheel(t *testing.T) {
 	click(rowOf("#9 "))
 	if got := m.(Model).cursor; got != 8 {
 		t.Fatalf("click on #9 in a scrolled pane: cursor %d, want 8", got)
+	}
+}
+
+// A status the agent reported says how old it is.
+func TestReportedTicketStatusShowsAge(t *testing.T) {
+	w := api.Work{ID: "w-1", Summary: "Speed up login",
+		Tickets: []api.Ticket{{Key: "B2B-1", Status: "In Progress", Checked: time.Now().Add(-2*time.Hour - time.Minute).Unix()}}}
+	var m tea.Model = Model{id: "w-1", width: 80}
+	m, _ = m.Update(eventMsg(api.Event{Type: "snapshot", Works: []api.Work{w}}))
+	if !strings.Contains(m.View(), "B2B-1 In Progress · 2h ago") {
+		t.Fatalf("no status age:\n%s", m.View())
 	}
 }

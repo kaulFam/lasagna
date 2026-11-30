@@ -22,8 +22,8 @@ type Backend interface {
 	Get(id string) (api.Work, error)
 	Repos() ([]work.RepoRef, error)
 	SetSummary(id, summary string) (api.Work, error)
-	LinkTicket(id, key string) (api.Work, error)
-	CreateTicket(id string, req api.NewTicket) (api.Work, error)
+	LinkTicket(id string, req api.LinkTicket) (api.Work, error)
+	CreateTicket(id string, req api.NewTicket) (api.NewTicketResult, error)
 	AddLink(id string, req api.AddLink) (api.Work, error)
 	LinkPR(id, url string) (api.Work, error)
 	Create(req api.CreateWork) (api.Work, error)
@@ -101,7 +101,10 @@ type summaryIn struct {
 }
 
 type keyIn struct {
-	Key string `json:"key" jsonschema:"an existing ticket key, such as B2B-3720"`
+	Key    string `json:"key" jsonschema:"an existing ticket key, such as B2B-3720"`
+	Title  string `json:"title,omitempty" jsonschema:"the ticket's title, as Jira has it now"`
+	Status string `json:"status,omitempty" jsonschema:"the ticket's status, as Jira has it now, such as In Progress"`
+	URL    string `json:"url,omitempty" jsonschema:"the ticket's web address"`
 }
 
 type createIn struct {
@@ -188,9 +191,9 @@ func New(b Backend, workID string) *mcp.Server {
 		})
 
 	mcp.AddTool(s, &mcp.Tool{Name: "ticket_link",
-		Description: "Link a Jira ticket to this work. Do it without being asked whenever you read a ticket to do this work, comment on it, transition or edit it. Linking one that's already linked does nothing. Lasagna checks Jira knows it."},
+		Description: "Link a Jira ticket to this work. Do it without being asked whenever you read a ticket to do this work, comment on it, transition or edit it, and pass its current title and status each time, so the user's view of it stays current. Calling it again for a ticket that's already linked updates those and adds nothing."},
 		func(_ context.Context, _ *mcp.CallToolRequest, in keyIn) (*mcp.CallToolResult, any, error) {
-			w, err := b.LinkTicket(workID, in.Key)
+			w, err := b.LinkTicket(workID, api.LinkTicket{Key: in.Key, Title: in.Title, Status: in.Status, URL: in.URL})
 			if err != nil {
 				return nil, nil, err
 			}
@@ -229,16 +232,20 @@ func New(b Backend, workID string) *mcp.Server {
 		})
 
 	mcp.AddTool(s, &mcp.Tool{Name: "ticket_create",
-		Description: "Create a Jira ticket in a space (project) and link it to this work. Lasagna asks the user first, in its work pane, and this call waits for the answer (up to ten minutes). If the user declines, don't try another way."},
+		Description: "Create a Jira ticket in a space (project) and link it to this work. Lasagna asks the user first, in its work pane, and this call waits for the answer (up to ten minutes). If the user declines, don't try another way. Ask through this tool even when you make tickets with other tools: those are blocked until the user approves here, and the answer then says what to do."},
 		func(_ context.Context, _ *mcp.CallToolRequest, in newTicketIn) (*mcp.CallToolResult, any, error) {
 			before, err := b.Get(workID)
 			if err != nil {
 				return nil, nil, err
 			}
-			w, err := b.CreateTicket(workID, api.NewTicket{Space: in.Space, Summary: in.Summary, Description: in.Description, Type: in.Type})
+			res, err := b.CreateTicket(workID, api.NewTicket{Space: in.Space, Summary: in.Summary, Description: in.Description, Type: in.Type})
 			if err != nil {
 				return nil, nil, err
 			}
+			if res.Do != "" {
+				return &mcp.CallToolResult{Content: []mcp.Content{&mcp.TextContent{Text: res.Do}}}, nil, nil
+			}
+			w := res.Work
 			known := map[string]bool{}
 			for _, t := range before.Tickets {
 				known[t.Key] = true

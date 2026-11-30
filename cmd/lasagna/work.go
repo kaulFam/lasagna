@@ -215,7 +215,7 @@ func runWork(args []string) error {
 		if len(pos) != 1 {
 			return errors.New("usage: lasagna work link-ticket <KEY> [--work ID]")
 		}
-		w, err := c.LinkTicket(id, pos[0])
+		w, err := c.LinkTicket(id, api.LinkTicket{Key: pos[0]})
 		if err != nil {
 			return err
 		}

@@ -154,9 +154,9 @@ func (c *Client) AddRepo(id, repo string) (api.Work, error) {
 }
 
 // LinkTicket links a ticket to the work.
-func (c *Client) LinkTicket(id, key string) (api.Work, error) {
+func (c *Client) LinkTicket(id string, req api.LinkTicket) (api.Work, error) {
 	var w api.Work
-	return w, c.do("POST", "/works/"+url.PathEscape(id)+"/tickets", api.LinkTicket{Key: key}, &w)
+	return w, c.do("POST", "/works/"+url.PathEscape(id)+"/tickets", req, &w)
 }
 
 // AddLink records a doc for a work.
@@ -291,10 +291,10 @@ func (c *Client) Attach(ctx context.Context, id string) (*websocket.Conn, error)
 }
 
 // CreateTicket creates a ticket in a Jira space and links it to the work.
-func (c *Client) CreateTicket(id string, req api.NewTicket) (api.Work, error) {
-	var w api.Work
-	err := c.do("POST", "/works/"+url.PathEscape(id)+"/tickets/new", req, &w)
-	return w, err
+func (c *Client) CreateTicket(id string, req api.NewTicket) (api.NewTicketResult, error) {
+	var res api.NewTicketResult
+	err := c.do("POST", "/works/"+url.PathEscape(id)+"/tickets/new", req, &res)
+	return res, err
 }
 
 // OpenPR asks to open a PR from the work's branch of a repo. It waits for

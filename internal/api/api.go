@@ -35,6 +35,10 @@ type Work struct {
 	// Handoff is what the parent work's agent passed on when it spun this
 	// work off.
 	Handoff string `json:"handoff,omitempty"`
+	// TicketSpace is the Jira space the user asked a new work's ticket to
+	// be made in, when the daemon can't make it itself (Jira through Claude's
+	// Atlassian connector): the agent makes it, and links it.
+	TicketSpace string `json:"ticket_space,omitempty"`
 	// Completed is when the work was completed (unix seconds), or 0.
 	Completed int64      `json:"completed,omitempty"`
 	Tickets   []Ticket   `json:"tickets"`
@@ -98,6 +102,10 @@ type Ticket struct {
 	Title  string `json:"title,omitempty"`
 	Status string `json:"status,omitempty"`
 	URL    string `json:"url,omitempty"`
+	// Checked is when the agent last reported the title and status (unix
+	// seconds). Zero means Lasagna reads them from Jira itself, through
+	// acli, and keeps them current.
+	Checked int64 `json:"checked,omitempty"`
 }
 
 // How a ticket came to be linked.
@@ -208,6 +216,19 @@ type AddRepo struct {
 // LinkTicket is the body of POST /works/{id}/tickets.
 type LinkTicket struct {
 	Key string `json:"key"`
+	// Title, Status and URL are what the agent read with its own Jira
+	// tools. Without acli, Lasagna keeps them as given.
+	Title  string `json:"title,omitempty"`
+	Status string `json:"status,omitempty"`
+	URL    string `json:"url,omitempty"`
+}
+
+// NewTicketResult answers a request to create a ticket. With acli, the
+// daemon made it and Work lists it. Through Claude's Atlassian connector,
+// the agent makes it: Do says how, once the user approved.
+type NewTicketResult struct {
+	Work Work   `json:"work"`
+	Do   string `json:"do,omitempty"`
 }
 
 // Event is one message on GET /events. The first message is a snapshot.

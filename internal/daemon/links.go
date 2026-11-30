@@ -57,7 +57,7 @@ func (s *Server) AddLink(id string, req api.AddLink) (api.Work, error) {
 		return s.LinkPR(id, raw)
 	}
 	if key, ok := doclinks.JiraKey(raw); ok {
-		return s.LinkTicket(id, key)
+		return s.LinkTicket(id, api.LinkTicket{Key: key})
 	}
 	kind := strings.TrimSpace(req.Kind)
 	switch kind {
@@ -191,7 +191,7 @@ func (s *Server) captureTouches(h api.Hook) {
 		case t.Ticket != "":
 			if !s.hasTicket(h.Work, t.Ticket) {
 				// Linking reads the ticket from Jira, which takes a moment.
-				go func(key string) { _, _ = s.LinkTicket(h.Work, key) }(t.Ticket)
+				go func(key string) { _, _ = s.LinkTicket(h.Work, api.LinkTicket{Key: key}) }(t.Ticket)
 			}
 		case !t.NeedsLookup():
 			if _, err := s.linkTouchedPR(h.Work, t.URL()); err != nil {

@@ -11,6 +11,7 @@ import (
 	"runtime"
 	"sort"
 	"strings"
+	"time"
 
 	tea "github.com/charmbracelet/bubbletea"
 	"github.com/charmbracelet/lipgloss"
@@ -538,6 +539,10 @@ func (m Model) render() rendered {
 			status = "?"
 		}
 		text := t.Key + " " + status
+		if t.Checked != 0 {
+			// The agent reported this status; say how old it is.
+			text += " · " + ago(time.Since(time.Unix(t.Checked, 0)))
+		}
 		if t.Title != "" {
 			text += " · " + t.Title
 		}
@@ -792,4 +797,18 @@ func prText(repo string, p api.PR) string {
 		return head + " …" + title
 	}
 	return head + review + title
+}
+
+// ago says how long ago something was, roughly: "just now", "5m ago",
+// "2h ago", "3d ago".
+func ago(d time.Duration) string {
+	switch {
+	case d < time.Minute:
+		return "just now"
+	case d < time.Hour:
+		return fmt.Sprintf("%dm ago", int(d.Minutes()))
+	case d < 48*time.Hour:
+		return fmt.Sprintf("%dh ago", int(d.Hours()))
+	}
+	return fmt.Sprintf("%dd ago", int(d.Hours()/24))
 }
