@@ -1359,8 +1359,13 @@ func (s *Server) hookHandler(w http.ResponseWriter, r *http.Request) {
 
 // broadcast sends ev to every subscriber; the caller holds s.mu. A
 // subscriber that has fallen behind loses the event rather than blocking.
+// Chat and prompt events go only to the subscribers that asked for them.
 func (s *Server) broadcast(ev api.Event) {
-	for ch := range s.subs {
+	subs := s.subs
+	if chatEvent(ev.Type) {
+		subs = s.chatSubsLocked()
+	}
+	for ch := range subs {
 		select {
 		case ch <- ev:
 		default:
@@ -1376,18 +1381,9 @@ func (s *Server) eventsHandler(w http.ResponseWriter, r *http.Request) {
 	defer c.CloseNow()
 	ctx := c.CloseRead(r.Context())
 
-	ch := make(chan api.Event, 64)
-	s.mu.Lock()
-	if s.subs == nil {
-		s.subs = map[chan api.Event]struct{}{}
-	}
-	s.subs[ch] = struct{}{}
-	s.mu.Unlock()
-	defer func() {
-		s.mu.Lock()
-		delete(s.subs, ch)
-		s.mu.Unlock()
-	}()
+	// ?chat=1 asks for works' chat and prompt events too (the Mac app).
+	ch, chats, cancel := s.subscribe(r.URL.Query().Get("chat") == "1")
+	defer cancel()
 
 	works, err := s.AllWorks()
 	if err != nil {
@@ -1401,6 +1397,10 @@ func (s *Server) eventsHandler(w http.ResponseWriter, r *http.Request) {
 		case <-ctx.Done():
 			return
 		case ev := <-ch:
+			if err := wsjson.Write(ctx, c, ev); err != nil {
+				return
+			}
+		case ev := <-chats:
 			if err := wsjson.Write(ctx, c, ev); err != nil {
 				return
 			}

@@ -256,7 +256,11 @@ func (s *Server) remoteOnce(ctx context.Context, r setup.Remote) error {
 	s.setRemote(true, "")
 	pctx, stop := context.WithCancel(ctx)
 	defer stop()
-	go s.pushWorks(pctx, c)
+	// The main asks for its works' chat with "events.chat"; a main that
+	// never asks never gets it.
+	chatOn := make(chan struct{})
+	var chatOnce sync.Once
+	go s.pushWorks(pctx, c, chatOn)
 	go s.watchLogins(pctx, c)
 	terms := newTerms(pctx, s, c)
 	defer terms.closeAll()
@@ -270,6 +274,11 @@ func (s *Server) remoteOnce(ctx context.Context, r setup.Remote) error {
 			return err
 		}
 		if m.Type != "req" {
+			continue
+		}
+		if m.Method == "events.chat" {
+			chatOnce.Do(func() { close(chatOn) })
+			_ = wsjson.Write(ctx, c, api.NodeMsg{ID: m.ID, Type: "res"})
 			continue
 		}
 		if strings.HasPrefix(m.Method, "term.") {
