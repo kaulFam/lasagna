@@ -43,9 +43,17 @@ lasagna
 3. **Offers fixes.** In a terminal it offers to run the ones it can (`claude auth login`, `gh auth login`, `mise trust`) and checks again. The rest are printed with the exact command, for example `git-crypt unlock <key file>`.
 4. **Writes the config.** The work dir and its repos go in `~/.lasagna/config.yaml` (`~/.lasagna-spike` while this is a spike).
 
-A bare `lasagna` on a machine with no config runs setup first, in the current folder. Then it opens the UI. `n` opens a popup for a summary and an optional Jira space: keys in the summary are linked, and with none a ticket is created in the space. The daemon makes the work's folder, pre-trusts it for Claude, starts the lead agent there and switches you to it. The agent adds repos as it needs them (`lasagna work add-repo <repo>`).
+A bare `lasagna` on a machine with no config runs setup first, in the current folder. Then it opens the UI. `n` opens a popup for a summary and an optional Jira space: keys in the summary are linked, and with none a ticket is created in the space. The daemon makes the work's folder, pre-trusts it for Claude, starts the lead agent there and switches you to it. You don't run any other commands.
 
-**Status without a plugin.** The daemon starts Claude with `--settings <state>/claude-settings.json`. That file adds hooks that run `lasagna hook <event>`. They are loaded on top of your own settings for that one process, so other Claude sessions are untouched.
+**What the agent gets, without a plugin.** The daemon starts each lead agent with three flags, for that one process, so your own settings and other Claude sessions are untouched:
+
+- `--add-dir <work dir>`: it can read every repo, and the work dir's own `CLAUDE.md` is loaded.
+- `--mcp-config <state>/mcp/<work>.json`: Lasagna's tools (`work_get`, `work_set_summary`, `ticket_link`, `ticket_create`, `attachments_list`), served by `lasagna mcp` for that work.
+- `--settings <state>/claude-settings.json`: hooks that report the agent's status (`lasagna hook <event>`) and a guard (`lasagna hook guard`); and permissions that allow the reading tools, `work_set_summary` and `ticket_link`, and ask you before `ticket_create` or `gh pr create`.
+
+**Edits stay out of your main checkouts.** When the agent edits a file in a repo's main checkout, the guard makes this work's worktree of that repo (on the work's branch, inside the work's folder) and refuses the edit with the path to use instead, so the agent edits there through its normal permissions. It does the same for git commands that change a checkout (`commit`, `push`, `checkout -b`, ...) run in a main checkout. Other shell commands that write files can't be caught this way, so the work's `CLAUDE.md` also tells the agent to work in its worktrees.
+
+**For scripts and other agents.** `lasagna work new|list|show|summary|link-ticket|attach|end` drive the same API from the command line. You don't need them in the UI.
 
 ## Later
 

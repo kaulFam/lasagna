@@ -1,0 +1,172 @@
+// Package mcpserver is `lasagna mcp`: the tools a work's lead agent uses to
+// see and grow its work. It runs over stdio, one per agent, and talks to the
+// node daemon for the work named in $LASAGNA_WORK.
+package mcpserver
+
+import (
+	"context"
+	"encoding/json"
+	"errors"
+	"os"
+	"path/filepath"
+
+	"github.com/modelcontextprotocol/go-sdk/mcp"
+
+	"github.com/vaibhavkaul/lasagna/internal/api"
+	"github.com/vaibhavkaul/lasagna/internal/client"
+	"github.com/vaibhavkaul/lasagna/internal/work"
+)
+
+// Backend is the part of the daemon's API the tools use.
+type Backend interface {
+	Get(id string) (api.Work, error)
+	Repos() ([]work.RepoRef, error)
+	SetSummary(id, summary string) (api.Work, error)
+	LinkTicket(id, key string) (api.Work, error)
+	CreateTicket(id string, req api.NewTicket) (api.Work, error)
+}
+
+// View is what work_get returns: the work, with paths made absolute, and the
+// work dir's repos the agent can read and edit.
+type View struct {
+	ID           string          `json:"id"`
+	Summary      string          `json:"summary"`
+	Folder       string          `json:"folder"`
+	Tickets      []api.Ticket    `json:"tickets"`
+	Repos        []api.WorkRepo  `json:"repos"`
+	Attachments  []AttachmentRef `json:"attachments"`
+	WorkdirRepos []work.RepoRef  `json:"workdir_repos"`
+	Note         string          `json:"note"`
+}
+
+// AttachmentRef is one image, with the absolute path to read it from.
+type AttachmentRef struct {
+	Name string `json:"name"`
+	Path string `json:"path"`
+}
+
+func view(w api.Work, repos []work.RepoRef) View {
+	v := View{ID: w.ID, Summary: w.Summary, Folder: w.Folder, Tickets: w.Tickets, Repos: w.Repos, WorkdirRepos: repos,
+		Note: "Each repo in `repos` is this work's worktree, on its branch: edit and run git there. The `workdir_repos` are the main checkouts: read them freely; the first edit to one makes its worktree here."}
+	for _, a := range w.Attachments {
+		v.Attachments = append(v.Attachments, AttachmentRef{Name: a.Name, Path: filepath.Join(w.Folder, a.Path)})
+	}
+	if v.Tickets == nil {
+		v.Tickets = []api.Ticket{}
+	}
+	if v.Repos == nil {
+		v.Repos = []api.WorkRepo{}
+	}
+	if v.Attachments == nil {
+		v.Attachments = []AttachmentRef{}
+	}
+	return v
+}
+
+func result(v any) (*mcp.CallToolResult, any, error) {
+	b, err := json.MarshalIndent(v, "", "  ")
+	if err != nil {
+		return nil, nil, err
+	}
+	return &mcp.CallToolResult{Content: []mcp.Content{&mcp.TextContent{Text: string(b)}}}, nil, nil
+}
+
+type empty struct{}
+
+type summaryIn struct {
+	Summary string `json:"summary" jsonschema:"the new one-line summary of the work"`
+}
+
+type keyIn struct {
+	Key string `json:"key" jsonschema:"an existing ticket key, such as B2B-3720"`
+}
+
+type newTicketIn struct {
+	Space       string `json:"space" jsonschema:"the Jira space (project) key to create the ticket in, such as B2B"`
+	Summary     string `json:"summary" jsonschema:"the ticket's title"`
+	Description string `json:"description,omitempty" jsonschema:"the ticket's description, plain text"`
+	Type        string `json:"type,omitempty" jsonschema:"the issue type, such as Story or Task; empty uses the work dir's default"`
+}
+
+// New builds the server for one work.
+func New(b Backend, workID string) *mcp.Server {
+	s := mcp.NewServer(&mcp.Implementation{Name: "lasagna", Version: "0.1"}, nil)
+	readOnly := &mcp.ToolAnnotations{ReadOnlyHint: true}
+
+	mcp.AddTool(s, &mcp.Tool{Name: "work_get", Annotations: readOnly,
+		Description: "This piece of work: its summary, linked tickets (with Jira status), the repos it touches (worktree path, branch, PRs with CI and review state), the screenshots attached to it, and the work dir's repos."},
+		func(_ context.Context, _ *mcp.CallToolRequest, _ empty) (*mcp.CallToolResult, any, error) {
+			w, err := b.Get(workID)
+			if err != nil {
+				return nil, nil, err
+			}
+			repos, err := b.Repos()
+			if err != nil {
+				return nil, nil, err
+			}
+			return result(view(w, repos))
+		})
+
+	mcp.AddTool(s, &mcp.Tool{Name: "attachments_list", Annotations: readOnly,
+		Description: "The screenshots attached to this work, with absolute paths to read them from."},
+		func(_ context.Context, _ *mcp.CallToolRequest, _ empty) (*mcp.CallToolResult, any, error) {
+			w, err := b.Get(workID)
+			if err != nil {
+				return nil, nil, err
+			}
+			return result(view(w, nil).Attachments)
+		})
+
+	mcp.AddTool(s, &mcp.Tool{Name: "work_set_summary",
+		Description: "Replace this work's one-line summary, for when the work has become clearer. Existing branches keep their names."},
+		func(_ context.Context, _ *mcp.CallToolRequest, in summaryIn) (*mcp.CallToolResult, any, error) {
+			w, err := b.SetSummary(workID, in.Summary)
+			if err != nil {
+				return nil, nil, err
+			}
+			return result(map[string]string{"summary": w.Summary})
+		})
+
+	mcp.AddTool(s, &mcp.Tool{Name: "ticket_link",
+		Description: "Link an existing Jira ticket to this work. Lasagna checks Jira knows it."},
+		func(_ context.Context, _ *mcp.CallToolRequest, in keyIn) (*mcp.CallToolResult, any, error) {
+			w, err := b.LinkTicket(workID, in.Key)
+			if err != nil {
+				return nil, nil, err
+			}
+			return result(w.Tickets)
+		})
+
+	mcp.AddTool(s, &mcp.Tool{Name: "ticket_create",
+		Description: "Create a Jira ticket in a space (project) and link it to this work. The user is asked first."},
+		func(_ context.Context, _ *mcp.CallToolRequest, in newTicketIn) (*mcp.CallToolResult, any, error) {
+			before, err := b.Get(workID)
+			if err != nil {
+				return nil, nil, err
+			}
+			w, err := b.CreateTicket(workID, api.NewTicket{Space: in.Space, Summary: in.Summary, Description: in.Description, Type: in.Type})
+			if err != nil {
+				return nil, nil, err
+			}
+			known := map[string]bool{}
+			for _, t := range before.Tickets {
+				known[t.Key] = true
+			}
+			for _, t := range w.Tickets {
+				if !known[t.Key] {
+					return result(t)
+				}
+			}
+			return result(w.Tickets)
+		})
+	return s
+}
+
+// Run is `lasagna mcp`: serve the tools on stdin/stdout.
+func Run(ctx context.Context) error {
+	workID, socket := os.Getenv("LASAGNA_WORK"), os.Getenv("LASAGNA_HOOK_SOCKET")
+	if workID == "" || socket == "" {
+		return errors.New("lasagna mcp runs inside a work: LASAGNA_WORK and LASAGNA_HOOK_SOCKET are not set")
+	}
+	return New(client.Socket(socket), workID).Run(ctx, &mcp.StdioTransport{})
+}

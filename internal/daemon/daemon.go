@@ -92,6 +92,9 @@ func (s *Server) routes(guard func(http.HandlerFunc) http.HandlerFunc) http.Hand
 	mux.HandleFunc("DELETE /works/{id}", guard(s.deleteHandler))
 	mux.HandleFunc("POST /works/{id}/repos", guard(s.addRepoHandler))
 	mux.HandleFunc("POST /works/{id}/tickets", guard(s.linkTicketHandler))
+	mux.HandleFunc("POST /works/{id}/tickets/new", guard(s.newTicketHandler))
+	mux.HandleFunc("GET /repos", guard(s.reposHandler))
+	mux.HandleFunc("POST /guard", guard(s.guardHandler))
 	mux.HandleFunc("POST /works/{id}/start", guard(s.startHandler))
 	mux.HandleFunc("POST /works/{id}/attachments", guard(s.attachmentHandler))
 	mux.HandleFunc("GET /works/{id}/attachments/{n}", guard(s.attachmentFileHandler))
@@ -181,7 +184,7 @@ func (s *Server) Create(req api.CreateWork) (api.Work, error) {
 		if issueType == "" {
 			issueType = "Task"
 		}
-		t, err := links.CreateTicket(space, issueType, summary)
+		t, err := links.CreateTicket(space, issueType, summary, "")
 		if err != nil {
 			return api.Work{}, err
 		}
@@ -222,7 +225,7 @@ func (s *Server) Create(req api.CreateWork) (api.Work, error) {
 	if w, err = s.Store.Get(id); err != nil {
 		return api.Work{}, err
 	}
-	if err := work.WriteClaudeMD(w, repoRefs(cfg), cfg.Workdir); err != nil {
+	if err := work.WriteClaudeMD(w); err != nil {
 		return api.Work{}, err
 	}
 	if req.Hold {
@@ -379,13 +382,19 @@ func repoRefs(cfg setup.Config) []work.RepoRef {
 // start opens the work's tmux session with the lead agent, then the rail
 // and work panes beside it. Claude is given prompt as its first message.
 func (s *Server) start(w api.Work, command, prompt string) error {
+	var env []string
 	if isClaude(command) {
-		if s.HookSocket != "" {
-			settings, err := s.claudeSettings()
-			if err != nil {
-				return err
-			}
-			command += " --settings " + tmux.Quote(settings)
+		workdir := s.config().Workdir
+		flags, err := s.claudeFlags(w, workdir)
+		if err != nil {
+			return err
+		}
+		if flags != "" {
+			command += " " + flags
+		}
+		if workdir != "" {
+			// Load the work dir's own CLAUDE.md, which --add-dir alone skips.
+			env = append(env, "CLAUDE_CODE_ADDITIONAL_DIRECTORIES_CLAUDE_MD=1")
 		}
 		if strings.TrimSpace(prompt) != "" {
 			// A positional prompt starts the interactive session with it as
@@ -404,7 +413,7 @@ func (s *Server) start(w api.Work, command, prompt string) error {
 			return fmt.Errorf("pre-trusting %s for Claude: %w", w.Folder, err)
 		}
 	}
-	env := []string{"LASAGNA_WORK=" + w.ID}
+	env = append(env, "LASAGNA_WORK="+w.ID)
 	if s.HookSocket != "" {
 		env = append(env, "LASAGNA_HOOK_SOCKET="+s.HookSocket)
 	}
@@ -461,36 +470,6 @@ func (s *Server) start(w api.Work, command, prompt string) error {
 		}
 	}
 	return nil
-}
-
-// claudeSettings writes the settings file every lead agent is given with
-// --settings: hooks that report status to this daemon. It is loaded on top
-// of the user's own settings and changes nothing of theirs.
-func (s *Server) claudeSettings() (string, error) {
-	path := filepath.Join(s.StateDir, "claude-settings.json")
-	hook := func(event string) []map[string]any {
-		entry := map[string]any{"hooks": []map[string]any{{
-			"type":    "command",
-			"command": tmux.Quote(s.Exe) + " hook " + event,
-			"timeout": 5,
-		}}}
-		if event == "PreToolUse" {
-			entry["matcher"] = "*"
-		}
-		return []map[string]any{entry}
-	}
-	hooks := map[string]any{}
-	for _, ev := range []string{"SessionStart", "UserPromptSubmit", "PreToolUse", "Notification", "Stop", "SessionEnd"} {
-		hooks[ev] = hook(ev)
-	}
-	b, err := json.MarshalIndent(map[string]any{"hooks": hooks}, "", "  ")
-	if err != nil {
-		return "", err
-	}
-	if err := os.MkdirAll(s.StateDir, 0o700); err != nil {
-		return "", err
-	}
-	return path, os.WriteFile(path, b, 0o600)
 }
 
 // Get returns one work.
@@ -582,8 +561,7 @@ func (s *Server) changed(id string) (api.Work, error) {
 	if err != nil {
 		return api.Work{}, err
 	}
-	cfg := s.config()
-	if err := work.WriteClaudeMD(w, repoRefs(cfg), cfg.Workdir); err != nil {
+	if err := work.WriteClaudeMD(w); err != nil {
 		return api.Work{}, err
 	}
 	s.publish("updated", w)

@@ -239,7 +239,7 @@ func TestAddRepoAndSummary(t *testing.T) {
 		t.Fatal(err)
 	}
 	md, _ := os.ReadFile(filepath.Join(w.Folder, "CLAUDE.md"))
-	for _, want := range []string{"Speed up login and signup", "`tb/`", "B2B-1-speed-up-login"} {
+	for _, want := range []string{"Speed up login and signup", "work_get"} {
 		if !strings.Contains(string(md), want) {
 			t.Fatalf("CLAUDE.md lacks %q:\n%s", want, md)
 		}

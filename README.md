@@ -15,14 +15,14 @@ Status: early. One machine works end to end; several machines and the Mac app ar
 
 ## Using it
 
-```sh
-lasagna work new "B2B-3720 speed up the login"     # links B2B-3720
-lasagna work new "Rotate the keys" --jira PLAT      # creates a ticket in PLAT
-lasagna work add-repo tts-business                  # the agent does this itself
-lasagna work show
-```
+Run `lasagna` in your work dir. In the UI:
 
-In the UI, `n` starts a work (a summary, and an optional Jira space), `e` edits the summary, Enter switches works, and in the right pane `o` opens a ticket or PR.
+- `n` starts a piece of work: type what you want done (put a ticket key in it to link that ticket, or pick a Jira space to create one) and paste screenshots with Ctrl+V.
+- `e` edits the summary, `a` adds screenshots, Enter switches works, and in the right pane `o` opens a ticket, PR or image.
+
+The lead agent can read every repo in your work dir. It knows it is in a Lasagna work and has Lasagna's tools: it sees the work's tickets, repos, PRs and screenshots, keeps the summary current, links or creates tickets, and opens PRs with `gh`. Creating a ticket or opening a PR asks you first. Its edits never touch your main checkouts: the first edit to a repo makes this work's worktree and branch, which then show up in the right pane.
+
+For scripts and other agents, `lasagna work ...` does the same from the command line (`lasagna --help`).
 
 ## Install
 

@@ -37,10 +37,6 @@ func TestNewWorkWithImagesFirstPrompt(t *testing.T) {
 	if _, err := os.Stat(saved); err != nil {
 		t.Fatalf("image not saved: %v", err)
 	}
-	md, _ := os.ReadFile(filepath.Join(w.Folder, "CLAUDE.md"))
-	if !strings.Contains(string(md), "`attachments/1-my-shot.png`") {
-		t.Fatalf("CLAUDE.md does not list the image:\n%s", md)
-	}
 	argsFile := filepath.Join(stateDir[c.Base], "claude-args")
 	var args []byte
 	for i := 0; i < 50; i++ {

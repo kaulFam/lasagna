@@ -91,27 +91,24 @@ func TestPreTrustNewFile(t *testing.T) {
 }
 
 func TestClaudeMD(t *testing.T) {
-	w := api.Work{ID: "w-1", Summary: "Fix login",
-		Tickets: []api.Ticket{{Key: "B2B-1", Title: "Login is slow"}},
-		Repos:   []api.WorkRepo{{Name: "tb", Path: "/code/tb", Branch: "B2B-1-fix-login"}}}
-	md := ClaudeMD(w, []RepoRef{{Name: "tb", Path: "/code/tb"}, {Name: "as", Path: "/code/as"}}, "Use acli for Jira.")
-	for _, want := range []string{"Fix login", "B2B-1: Login is slow", "`tb/`", "B2B-1-fix-login", "- as: /code/as", "lasagna work add-repo", "lasagna work link-ticket", "Use acli for Jira."} {
+	md := ClaudeMD(api.Work{ID: "w-1", Summary: "Fix login"})
+	for _, want := range []string{"Lasagna work w-1", "Fix login", "`work_get`", "`ticket_create`", "`ticket_link`", "`work_set_summary`", "gh pr create", "asks the user first"} {
 		if !strings.Contains(md, want) {
 			t.Fatalf("CLAUDE.md lacks %q:\n%s", want, md)
 		}
 	}
+	if strings.Contains(md, "lasagna work ") {
+		t.Fatalf("CLAUDE.md still tells the agent to run lasagna work commands:\n%s", md)
+	}
 }
 
-func TestAttachmentsInClaudeMDAndFirstPrompt(t *testing.T) {
+func TestAttachmentsInFirstPrompt(t *testing.T) {
 	w := api.Work{ID: "w-1", Summary: "Login is cut off"}
-	if got := FirstPrompt(w); got != "Login is cut off" {
+	if got := FirstPrompt(w); got != "Login is cut off\n\nUse the lasagna tools (work_get) to see this work's tickets and repos." {
 		t.Fatalf("FirstPrompt without images = %q", got)
 	}
 	w.Attachments = []api.Attachment{{N: 1, Path: "attachments/1-shot.png"}, {N: 2, Path: "attachments/2-more.png"}}
 	if got := FirstPrompt(w); !strings.Contains(got, "Screenshots attached for this work: attachments/1-shot.png, attachments/2-more.png. Read them first.") {
 		t.Fatalf("FirstPrompt = %q", got)
-	}
-	if md := ClaudeMD(w, nil, ""); !strings.Contains(md, "## Attachments") || !strings.Contains(md, "`attachments/2-more.png`") {
-		t.Fatalf("CLAUDE.md does not list the attachments:\n%s", md)
 	}
 }

@@ -78,81 +78,29 @@ func Branch(w api.Work) string {
 
 // RepoRef is a repo the work dir has, for CLAUDE.md.
 type RepoRef struct {
-	Name string
-	Path string
+	Name string `json:"name"`
+	Path string `json:"path"`
 }
 
-// ClaudeMD is the work folder's CLAUDE.md: what the work is, what it is
-// linked to, how the agent grows it, and the work dir's own CLAUDE.md.
-func ClaudeMD(w api.Work, repos []RepoRef, workdirClaude string) string {
+// ClaudeMD is the work folder's CLAUDE.md: a short pointer. What the work
+// is (its tickets, repos, PRs and images) comes from the lasagna tools, so
+// nothing here goes stale, and the work dir's own CLAUDE.md is loaded
+// directly through --add-dir.
+func ClaudeMD(w api.Work) string {
 	var b strings.Builder
-	fmt.Fprintf(&b, "# Work %s\n\n", w.ID)
-	b.WriteString("You are the lead agent for one piece of work. This folder is the work: each repo the work touches is a git worktree in a folder of its own here, on its own branch, and each repo gets its own PR.\n\n")
-	b.WriteString("## Summary\n\n" + w.Summary + "\n\n")
-
-	b.WriteString("## Tickets\n\n")
-	if len(w.Tickets) == 0 {
-		b.WriteString("None linked yet.\n\n")
-	}
-	for _, t := range w.Tickets {
-		line := "- " + t.Key
-		if t.Title != "" {
-			line += ": " + t.Title
-		}
-		b.WriteString(line + "\n")
-	}
-	if len(w.Tickets) > 0 {
-		b.WriteString("\n")
-	}
-
-	b.WriteString("## Repos in this work\n\n")
-	if len(w.Repos) == 0 {
-		b.WriteString("None yet. Add a repo before changing its code.\n\n")
-	}
-	for _, r := range w.Repos {
-		fmt.Fprintf(&b, "- `%s/` (worktree of %s, branch `%s`)\n", r.Name, r.Path, r.Branch)
-	}
-	if len(w.Repos) > 0 {
-		b.WriteString("\n")
-	}
-
-	if len(w.Attachments) > 0 {
-		b.WriteString("## Attachments\n\nImages added to this work, in this folder. Read them when they bear on what you're doing.\n\n")
-		for _, a := range w.Attachments {
-			fmt.Fprintf(&b, "- `%s`\n", a.Path)
-		}
-		b.WriteString("\n")
-	}
-
-	b.WriteString("## Repos you can add\n\n")
-	for _, r := range repos {
-		fmt.Fprintf(&b, "- %s: %s\n", r.Name, r.Path)
-	}
-	if len(repos) == 0 {
-		b.WriteString("None: run `lasagna setup` in the work dir.\n")
-	}
-	b.WriteString("\n## Growing the work\n\n")
-	b.WriteString("- `lasagna work add-repo <repo>` makes a worktree of that repo here, in `./<repo>/`, on this work's branch. Do this before editing a repo; never edit the main checkouts listed above.\n")
-	b.WriteString("- `lasagna work link-ticket <KEY>` links another ticket to this work.\n")
-	b.WriteString("- `lasagna work show` prints the work: its tickets, repos, branches and PRs.\n")
-	b.WriteString("- Commit in each repo's worktree and open one PR per repo from that worktree.\n")
-
-	if strings.TrimSpace(workdirClaude) != "" {
-		b.WriteString("\n## The work dir's CLAUDE.md\n\n")
-		b.WriteString(strings.TrimSpace(workdirClaude) + "\n")
-	}
+	fmt.Fprintf(&b, "# Lasagna work %s\n\n", w.ID)
+	b.WriteString("You are the lead agent for one piece of work in Lasagna. Its summary: " + w.Summary + "\n\n")
+	b.WriteString("- Call the lasagna `work_get` tool to see the work: its tickets, the repos it touches, their branches and worktrees, PRs, and the screenshots attached to it.\n")
+	b.WriteString("- You can read every repo of the work dir. Edits never go to a repo's main checkout: the first time you edit one, Lasagna makes this work's worktree of that repo in this folder, on the work's branch, and tells you the path to edit instead. Run git (commit, push) inside those worktrees too.\n")
+	b.WriteString("- Tickets: `ticket_link` links an existing ticket; `ticket_create` creates one in a Jira space and links it. Keep the summary current with `work_set_summary` when the work becomes clearer.\n")
+	b.WriteString("- PRs: open one per repo with `gh pr create` from that repo's worktree, on the work's branch, with the ticket key at the start of the title. Lasagna finds PRs by branch, so there is nothing to link.\n")
+	b.WriteString("- Creating a ticket or opening a PR asks the user first. That is expected; don't look for a way around it.\n")
 	return b.String()
 }
 
 // WriteClaudeMD writes CLAUDE.md into the work's folder.
-func WriteClaudeMD(w api.Work, repos []RepoRef, workdir string) error {
-	var own string
-	if workdir != "" {
-		if b, err := os.ReadFile(filepath.Join(workdir, "CLAUDE.md")); err == nil {
-			own = string(b)
-		}
-	}
-	return os.WriteFile(filepath.Join(w.Folder, "CLAUDE.md"), []byte(ClaudeMD(w, repos, own)), 0o644)
+func WriteClaudeMD(w api.Work) error {
+	return os.WriteFile(filepath.Join(w.Folder, "CLAUDE.md"), []byte(ClaudeMD(w)), 0o644)
 }
 
 // FirstPrompt is what the lead agent is asked first: the summary, and the
@@ -166,7 +114,7 @@ func FirstPrompt(w api.Work) string {
 		}
 		p += "\n\nScreenshots attached for this work: " + strings.Join(paths, ", ") + ". Read them first."
 	}
-	return p
+	return p + "\n\nUse the lasagna tools (work_get) to see this work's tickets and repos."
 }
 
 // AttachedMessage is what is typed into a running agent when an image is

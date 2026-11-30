@@ -118,9 +118,13 @@ func Tickets(keys []string) (map[string]api.Ticket, error) {
 }
 
 // CreateTicket creates a ticket in a Jira space (project) and returns it.
-func CreateTicket(space, issueType, summary string) (api.Ticket, error) {
-	b, err := run("", "acli", "jira", "workitem", "create",
-		"--project", space, "--type", issueType, "--summary", summary, "--json")
+func CreateTicket(space, issueType, summary, description string) (api.Ticket, error) {
+	args := []string{"jira", "workitem", "create",
+		"--project", space, "--type", issueType, "--summary", summary, "--json"}
+	if strings.TrimSpace(description) != "" {
+		args = append(args, "--description", description)
+	}
+	b, err := run("", "acli", args...)
 	if err != nil {
 		return api.Ticket{}, fmt.Errorf("creating a %s in %s: %w", issueType, space, err)
 	}

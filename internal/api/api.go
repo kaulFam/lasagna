@@ -123,3 +123,30 @@ type Hook struct {
 	Event   string         `json:"event"`
 	Payload map[string]any `json:"payload,omitempty"`
 }
+
+// NewTicket is the body of POST /works/{id}/tickets/new: a ticket to create
+// in a Jira space (project) and link to the work.
+type NewTicket struct {
+	Space       string `json:"space"`
+	Summary     string `json:"summary"`
+	Description string `json:"description,omitempty"`
+	// Type is the issue type; empty means the work dir's default.
+	Type string `json:"type,omitempty"`
+}
+
+// Guard is what the PreToolUse guard hook asks the daemon about one tool
+// call of a work's agent.
+type Guard struct {
+	Work  string         `json:"work"`
+	Tool  string         `json:"tool"`
+	Input map[string]any `json:"input,omitempty"`
+	// Cwd is the agent's working directory when it made the call.
+	Cwd string `json:"cwd,omitempty"`
+}
+
+// GuardDecision is the daemon's answer. Deny with a reason, or nothing to
+// say (empty Decision), which leaves the call to Claude's own permissions.
+type GuardDecision struct {
+	Decision string `json:"decision,omitempty"` // "deny" or ""
+	Reason   string `json:"reason,omitempty"`
+}

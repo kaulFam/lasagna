@@ -22,6 +22,7 @@ import (
 	"github.com/vaibhavkaul/lasagna/internal/daemon"
 	"github.com/vaibhavkaul/lasagna/internal/dialog"
 	"github.com/vaibhavkaul/lasagna/internal/hook"
+	"github.com/vaibhavkaul/lasagna/internal/mcpserver"
 	"github.com/vaibhavkaul/lasagna/internal/mockrail"
 	"github.com/vaibhavkaul/lasagna/internal/rail"
 	"github.com/vaibhavkaul/lasagna/internal/setup"
@@ -39,6 +40,11 @@ const usage = `lasagna
   lasagna                                  open the UI (runs setup first if this machine has none)
   lasagna setup [workdir] [--depth 2]      find the repos in a work dir, check this machine, write the config
   lasagna ui                               open the UI (starts the daemon if needed)
+  lasagna daemon [--addr 127.0.0.1:7433]   run this machine's daemon
+  lasagna bench [--cols 273 --rows 123 --reps 5]
+                                           compare repaint cost with the old nested design
+
+for scripts and agents (the UI does all of this for you):
   lasagna work new "<summary>" [--jira SPACE] [--command CMD]
                                            start a piece of work; keys in the summary are linked,
                                            else --jira creates a ticket in that Jira space
@@ -52,11 +58,8 @@ const usage = `lasagna
                                            (work new takes --attach <image>, more than once)
   lasagna work end [ID] [--remove]         stop the agent; --remove also deletes the folder and worktrees
                                            (--work and ID default to $LASAGNA_WORK)
-  lasagna daemon [--addr 127.0.0.1:7433]   run this machine's daemon
-  lasagna bench [--cols 273 --rows 123 --reps 5]
-                                           compare repaint cost with the old nested design
 
-internal: rail, workpane, dialog new|edit <id>|attach <id>, mockrail, hook
+internal: rail, workpane, dialog new|edit <id>|attach <id>, mockrail, hook, mcp
 `
 
 func main() {
@@ -96,6 +99,8 @@ func main() {
 	case "hook":
 		hook.Run(os.Args[2:])
 		return
+	case "mcp":
+		err = mcpserver.Run(context.Background())
 	default:
 		fmt.Print(usage)
 		os.Exit(2)

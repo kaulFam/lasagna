@@ -7,6 +7,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"io"
+	"net"
 	"net/http"
 	"net/url"
 	"strings"
@@ -16,12 +17,26 @@ import (
 
 	"github.com/vaibhavkaul/lasagna/internal/api"
 	"github.com/vaibhavkaul/lasagna/internal/config"
+	"github.com/vaibhavkaul/lasagna/internal/work"
 )
 
 // Client is one daemon's API.
 type Client struct {
 	Base  string // http://host:port
 	Token string
+	// HTTP is used when set; the default client otherwise.
+	HTTP *http.Client
+}
+
+// Socket returns a client for a daemon's unix socket, which needs no token:
+// what a work's agent and its hooks use.
+func Socket(path string) *Client {
+	return &Client{Base: "http://lasagna", HTTP: &http.Client{Transport: &http.Transport{
+		DialContext: func(ctx context.Context, _, _ string) (net.Conn, error) {
+			var d net.Dialer
+			return d.DialContext(ctx, "unix", path)
+		},
+	}}}
 }
 
 // Local returns a client for the daemon that recorded its address in the
@@ -54,7 +69,11 @@ func (c *Client) do(method, path string, body any, out any) error {
 	}
 	req.Header.Set("Authorization", "Bearer "+c.Token)
 	req.Header.Set("Content-Type", "application/json")
-	resp, err := http.DefaultClient.Do(req)
+	hc := c.HTTP
+	if hc == nil {
+		hc = http.DefaultClient
+	}
+	resp, err := hc.Do(req)
 	if err != nil {
 		return err
 	}
@@ -122,7 +141,11 @@ func (c *Client) AttachImage(id, name string, data []byte) (api.Attachment, erro
 	}
 	req.Header.Set("Authorization", "Bearer "+c.Token)
 	req.Header.Set("Content-Type", "application/octet-stream")
-	resp, err := http.DefaultClient.Do(req)
+	hc := c.HTTP
+	if hc == nil {
+		hc = http.DefaultClient
+	}
+	resp, err := hc.Do(req)
 	if err != nil {
 		return api.Attachment{}, err
 	}
@@ -178,4 +201,25 @@ func (c *Client) Events(ctx context.Context, fn func(api.Event)) error {
 // Attach opens a work's terminal stream.
 func (c *Client) Attach(ctx context.Context, id string) (*websocket.Conn, error) {
 	return c.dial(ctx, "/works/"+url.PathEscape(id)+"/attach")
+}
+
+// CreateTicket creates a ticket in a Jira space and links it to the work.
+func (c *Client) CreateTicket(id string, req api.NewTicket) (api.Work, error) {
+	var w api.Work
+	err := c.do("POST", "/works/"+url.PathEscape(id)+"/tickets/new", req, &w)
+	return w, err
+}
+
+// Repos lists the work dir's repos.
+func (c *Client) Repos() ([]work.RepoRef, error) {
+	var r []work.RepoRef
+	err := c.do("GET", "/repos", nil, &r)
+	return r, err
+}
+
+// Guard asks the daemon about one tool call of a work's agent.
+func (c *Client) Guard(g api.Guard) (api.GuardDecision, error) {
+	var d api.GuardDecision
+	err := c.do("POST", "/guard", g, &d)
+	return d, err
 }
