@@ -249,7 +249,7 @@ func Run() error {
 	if err != nil {
 		return err
 	}
-	p := tea.NewProgram(model{current: os.Getenv("LASAGNA_WORK"), exe: exe})
+	p := tea.NewProgram(model{current: os.Getenv("LASAGNA_WORK"), exe: exe}, tea.WithAltScreen())
 	go Follow(p, func(ev api.Event) tea.Msg { return eventMsg(ev) }, func(s string) tea.Msg { return errMsg(s) })
 	_, err = p.Run()
 	return err

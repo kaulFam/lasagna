@@ -178,6 +178,35 @@ func TestWorksCreateListDelete(t *testing.T) {
 	}
 }
 
+// A UI with no work lands on the home session: the rail and the welcome,
+// with no work made for it. Asking again leaves it as it is.
+func TestHomeSessionMakesNoWork(t *testing.T) {
+	c, _, srv := startServer(t)
+	srv.RailCommand, srv.WelcomeCommand = "sh", "sh"
+	for range 2 {
+		session, err := c.Home()
+		if err != nil {
+			t.Fatal(err)
+		}
+		if session != daemon.HomeSession {
+			t.Fatalf("session = %q, want %q", session, daemon.HomeSession)
+		}
+	}
+	panes, err := srv.Tmux.Run("list-panes", "-t", "="+daemon.HomeSession+":", "-F", "#{pane_id}")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if n := len(strings.Fields(panes)); n != 2 {
+		t.Fatalf("home has %d panes, want the rail and the welcome", n)
+	}
+	if works, _ := c.List(); len(works) != 0 {
+		t.Fatalf("works = %+v, want none", works)
+	}
+	if v, _ := srv.Tmux.Run("show-options", "-gv", "detach-on-destroy"); strings.TrimSpace(v) != "off" {
+		t.Fatalf("detach-on-destroy = %q, want off", strings.TrimSpace(v))
+	}
+}
+
 // A key in the summary is linked (and nothing is created); an unknown key
 // is refused; with no key, the Jira space gets a new ticket.
 func TestNewWorkTickets(t *testing.T) {

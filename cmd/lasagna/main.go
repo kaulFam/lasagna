@@ -96,6 +96,9 @@ func main() {
 		err = dialog.RunPopup(os.Args[2:])
 	case "mockrail":
 		err = mockrail.Run()
+	case "welcome":
+		runWelcome()
+		return
 	case "hook":
 		hook.Run(os.Args[2:])
 		return
@@ -153,6 +156,7 @@ func runDaemon(args []string) error {
 		HookSocket:      sock,
 		RailCommand:     tmux.Quote(exe) + " rail",
 		WorkpaneCommand: tmux.Quote(exe) + " workpane",
+		WelcomeCommand:  tmux.Quote(exe) + " welcome",
 		// The agent runs `lasagna work ...`, so this binary goes first on PATH.
 		PaneEnv: []string{"LASAGNA_SPIKE_HOME=" + home, "LASAGNA_SPIKE_SOCKET=" + config.Socket(),
 			"PATH=" + filepath.Dir(exe) + string(os.PathListSeparator) + os.Getenv("PATH")},
@@ -208,20 +212,17 @@ func runUI() error {
 	if err != nil {
 		return err
 	}
-	var first string
+	// Home is where a client lands when there is no work, and where it goes
+	// when the work it shows ends, so it always exists while a UI runs.
+	first, err := c.Home()
+	if err != nil {
+		return err
+	}
 	for _, w := range works {
 		if w.Status != api.StatusEnded {
 			first = w.Session
 			break
 		}
-	}
-	if first == "" {
-		// A UI needs a session to show: start a scratch work, with no ticket.
-		w, err := c.Create(api.CreateWork{Summary: "Scratch"})
-		if err != nil {
-			return err
-		}
-		first = w.Session
 	}
 	tmuxPath, err := exec.LookPath("tmux")
 	if err != nil {

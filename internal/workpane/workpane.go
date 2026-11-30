@@ -236,7 +236,9 @@ func Run() error {
 	if err != nil {
 		return err
 	}
-	p := tea.NewProgram(Model{id: os.Getenv("LASAGNA_WORK"), exe: exe})
+	// The alternate screen redraws the pane in place. Drawn inline, a view
+	// taller than the pane left its old header lines behind on each update.
+	p := tea.NewProgram(Model{id: os.Getenv("LASAGNA_WORK"), exe: exe}, tea.WithAltScreen())
 	go rail.Follow(p, func(ev api.Event) tea.Msg { return eventMsg(ev) }, func(s string) tea.Msg { return errMsg(s) })
 	_, err = p.Run()
 	return err

@@ -49,6 +49,10 @@ type Server struct {
 	// pane (tests, remote-only nodes).
 	RailCommand     string
 	WorkpaneCommand string
+	// WelcomeCommand is the shell command beside the rail in the home
+	// session, the screen a UI shows when there is no work. Empty means a
+	// plain shell.
+	WelcomeCommand string
 	// PaneEnv is extra NAME=value environment for every pane.
 	PaneEnv []string
 	// ClaudeConfig is Claude Code's ~/.claude.json, where work folders are
@@ -102,6 +106,13 @@ func (s *Server) routes(guard func(http.HandlerFunc) http.HandlerFunc) http.Hand
 	mux.HandleFunc("GET /events", guard(s.eventsHandler))
 	mux.HandleFunc("GET /works/{id}/attach", guard(s.attachHandler))
 	mux.HandleFunc("GET /view/{id}", guard(s.viewHandler))
+	mux.HandleFunc("POST /home", guard(func(w http.ResponseWriter, _ *http.Request) {
+		if err := s.EnsureHome(); err != nil {
+			http.Error(w, err.Error(), http.StatusInternalServerError)
+			return
+		}
+		writeJSON(w, http.StatusOK, map[string]string{"session": HomeSession})
+	}))
 	return mux
 }
 
@@ -623,6 +634,50 @@ func (s *Server) setStatus(id, status string) error {
 func (s *Server) serverOptions() {
 	_, _ = s.Tmux.Run("set-option", "-s", "escape-time", "0")
 	_, _ = s.Tmux.Run("set-option", "-g", "status", "off")
+	// Ending the work a client is looking at moves the client to another
+	// session (another work, or home) instead of detaching it.
+	_, _ = s.Tmux.Run("set-option", "-g", "detach-on-destroy", "off")
+}
+
+// HomeSession is the session a UI shows when there is no work to show: the
+// rail beside a short welcome, with no agent and no work behind it.
+const HomeSession = "home"
+
+// EnsureHome makes the home session if it isn't there.
+func (s *Server) EnsureHome() error {
+	s.changing.Lock()
+	defer s.changing.Unlock()
+	if _, err := s.Tmux.Run("has-session", "-t", "="+HomeSession); err == nil {
+		return nil
+	}
+	args := []string{"new-session", "-d", "-s", HomeSession, "-x", "220", "-y", "60"}
+	for _, kv := range s.PaneEnv {
+		args = append(args, "-e", kv)
+	}
+	if s.WelcomeCommand != "" {
+		args = append(args, s.WelcomeCommand)
+	}
+	if _, err := s.Tmux.Run(args...); err != nil {
+		return err
+	}
+	s.setup.Do(s.serverOptions)
+	if s.RailCommand == "" {
+		return nil
+	}
+	a := []string{"split-window", "-h", "-b", "-l", "34", "-t", "=" + HomeSession + ":", "-P", "-F", "#{pane_id}"}
+	for _, kv := range s.PaneEnv {
+		a = append(a, "-e", kv)
+	}
+	rail, err := s.Tmux.Run(append(a, s.RailCommand)...)
+	if err != nil {
+		return err
+	}
+	rail = strings.TrimSpace(rail)
+	if _, err := s.Tmux.Run("select-pane", "-t", rail); err != nil {
+		return err
+	}
+	_, err = s.Tmux.Run("set-hook", "-w", "-t", "="+HomeSession+":", "window-resized", "resize-pane -t "+rail+" -x 34")
+	return err
 }
 
 // Delete ends a work's session and forgets it. Its folder and worktrees

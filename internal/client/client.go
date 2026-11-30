@@ -91,6 +91,14 @@ func (c *Client) do(method, path string, body any, out any) error {
 // Health checks the daemon answers.
 func (c *Client) Health() error { return c.do("GET", "/health", nil, nil) }
 
+// Home makes sure the node's home session exists and returns its name.
+func (c *Client) Home() (string, error) {
+	var out struct {
+		Session string `json:"session"`
+	}
+	return out.Session, c.do("POST", "/home", nil, &out)
+}
+
 // List returns the node's works.
 func (c *Client) List() ([]api.Work, error) {
 	var works []api.Work
