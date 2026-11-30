@@ -332,6 +332,12 @@ func (c *Client) SessionFor(w api.Work) (string, error) {
 	return c.Mirror(w.ID)
 }
 
+// FitWindow gives a session's window back to the terminal looking at it;
+// force also takes it from a web viewer fitting it.
+func (c *Client) FitWindow(session string, force bool) error {
+	return c.do("POST", "/windows/fit", api.FitWindow{Session: session, Force: force}, nil)
+}
+
 // CreateTicket creates a ticket in a Jira space and links it to the work.
 func (c *Client) CreateTicket(id string, req api.NewTicket) (api.NewTicketResult, error) {
 	var res api.NewTicketResult

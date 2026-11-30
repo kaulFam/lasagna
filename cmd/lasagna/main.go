@@ -212,6 +212,9 @@ func runDaemon(args []string) error {
 		// unless a test points it elsewhere.
 		ClaudeConfig: os.Getenv("LASAGNA_CLAUDE_CONFIG"),
 	}
+	// A daemon that stopped while a web viewer fitted a window left it
+	// sized by hand.
+	srv.ResetWindowSizes()
 	go srv.Watch(context.Background())
 	go srv.CheckUpdates(context.Background())
 	go srv.Poll(context.Background())

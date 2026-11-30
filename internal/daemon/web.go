@@ -180,6 +180,7 @@ func (s *Server) webRoutes(mux *http.ServeMux, guard func(http.HandlerFunc) http
 	mux.HandleFunc("POST /works/{id}/send", guard(s.remoteOr(answerRaw, s.sendHandler)))
 	mux.HandleFunc("POST /works/{id}/keys", guard(s.remoteOr(answerRaw, s.keysHandler)))
 	mux.HandleFunc("GET /works/{id}/screen", guard(s.screenHandler))
+	mux.HandleFunc("POST /windows/fit", guard(s.fitWindowHandler))
 }
 
 // page serves the app. A link with ?token= signs the browser in and is
@@ -372,6 +373,7 @@ func (v *paneView) fit(cols, rows int) {
 		return
 	}
 	ww, pw, wh, ph := atoi(f[0]), atoi(f[1]), atoi(f[2]), atoi(f[3])
+	v.s.holdFit(v)
 	v.mu.Lock()
 	v.fitted = true
 	v.mu.Unlock()
@@ -379,17 +381,107 @@ func (v *paneView) fit(cols, rows int) {
 		"-x", strconv.Itoa(cols+ww-pw), "-y", strconv.Itoa(rows+wh-ph))
 }
 
-// unfit hands the window's size back to the clients attached to it.
+// unfit hands the window's size back to the clients attached to it, once
+// no other viewer is fitting it.
 func (v *paneView) unfit() {
 	v.mu.Lock()
-	defer v.mu.Unlock()
-	if !v.fitted {
+	was := v.fitted
+	v.fitted = false
+	v.mu.Unlock()
+	if was {
+		v.s.releaseFit(v)
+	}
+}
+
+// A viewer that fits a work's window sets its size by hand (tmux makes the
+// window's window-size "manual"). The window goes back to following its
+// clients when the last such viewer leaves, when the TUI's f takes it
+// back, and when the daemon starts.
+
+// holdFit records that v is fitting its window.
+func (s *Server) holdFit(v *paneView) {
+	s.fmu.Lock()
+	defer s.fmu.Unlock()
+	if s.fits == nil {
+		s.fits = map[string]map[*paneView]struct{}{}
+	}
+	if s.fits[v.session] == nil {
+		s.fits[v.session] = map[*paneView]struct{}{}
+	}
+	s.fits[v.session][v] = struct{}{}
+}
+
+// releaseFit drops v's hold on its window, and gives the window back to
+// its clients when v was the last viewer fitting it.
+func (s *Server) releaseFit(v *paneView) {
+	s.fmu.Lock()
+	set := s.fits[v.session]
+	delete(set, v)
+	last := len(set) == 0
+	if last {
+		delete(s.fits, v.session)
+	}
+	s.fmu.Unlock()
+	if last {
+		s.followClients(v.session)
+	}
+}
+
+// fitting reports whether a web viewer is fitting a session's window.
+func (s *Server) fitting(session string) bool {
+	s.fmu.Lock()
+	defer s.fmu.Unlock()
+	return len(s.fits[session]) > 0
+}
+
+// followClients makes a session's window follow the size of the client
+// looking at it again. Unsetting window-size is what does it: tmux's
+// resize-window -A would set the window back to "manual".
+func (s *Server) followClients(session string) {
+	_, _ = s.Tmux.Run("set-option", "-w", "-u", "-t", "="+session+":", "window-size")
+}
+
+// FitWindow gives a session's window back to the terminal looking at it.
+// force takes it back from web viewers fitting it too (the TUI's f);
+// otherwise a window a viewer is fitting is left alone (switching to it).
+func (s *Server) FitWindow(session string, force bool) {
+	s.fmu.Lock()
+	views := s.fits[session]
+	if len(views) > 0 && !force {
+		s.fmu.Unlock()
 		return
 	}
-	v.fitted = false
-	// Back to following the most recent client, as the TUI expects.
-	_, _ = v.s.Tmux.Run("set-option", "-w", "-t", "="+v.session+":", "window-size", "latest")
-	_, _ = v.s.Tmux.Run("resize-window", "-A", "-t", "="+v.session+":")
+	delete(s.fits, session)
+	s.fmu.Unlock()
+	for v := range views {
+		v.mu.Lock()
+		v.fitted = false
+		v.mu.Unlock()
+	}
+	s.followClients(session)
+}
+
+// ResetWindowSizes makes every window on the socket follow its clients
+// again. At start no viewer is fitting one, so a window still sized by
+// hand was left so by a daemon that stopped first.
+func (s *Server) ResetWindowSizes() {
+	out, err := s.Tmux.Run("list-sessions", "-F", "#{session_name}")
+	if err != nil {
+		return
+	}
+	for _, name := range strings.Fields(out) {
+		s.followClients(name)
+	}
+}
+
+func (s *Server) fitWindowHandler(w http.ResponseWriter, r *http.Request) {
+	var req api.FitWindow
+	if err := json.NewDecoder(r.Body).Decode(&req); err != nil || req.Session == "" {
+		http.Error(w, "which session?", http.StatusBadRequest)
+		return
+	}
+	s.FitWindow(req.Session, req.Force)
+	w.WriteHeader(http.StatusNoContent)
 }
 
 // frame is what the pane shows now.
@@ -463,6 +555,10 @@ func (s *Server) screenHandler(w http.ResponseWriter, r *http.Request) {
 	defer cancel()
 	defer v.unfit()
 
+	// A viewer that went away without closing (a phone asleep, a dropped
+	// network) stops answering pings; ending the view then gives the
+	// window back.
+	go keepAlive(ctx, cancel, c)
 	go func() {
 		defer cancel()
 		for {
@@ -480,9 +576,41 @@ func (s *Server) screenHandler(w http.ResponseWriter, r *http.Request) {
 			}
 		}
 	}()
-	err = v.frames(ctx, func(b []byte) error { return c.Write(ctx, websocket.MessageText, b) })
+	err = v.frames(ctx, func(b []byte) error {
+		wctx, done := context.WithTimeout(ctx, writeTimeout)
+		defer done()
+		return c.Write(wctx, websocket.MessageText, b)
+	})
 	if errors.Is(err, errPaneGone) {
 		_ = c.Close(websocket.StatusNormalClosure, errPaneGone.Error())
+	}
+}
+
+// How often a screen stream pings its viewer, and how long a ping or a
+// frame may take before the viewer counts as gone.
+var (
+	pingEvery    = 20 * time.Second
+	writeTimeout = 10 * time.Second
+)
+
+// keepAlive pings c until ctx ends, and cancels when a ping goes
+// unanswered.
+func keepAlive(ctx context.Context, cancel context.CancelFunc, c *websocket.Conn) {
+	t := time.NewTicker(pingEvery)
+	defer t.Stop()
+	for {
+		select {
+		case <-ctx.Done():
+			return
+		case <-t.C:
+			pctx, done := context.WithTimeout(ctx, writeTimeout)
+			err := c.Ping(pctx)
+			done()
+			if err != nil {
+				cancel()
+				return
+			}
+		}
 	}
 }
 
