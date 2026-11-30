@@ -77,6 +77,9 @@ func (m model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 	switch msg := msg.(type) {
 	case tea.WindowSizeMsg:
 		m.width, m.height = msg.Width, msg.Height
+		// Redraw from a clear screen: lines drawn at the old size would
+		// otherwise stay below the new frame.
+		return m, tea.ClearScreen
 	case eventMsg:
 		if api.Event(msg).Type == "update" {
 			m.latest = api.Event(msg).Status

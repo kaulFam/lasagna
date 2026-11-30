@@ -41,6 +41,9 @@ type Model struct {
 	works  []api.Work
 	cursor int
 	width  int
+	// height is the pane's height. The view never draws more lines than
+	// this: a view taller than its pane leaves stale lines behind.
+	height int
 	err    string
 	exe    string
 	// confirm is the number of the doc waiting for y/n before it is
@@ -203,7 +206,10 @@ func (m Model) Init() tea.Cmd { return nil }
 func (m Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 	switch msg := msg.(type) {
 	case tea.WindowSizeMsg:
-		m.width = msg.Width
+		m.width, m.height = msg.Width, msg.Height
+		// Redraw from a clear screen: lines drawn at the old size would
+		// otherwise stay below the new frame.
+		return m, tea.ClearScreen
 	case eventMsg:
 		m.works = rail.Apply(m.works, api.Event(msg))
 		m.err = ""
@@ -421,6 +427,9 @@ func (m Model) View() string {
 	}
 
 	n := 0 // index into links, to draw the cursor
+	// The lines the selected item takes, so a pane too short for everything
+	// can scroll to keep it in view. -1 means no item is selected.
+	selFrom, selTo := -1, -1
 	// item draws one selectable item: lead (indent and glyph), then text
 	// wrapped to two lines under itself, highlighted when selected.
 	item := func(lead, text string) string {
@@ -428,7 +437,13 @@ func (m Model) View() string {
 		n++
 		var out strings.Builder
 		indent := strings.Repeat(" ", lipgloss.Width(lead))
-		for i, line := range itemLines(text, width-lipgloss.Width(lead)) {
+		lines := itemLines(text, width-lipgloss.Width(lead))
+		if selected {
+			// Callers write what's before the item to b before calling.
+			selFrom = strings.Count(b.String(), "\n")
+			selTo = selFrom + len(lines) - 1
+		}
+		for i, line := range lines {
 			if selected {
 				line = cursorStyle.Render(line)
 			}
@@ -520,8 +535,41 @@ func (m Model) View() string {
 	if m.err != "" {
 		b.WriteString("\n" + errStyle.Render(m.err) + "\n")
 	}
-	b.WriteString("\n" + dimStyle.Render(wrap("j/k select · o open · e edit summary · a attach image · l add link · d remove doc or unlink PR · x complete", width)))
-	return b.String()
+	help := dimStyle.Render(wrap("j/k move · o open · e edit · a image · l link · d remove · x complete", width))
+	return fit(strings.TrimRight(b.String(), "\n"), help, m.height, selFrom, selTo)
+}
+
+// fit returns body above footer in at most height lines. When the body
+// doesn't fit, it shows a window of it that holds the selected lines
+// (from..to; -1 when nothing is selected), and says what's cut off above
+// and below. The footer always shows. A height of 0 means no limit.
+func fit(body, footer string, height, from, to int) string {
+	lines := strings.Split(body, "\n")
+	foot := strings.Split(footer, "\n")
+	room := height - len(foot) - 1 // a blank line between body and footer
+	if height <= 0 || len(lines) <= room {
+		return body + "\n\n" + footer
+	}
+	if room < 3 {
+		// Too short for a window with its markers: the footer goes first.
+		return strings.Join(lines[:max(room+1, 0)], "\n")
+	}
+	start := 0
+	if from >= 0 && to >= room-1 {
+		// Scroll just far enough that the selection's last line is in view,
+		// one row clear of the "more below" marker.
+		start = min(to-room+2, len(lines)-room)
+		start = min(start, from-1)
+	}
+	start = max(start, 0)
+	window := append([]string(nil), lines[start:min(start+room, len(lines))]...)
+	if start > 0 {
+		window[0] = dimStyle.Render("  ↑ more")
+	}
+	if start+room < len(lines) {
+		window[len(window)-1] = dimStyle.Render("  ↓ more")
+	}
+	return strings.Join(window, "\n") + "\n\n" + footer
 }
 
 // Run runs the pane for $LASAGNA_WORK until it is killed with its pane.

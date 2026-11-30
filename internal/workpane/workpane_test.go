@@ -196,3 +196,30 @@ func TestPRsShowTheirState(t *testing.T) {
 		t.Fatalf("links not in drawn order: %+v", ls)
 	}
 }
+
+// A work pane shorter than its content draws no more lines than it has,
+// keeps the key help, scrolls to keep the selected item in view, and
+// clears the screen when it's resized.
+func TestShortPaneScrollsAndFits(t *testing.T) {
+	var prs []api.PR
+	for i := 1; i <= 12; i++ {
+		prs = append(prs, api.PR{Repo: "o/r", Number: i, Title: fmt.Sprintf("change number %d", i), State: "OPEN", URL: fmt.Sprintf("https://github.com/o/r/pull/%d", i)})
+	}
+	w := api.Work{ID: "w-1", Summary: "Many PRs", Status: api.StatusIdle, LinkedPRs: prs}
+	var m tea.Model = Model{id: "w-1"}
+	m, cmd := m.Update(tea.WindowSizeMsg{Width: 46, Height: 20})
+	if cmd == nil {
+		t.Fatal("a resize didn't clear the screen")
+	}
+	m, _ = m.Update(eventMsg(api.Event{Type: "snapshot", Works: []api.Work{w}}))
+	for range 11 {
+		m, _ = m.Update(tea.KeyMsg{Type: tea.KeyRunes, Runes: []rune("j")})
+	}
+	view := ansi.Strip(m.View())
+	if n := len(strings.Split(view, "\n")); n > 20 {
+		t.Fatalf("view is %d lines in a 20-line pane:\n%s", n, view)
+	}
+	if !strings.Contains(view, "#12") || !strings.Contains(view, "↑ more") || !strings.Contains(view, "x complete") {
+		t.Fatalf("selected PR, scroll marker or key help missing:\n%s", view)
+	}
+}
