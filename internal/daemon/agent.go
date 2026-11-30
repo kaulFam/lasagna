@@ -51,7 +51,7 @@ func Settings(exe string) map[string]any {
 	guard["timeout"] = 60
 	hooks["PreToolUse"] = []map[string]any{
 		{"matcher": "*", "hooks": []map[string]any{command("PreToolUse")}},
-		{"matcher": "Edit|Write|MultiEdit|NotebookEdit|Bash", "hooks": []map[string]any{guard}},
+		{"matcher": "Edit|Write|MultiEdit|NotebookEdit|Bash|mcp__.*([Aa]tlassian|[Jj]ira).*", "hooks": []map[string]any{guard}},
 	}
 	// Every finished tool call goes to the daemon, which records the
 	// artifacts, wiki pages and docs it published.
@@ -166,6 +166,15 @@ func (s *Server) Guard(g api.Guard) (api.GuardDecision, error) {
 		return api.GuardDecision{}, err
 	}
 	cfg := s.config()
+	if isJiraCreate(g.Tool, g.Input) {
+		// Tickets made with the agent's own Atlassian tools need the user's
+		// yes too: the first prompt's ticket, or one approved through
+		// ticket_create, each lets one call through.
+		if s.takeTicketGrant(w.ID) {
+			return api.GuardDecision{}, nil
+		}
+		return api.GuardDecision{Decision: "deny", Reason: "Ask first: call the lasagna ticket_create tool so the user can approve it."}, nil
+	}
 	switch g.Tool {
 	case "Edit", "Write", "MultiEdit", "NotebookEdit":
 		p, _ := g.Input["file_path"].(string)
@@ -294,4 +303,21 @@ func (s *Server) guardHandler(w http.ResponseWriter, r *http.Request) {
 	}
 	d, err := s.Guard(req)
 	reply(w, http.StatusOK, d, err)
+}
+
+// isJiraCreate reports whether an MCP tool call creates a Jira issue: a
+// tool such as createJiraIssue or jira_create_issue on an Atlassian or
+// Jira server, or the Atlassian connector's executeWrite running such an
+// operation. Edits, transitions and comments aren't creates.
+func isJiraCreate(tool string, input map[string]any) bool {
+	t := strings.ToLower(tool)
+	if !strings.HasPrefix(t, "mcp__") || !(strings.Contains(t, "atlassian") || strings.Contains(t, "jira")) {
+		return false
+	}
+	op := t[strings.LastIndex(t, "__")+2:]
+	if op == "executewrite" || op == "executedestructive" {
+		name, _ := input["name"].(string)
+		op = strings.ToLower(name)
+	}
+	return strings.Contains(op, "create") && strings.Contains(op, "issue")
 }

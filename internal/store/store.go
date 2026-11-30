@@ -107,11 +107,16 @@ func Open(path string) (*Store, error) {
 		{"completed_at", "INTEGER NOT NULL DEFAULT 0"},
 		{"parent_id", "TEXT NOT NULL DEFAULT ''"},
 		{"handoff", "TEXT NOT NULL DEFAULT ''"},
+		{"ticket_space", "TEXT NOT NULL DEFAULT ''"},
 	} {
 		if err := addColumn(db, "works", c.name, c.decl); err != nil {
 			db.Close()
 			return nil, fmt.Errorf("adding works.%s: %w", c.name, err)
 		}
+	}
+	if err := addColumn(db, "work_tickets", "checked_at", "INTEGER NOT NULL DEFAULT 0"); err != nil {
+		db.Close()
+		return nil, fmt.Errorf("adding work_tickets.checked_at: %w", err)
 	}
 	st := &Store{db: db}
 	if err := st.moveLinks(); err != nil {
@@ -240,8 +245,8 @@ func (s *Store) Insert(w api.Work) (api.Work, error) {
 	if w.Status == "" {
 		w.Status = api.StatusStarting
 	}
-	_, err := s.db.Exec(`INSERT INTO works (id, summary, folder, session, status, created_at, parent_id, handoff) VALUES (?, ?, ?, ?, ?, ?, ?, ?)`,
-		w.ID, w.Summary, w.Folder, w.Session, w.Status, w.Created, w.ParentID, w.Handoff)
+	_, err := s.db.Exec(`INSERT INTO works (id, summary, folder, session, status, created_at, parent_id, handoff, ticket_space) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+		w.ID, w.Summary, w.Folder, w.Session, w.Status, w.Created, w.ParentID, w.Handoff, w.TicketSpace)
 	if err != nil {
 		return api.Work{}, err
 	}
@@ -251,8 +256,8 @@ func (s *Store) Insert(w api.Work) (api.Work, error) {
 // Get returns one work with its tickets and repos.
 func (s *Store) Get(id string) (api.Work, error) {
 	var w api.Work
-	err := s.db.QueryRow(`SELECT id, summary, folder, session, status, status_detail, error, created_at, completed_at, parent_id, handoff FROM works WHERE id = ?`, id).
-		Scan(&w.ID, &w.Summary, &w.Folder, &w.Session, &w.Status, &w.StatusDetail, &w.Error, &w.Created, &w.Completed, &w.ParentID, &w.Handoff)
+	err := s.db.QueryRow(`SELECT id, summary, folder, session, status, status_detail, error, created_at, completed_at, parent_id, handoff, ticket_space FROM works WHERE id = ?`, id).
+		Scan(&w.ID, &w.Summary, &w.Folder, &w.Session, &w.Status, &w.StatusDetail, &w.Error, &w.Created, &w.Completed, &w.ParentID, &w.Handoff, &w.TicketSpace)
 	if errors.Is(err, sql.ErrNoRows) {
 		return api.Work{}, ErrNotFound
 	}
@@ -277,13 +282,13 @@ func (s *Store) fill(w *api.Work) error {
 		w.LinkedPRs = append(w.LinkedPRs, p)
 	}
 	prs.Close()
-	rows, err := s.db.Query(`SELECT key, how, title, status, url FROM work_tickets WHERE work_id = ? ORDER BY seq`, w.ID)
+	rows, err := s.db.Query(`SELECT key, how, title, status, url, checked_at FROM work_tickets WHERE work_id = ? ORDER BY seq`, w.ID)
 	if err != nil {
 		return err
 	}
 	for rows.Next() {
 		var t api.Ticket
-		if err := rows.Scan(&t.Key, &t.How, &t.Title, &t.Status, &t.URL); err != nil {
+		if err := rows.Scan(&t.Key, &t.How, &t.Title, &t.Status, &t.URL, &t.Checked); err != nil {
 			rows.Close()
 			return err
 		}
@@ -468,10 +473,26 @@ func (s *Store) SetError(id, msg string) (bool, error) {
 
 // AddTicket links a ticket; linking one twice is a no-op.
 func (s *Store) AddTicket(id string, t api.Ticket) error {
-	_, err := s.db.Exec(`INSERT OR IGNORE INTO work_tickets (work_id, key, how, title, status, url, seq)
-		VALUES (?, ?, ?, ?, ?, ?, (SELECT COALESCE(MAX(seq), 0) + 1 FROM work_tickets WHERE work_id = ?))`,
-		id, t.Key, t.How, t.Title, t.Status, t.URL, id)
+	_, err := s.db.Exec(`INSERT OR IGNORE INTO work_tickets (work_id, key, how, title, status, url, seq, checked_at)
+		VALUES (?, ?, ?, ?, ?, ?, (SELECT COALESCE(MAX(seq), 0) + 1 FROM work_tickets WHERE work_id = ?), ?)`,
+		id, t.Key, t.How, t.Title, t.Status, t.URL, id, t.Checked)
 	return err
+}
+
+// ReportTicket links a ticket to a work, or updates it there, with the
+// title, status and URL an agent read with its own Jira tools; fields it
+// left empty keep what was there. Checked records when.
+func (s *Store) ReportTicket(id string, t api.Ticket) error {
+	if err := s.AddTicket(id, t); err != nil {
+		return err
+	}
+	return s.exec(`UPDATE work_tickets SET
+		title = CASE WHEN ? != '' THEN ? ELSE title END,
+		status = CASE WHEN ? != '' THEN ? ELSE status END,
+		url = CASE WHEN ? != '' THEN ? ELSE url END,
+		checked_at = ?
+		WHERE work_id = ? AND key = ?`,
+		t.Title, t.Title, t.Status, t.Status, t.URL, t.URL, t.Checked, id, t.Key)
 }
 
 // UpdateTicket sets a ticket's title, status and URL in every work that has

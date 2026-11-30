@@ -127,6 +127,9 @@ func FirstPromptFrom(w api.Work, parentSummary string) string {
 		}
 		p += "\n\nScreenshots attached for this work: " + strings.Join(paths, ", ") + ". Read them first."
 	}
+	if w.TicketSpace != "" && len(w.Tickets) == 0 {
+		p += fmt.Sprintf("\n\nCreate a Jira ticket for this work in %s with your Atlassian tools (title: the summary above), then call ticket_link with its key, title and status.", w.TicketSpace)
+	}
 	return p + "\n\nUse the lasagna tools (work_get) to see this work's tickets and repos. Keep the work's links complete without being asked: pr_link a PR you push to, sync, fix or merge for it, ticket_link a ticket you work from or change, link_add a doc you read or write for it."
 }
 
@@ -139,7 +142,8 @@ const LinkRule = "Keep this work's links complete without being asked. " +
 	"When you read a ticket to do the work, comment on it, transition or edit it: `ticket_link` it. " +
 	"When you read or write a Confluence page, Google doc or Claude artifact for this work: `link_add` it. " +
 	"Skip anything already linked (`work_get` lists them; linking again is harmless), anything you only glanced at for reference, and anything that belongs to other work. " +
-	"PRs from this work's own branches are found without linking."
+	"PRs from this work's own branches are found without linking. " +
+	"When you read or change a ticket, call `ticket_link` again with its current title and status, so the user's view of it stays current."
 
 // AttachedMessage is what is typed into a running agent when an image is
 // added to its work.

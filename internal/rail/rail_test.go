@@ -5,6 +5,7 @@ import (
 	"strings"
 	"testing"
 
+	tea "github.com/charmbracelet/bubbletea"
 	"github.com/charmbracelet/lipgloss"
 	"github.com/charmbracelet/x/ansi"
 	"github.com/muesli/termenv"
@@ -136,5 +137,80 @@ func TestCardShowsWhichWorkIsOnScreen(t *testing.T) {
 		if lipgloss.Width(line) != 34 {
 			t.Fatalf("a line of the filled card is %d cells, want 34", lipgloss.Width(line))
 		}
+	}
+}
+
+// rowsOf finds the screen lines each card takes, by asking cardAt about
+// every line, so the test clicks where the card is drawn.
+func rowsOf(m model, card int) []int {
+	var rows []int
+	for y := 0; y < 200; y++ {
+		if i, ok := m.cardAt(y); ok && i == card {
+			rows = append(rows, y)
+		}
+	}
+	return rows
+}
+
+// A click on a card switches to that work, as Enter does; the wheel moves
+// the cursor; and in a rail scrolled past its first cards, a click still
+// lands on the card drawn there.
+func TestClickAndWheel(t *testing.T) {
+	var works []api.Work
+	for i := 1; i <= 8; i++ {
+		works = append(works, api.Work{ID: fmt.Sprintf("w-%d", i), Session: fmt.Sprintf("w-%d", i),
+			Summary: fmt.Sprintf("Work number %d", i), Status: api.StatusIdle})
+	}
+	var shown []string
+	m := model{width: 34, height: 20, works: works, open: func(w api.Work) error { shown = append(shown, w.ID); return nil }}
+	rows := rowsOf(m, 1)
+	if len(rows) == 0 {
+		t.Fatalf("card 2 isn't on screen:\n%s", m.View())
+	}
+	// Check the rows against the drawing itself, not just cardAt: card 2's
+	// summary is on one of the lines cardAt gives for it, and on no other.
+	drawn := func(m model, card int, text string) {
+		t.Helper()
+		lines := strings.Split(ansi.Strip(m.View()), "\n")
+		found := false
+		for _, y := range rowsOf(m, card) {
+			found = found || strings.Contains(lines[y], text)
+		}
+		if !found {
+			t.Fatalf("%q isn't on the lines cardAt gives for card %d:\n%s", text, card+1, strings.Join(lines, "\n"))
+		}
+	}
+	drawn(m, 1, "Work number 2")
+	click := func(y int) {
+		next, _ := m.Update(tea.MouseMsg{X: 5, Y: y, Button: tea.MouseButtonLeft, Action: tea.MouseActionPress})
+		m = next.(model)
+	}
+	click(rows[len(rows)/2])
+	if m.cursor != 1 || len(shown) != 1 || shown[0] != "w-2" {
+		t.Fatalf("click on card 2: cursor %d, shown %v", m.cursor, shown)
+	}
+	click(0) // the header
+	if len(shown) != 1 {
+		t.Fatalf("a click on the header showed a work: %v", shown)
+	}
+	for range 5 {
+		next, _ := m.Update(tea.MouseMsg{Button: tea.MouseButtonWheelDown, Action: tea.MouseActionPress})
+		m = next.(model)
+	}
+	if m.cursor != 6 {
+		t.Fatalf("cursor after 5 wheel steps down from 1 = %d, want 6", m.cursor)
+	}
+	// Scrolled now: the first cards are off screen, card 7 is on it.
+	if len(rowsOf(m, 0)) != 0 {
+		t.Fatalf("card 1 should be scrolled off:\n%s", ansi.Strip(m.View()))
+	}
+	rows = rowsOf(m, 5)
+	if len(rows) == 0 {
+		t.Fatalf("card 6 isn't on screen:\n%s", ansi.Strip(m.View()))
+	}
+	drawn(m, 5, "Work number 6")
+	click(rows[0])
+	if m.cursor != 5 || shown[len(shown)-1] != "w-6" {
+		t.Fatalf("click on card 6 in a scrolled rail: cursor %d, shown %v", m.cursor, shown)
 	}
 }

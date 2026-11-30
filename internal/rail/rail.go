@@ -4,6 +4,7 @@ package rail
 
 import (
 	"context"
+	"fmt"
 	"os"
 	"os/exec"
 	"strings"
@@ -36,6 +37,9 @@ type model struct {
 	height  int
 	// latest is a newer release the daemon knows of, or "".
 	latest string
+	// open shows a work in this client: nil means start it if it's queued,
+	// then switch to its session. Tests replace it.
+	open func(api.Work) error
 }
 
 // tmuxHere talks to the server the rail's pane belongs to. TMUX stays set,
@@ -98,6 +102,23 @@ func (m model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		}
 	case errMsg:
 		m.err = string(msg)
+	case tea.MouseMsg:
+		switch {
+		case msg.Button == tea.MouseButtonWheelUp:
+			if m.cursor > 0 {
+				m.cursor--
+			}
+		case msg.Button == tea.MouseButtonWheelDown:
+			if m.cursor < len(m.works)-1 {
+				m.cursor++
+			}
+		case msg.Button == tea.MouseButtonLeft && msg.Action == tea.MouseActionPress:
+			// A click on a card does what Enter does on it.
+			if i, ok := m.cardAt(msg.Y); ok {
+				m.cursor = i
+				m = m.show(m.works[i])
+			}
+		}
 	case tea.KeyMsg:
 		switch msg.String() {
 		case "j", "down":
@@ -110,18 +131,7 @@ func (m model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 			}
 		case "enter":
 			if w, ok := m.selected(); ok {
-				if w.Status == api.StatusQueued {
-					// Start it first: a queued work has no session yet.
-					c, err := client.Local()
-					if err == nil {
-						_, err = c.Start(w.ID)
-					}
-					if err != nil {
-						m.err = "starting " + w.ID + ": " + err.Error()
-						return m, nil
-					}
-				}
-				_ = tmuxHere("switch-client", "-t", "="+w.Session).Run()
+				m = m.show(w)
 			}
 		case "n":
 			Popup(m.exe, 20, "dialog", "new")
@@ -153,6 +163,35 @@ func (m model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		}
 	}
 	return m, nil
+}
+
+// show puts a work on screen in this client, starting it first when it's
+// queued (a queued work has no session yet) and restarting its agent when
+// it ended.
+func (m model) show(w api.Work) model {
+	open := m.open
+	if open == nil {
+		open = func(w api.Work) error {
+			if w.Status == api.StatusQueued || w.Status == api.StatusEnded {
+				c, err := client.Local()
+				if err == nil {
+					if w.Status == api.StatusEnded {
+						_, err = c.Resume(w.ID)
+					} else {
+						_, err = c.Start(w.ID)
+					}
+				}
+				if err != nil {
+					return fmt.Errorf("starting %s: %w", w.ID, err)
+				}
+			}
+			return tmuxHere("switch-client", "-t", "="+w.Session).Run()
+		}
+	}
+	if err := open(w); err != nil {
+		m.err = err.Error()
+	}
+	return m
 }
 
 func (m model) selected() (api.Work, bool) {
@@ -212,11 +251,20 @@ func Truncate(s string, n int) string {
 // summaryLines is the most a card shows of a summary.
 const summaryLines = 5
 
-const railHelp = "↵ switch · n new · e edit · a image · l link · x complete · h history · q quit"
+const railHelp = "↵ switch (resumes an ended agent) · n new · e edit · a image · l link · x complete · h history · q leave · lasagna stop ends everything"
 
-// View draws one bordered card per work, coloured by what its agent is
-// doing, and scrolls so the selected card is always in view.
-func (m model) View() string {
+// frame is the rail as drawn: the header, the blocks under it (cards and
+// "more" markers), which work each block is (-1 for a marker), and the help.
+type frame struct {
+	head   string
+	blocks []string
+	works  []int
+	help   string
+}
+
+// layout builds the frame. View draws it and cardAt reads it, so a click
+// lands on the card it was drawn on.
+func (m model) layout() frame {
 	width := m.width
 	if width == 0 {
 		width = 34
@@ -235,13 +283,40 @@ func (m model) View() string {
 		cards = append(cards, Card(w, width, i == m.cursor, w.ID == m.current, summaries[w.ParentID]))
 	}
 	if len(cards) == 0 {
-		cards = append(cards, dimStyle.Render(strings.Join(wrapLines("no work yet: n starts one", width), "\n")))
+		return frame{head: head, help: help, works: []int{-1},
+			blocks: []string{dimStyle.Render(strings.Join(wrapLines("no work yet: n starts one", width), "\n"))}}
 	}
 	room := 0
 	if m.height > 0 {
 		room = m.height - lipgloss.Height(head) - lipgloss.Height(help) - 1
 	}
-	return head + strings.Join(visible(cards, m.cursor, room), "\n") + "\n" + help + m.errLine(width)
+	blocks, works := visible(cards, m.cursor, room)
+	return frame{head: head, blocks: blocks, works: works, help: help}
+}
+
+// View draws one bordered card per work, coloured by what its agent is
+// doing, and scrolls so the selected card is always in view.
+func (m model) View() string {
+	f := m.layout()
+	width := m.width
+	if width == 0 {
+		width = 34
+	}
+	return f.head + strings.Join(f.blocks, "\n") + "\n" + f.help + m.errLine(width)
+}
+
+// cardAt is the index of the work whose card is on screen line y.
+func (m model) cardAt(y int) (int, bool) {
+	f := m.layout()
+	line := strings.Count(f.head, "\n")
+	for i, b := range f.blocks {
+		h := lipgloss.Height(b)
+		if y >= line && y < line+h && f.works[i] >= 0 {
+			return f.works[i], true
+		}
+		line += h
+	}
+	return 0, false
 }
 
 func (m model) errLine(width int) string {
@@ -252,15 +327,20 @@ func (m model) errLine(width int) string {
 }
 
 // visible picks the cards that fit in room lines, always including the one
-// at cursor, with a line saying how many are out of view above or below.
+// at cursor, with a line saying how many are out of view above or below. It
+// returns the blocks to draw and which card each is (-1 for a marker).
 // room 0 means everything fits.
-func visible(cards []string, cursor, room int) []string {
+func visible(cards []string, cursor, room int) ([]string, []int) {
 	total := 0
 	for _, c := range cards {
 		total += lipgloss.Height(c)
 	}
 	if room <= 0 || total <= room {
-		return cards
+		idx := make([]int, len(cards))
+		for i := range idx {
+			idx[i] = i
+		}
+		return cards, idx
 	}
 	cursor = min(max(cursor, 0), len(cards)-1)
 	// Two lines go to the "more" markers.
@@ -276,14 +356,20 @@ func visible(cards []string, cursor, room int) []string {
 		used += lipgloss.Height(cards[last])
 	}
 	var out []string
+	var idx []int
 	if first > 0 {
 		out = append(out, dimStyle.Render("↑ "+itoa(first)+" more"))
+		idx = append(idx, -1)
 	}
-	out = append(out, cards[first:last+1]...)
+	for i := first; i <= last; i++ {
+		out = append(out, cards[i])
+		idx = append(idx, i)
+	}
 	if last < len(cards)-1 {
 		out = append(out, dimStyle.Render("↓ "+itoa(len(cards)-1-last)+" more"))
+		idx = append(idx, -1)
 	}
-	return out
+	return out, idx
 }
 
 // wrapLines breaks s into lines at most width cells wide.
@@ -348,7 +434,7 @@ func Label(w api.Work) string {
 	case api.StatusStarting:
 		return "… starting"
 	case api.StatusEnded:
-		return "✕ ended"
+		return "✕ ended · enter resumes"
 	case api.StatusQueued:
 		return "▷ queued · enter starts it"
 	}
@@ -485,7 +571,7 @@ func Run() error {
 	if err != nil {
 		return err
 	}
-	p := tea.NewProgram(model{current: os.Getenv("LASAGNA_WORK"), exe: exe}, tea.WithAltScreen())
+	p := tea.NewProgram(model{current: os.Getenv("LASAGNA_WORK"), exe: exe}, tea.WithAltScreen(), tea.WithMouseCellMotion())
 	// The daemon checks for a newer release once a day; ask what it knows.
 	go func() {
 		if c, err := client.Local(); err == nil {

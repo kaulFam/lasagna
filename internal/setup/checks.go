@@ -1,6 +1,7 @@
 package setup
 
 import (
+	"context"
 	"encoding/json"
 	"fmt"
 	"os"
@@ -9,6 +10,7 @@ import (
 	"regexp"
 	"strconv"
 	"strings"
+	"time"
 
 	"github.com/vaibhavkaul/lasagna/internal/worktree"
 )
@@ -23,17 +25,68 @@ type Check struct {
 	Fix    string
 	Run    []string
 	Dir    string // where Run runs
+	// Value is what the check found, for setup to keep (the Jira check's
+	// way to Jira).
+	Value string
 }
 
 // Runner runs a command and returns its output; tests replace it.
 type Runner func(dir string, name string, args ...string) (string, error)
 
-// Exec is the real Runner.
+// Exec is the real Runner. A check that takes longer than execTimeout
+// fails, so one stuck command can't hold setup up. `claude mcp list`, which
+// checks every MCP server Claude has, is the slowest at tens of seconds.
 func Exec(dir, name string, args ...string) (string, error) {
-	cmd := exec.Command(name, args...)
+	ctx, cancel := context.WithTimeout(context.Background(), execTimeout)
+	defer cancel()
+	cmd := exec.CommandContext(ctx, name, args...)
 	cmd.Dir = dir
 	out, err := cmd.CombinedOutput()
 	return strings.TrimSpace(string(out)), err
+}
+
+const execTimeout = 60 * time.Second
+
+// How this machine reaches Jira, kept in the config as jira.via.
+const (
+	// JiraACLI: the daemon reads, creates and refreshes tickets with acli.
+	JiraACLI = "acli"
+	// JiraConnector: no acli, but Claude has the Atlassian connector, so the
+	// agents read and create tickets with their own tools.
+	JiraConnector = "connector"
+	// JiraNone: neither.
+	JiraNone = "none"
+)
+
+// ConnectorConnected reports whether `claude mcp list` output lists an
+// Atlassian MCP server that is connected (not one that needs signing in).
+func ConnectorConnected(out string) bool {
+	for _, line := range strings.Split(out, "\n") {
+		l := strings.ToLower(line)
+		if strings.Contains(l, "atlassian") && strings.Contains(l, "connected") &&
+			!strings.Contains(l, "not connected") && !strings.Contains(l, "failed") && !strings.Contains(l, "needs auth") {
+			return true
+		}
+	}
+	return false
+}
+
+// DetectJira finds how this machine reaches Jira: acli when it's logged
+// in, else Claude's Atlassian connector. It also says whether acli is
+// installed, so a fix can offer its login.
+func DetectJira(run Runner) (via string, acliInstalled bool) {
+	if _, err := LookPath("acli"); err == nil {
+		acliInstalled = true
+		if _, err := run("", "acli", "jira", "auth", "status"); err == nil {
+			return JiraACLI, true
+		}
+	}
+	if _, err := LookPath("claude"); err == nil {
+		if out, err := run("", "claude", "mcp", "list"); err == nil && ConnectorConnected(out) {
+			return JiraConnector, acliInstalled
+		}
+	}
+	return JiraNone, acliInstalled
 }
 
 // LookPath is swapped in tests.
@@ -88,6 +141,24 @@ func Checks(run Runner, repos []Repo) []Check {
 		_, err := run("", "gh", "auth", "status")
 		checks = append(checks, Check{Name: "gh login", OK: err == nil, Detail: "GitHub CLI is not logged in", Fix: "gh auth login", Run: []string{"gh", "auth", "login"}})
 	}
+	// Tickets go through acli when it's logged in, else through Claude's
+	// Atlassian connector; either will do.
+	via, acliInstalled := DetectJira(run)
+	jira := Check{Name: "Jira", OK: via != JiraNone, Value: via}
+	switch via {
+	case JiraACLI:
+		jira.Detail = "through acli"
+	case JiraConnector:
+		jira.Detail = "through Claude's Atlassian connector"
+	default:
+		jira.Detail = "no way to reach Jira, so tickets can't be created and their status isn't shown"
+		jira.Fix = "connect the Atlassian connector in Claude (claude.ai → Settings → Connectors, or /mcp in Claude Code), or install acli: brew tap atlassian/homebrew-acli && brew install acli && acli jira auth login --web"
+		if acliInstalled {
+			jira.Fix = "acli jira auth login --web, or connect the Atlassian connector in Claude (claude.ai → Settings → Connectors, or /mcp in Claude Code)"
+			jira.Run = []string{"acli", "jira", "auth", "login", "--web"}
+		}
+	}
+	checks = append(checks, jira)
 
 	_, miseErr := LookPath("mise")
 	for _, r := range repos {

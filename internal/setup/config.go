@@ -20,12 +20,33 @@ type Config struct {
 	Workdir string `yaml:"workdir"`
 	Repos   []Repo `yaml:"repos"`
 	Jira    Jira   `yaml:"jira,omitempty"`
+	// Mouse turns tmux's mouse mode on for Lasagna's server: a click
+	// focuses a pane or picks a work, and the wheel scrolls. Unset means on.
+	Mouse *bool `yaml:"mouse,omitempty"`
 }
 
-// Jira says how new tickets are made.
+// MouseOn reports whether Lasagna's tmux server takes the mouse.
+func (c Config) MouseOn() bool { return c.Mouse == nil || *c.Mouse }
+
+// Jira says how this machine reaches Jira and how new tickets are made.
 type Jira struct {
 	// IssueType is the type a new work's ticket gets; empty means Task.
 	IssueType string `yaml:"issue_type,omitempty"`
+	// Via is how Jira is reached, found by setup: acli, connector (Claude's
+	// Atlassian connector, used by the agents) or none. Empty is a config
+	// from before setup looked, which means acli.
+	Via string `yaml:"via,omitempty"`
+	// Checked is when setup found Via (RFC 3339).
+	Checked string `yaml:"checked,omitempty"`
+}
+
+// JiraVia is how Jira is reached, with a config from before setup looked
+// meaning acli, as Lasagna used then.
+func (c Config) JiraVia() string {
+	if c.Jira.Via == "" {
+		return JiraACLI
+	}
+	return c.Jira.Via
 }
 
 // Repo returns the repo called name.

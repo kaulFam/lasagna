@@ -8,6 +8,7 @@ import (
 	"os/exec"
 	"path/filepath"
 	"strings"
+	"time"
 )
 
 // Options for one run of setup.
@@ -80,7 +81,16 @@ func Run(o Options) (Config, error) {
 
 	cfg := Config{Workdir: dir, Repos: repos}
 	if prev, err := Load(o.Home); err == nil {
-		cfg.Jira = prev.Jira // what setup doesn't learn survives a rerun
+		// What setup doesn't learn survives a rerun.
+		cfg.Jira, cfg.Mouse = prev.Jira, prev.Mouse
+	}
+	for _, c := range checks {
+		if c.Name == "Jira" {
+			cfg.Jira.Via, cfg.Jira.Checked = c.Value, time.Now().UTC().Format(time.RFC3339)
+			if c.OK {
+				fmt.Fprintf(o.Out, "Jira: %s.\n", c.Detail)
+			}
+		}
 	}
 	if err := Save(o.Home, cfg); err != nil {
 		return cfg, err

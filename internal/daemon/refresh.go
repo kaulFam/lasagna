@@ -9,6 +9,7 @@ import (
 	"time"
 
 	"github.com/vaibhavkaul/lasagna/internal/links"
+	"github.com/vaibhavkaul/lasagna/internal/setup"
 )
 
 // validID is what a work id looks like.
@@ -68,7 +69,9 @@ func (s *Server) refresh() {
 		}
 	}
 	sort.Strings(keys)
-	if len(keys) > 0 {
+	// Only acli can read tickets for the daemon; otherwise the agents report
+	// them through ticket_link.
+	if len(keys) > 0 && s.config().JiraVia() == setup.JiraACLI {
 		found, err := links.Tickets(keys)
 		if err != nil && !errors.Is(err, links.ErrNotFound) {
 			for _, w := range works {

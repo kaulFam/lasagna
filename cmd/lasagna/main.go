@@ -28,6 +28,7 @@ import (
 	"github.com/vaibhavkaul/lasagna/internal/mockrail"
 	"github.com/vaibhavkaul/lasagna/internal/rail"
 	"github.com/vaibhavkaul/lasagna/internal/setup"
+	"github.com/vaibhavkaul/lasagna/internal/stop"
 	"github.com/vaibhavkaul/lasagna/internal/store"
 	"github.com/vaibhavkaul/lasagna/internal/tmux"
 	"github.com/vaibhavkaul/lasagna/internal/uninstall"
@@ -44,6 +45,8 @@ const usage = `lasagna
   lasagna setup [workdir] [--depth 2]      find the repos in a work dir, check this machine, write the config
   lasagna ui                               open the UI (starts the daemon if needed)
   lasagna daemon [--addr 127.0.0.1:7433]   run this machine's daemon
+  lasagna stop [--yes]                     end every agent, the daemon and the tmux server; works
+                                           are kept, and Enter on one resumes its agent
   lasagna uninstall [--yes] [--keep-works] [--force]
                                            remove Lasagna from this machine; refuses while a work
                                            holds changes found nowhere else
@@ -121,6 +124,8 @@ func main() {
 		return
 	case "uninstall":
 		err = runUninstall(os.Args[2:])
+	case "stop":
+		err = runStop(os.Args[2:])
 	case "hook":
 		hook.Run(os.Args[2:])
 		return
@@ -328,6 +333,36 @@ func migrateOnce() error {
 	}
 	_, err := migrate.Run(migrate.Options{}, os.Stdout)
 	return err
+}
+
+func runStop(args []string) error {
+	fs := flag.NewFlagSet("stop", flag.ExitOnError)
+	yes := fs.Bool("yes", false, "don't ask before stopping")
+	_ = fs.Parse(args)
+	plan := stop.Prepare(config.Home(), config.Socket(), func() ([]api.Work, error) {
+		c, err := client.Local()
+		if err != nil {
+			return nil, err
+		}
+		return c.List()
+	})
+	plan.Describe(os.Stdout)
+	if !plan.Running() {
+		return nil
+	}
+	if !*yes {
+		if !term.IsTerminal(int(os.Stdin.Fd())) {
+			return errors.New("not at a terminal: run with --yes to confirm")
+		}
+		fmt.Print("Stop it all? [y/N] ")
+		var answer string
+		_, _ = fmt.Scanln(&answer)
+		if !strings.HasPrefix(strings.ToLower(answer), "y") {
+			fmt.Println("Nothing stopped.")
+			return nil
+		}
+	}
+	return stop.Run(plan, os.Stdout)
 }
 
 func runUninstall(args []string) error {

@@ -11,6 +11,7 @@ import (
 	"time"
 
 	"github.com/vaibhavkaul/lasagna/internal/api"
+	"github.com/vaibhavkaul/lasagna/internal/setup"
 )
 
 // What an agent is told when the user says no, or doesn't answer.
@@ -143,18 +144,65 @@ func (s *Server) approvalsChanged(workID string) {
 }
 
 // AskedCreateTicket is ticket creation for a work's agent: the user says
-// yes first.
-func (s *Server) AskedCreateTicket(id string, req api.NewTicket) (api.Work, error) {
+// yes first. With acli the daemon then makes the ticket. Through Claude's
+// Atlassian connector the agent makes it: the answer's Do says so, and the
+// work holds a grant that lets one Jira create call past the guard.
+func (s *Server) AskedCreateTicket(id string, req api.NewTicket) (api.NewTicketResult, error) {
 	space := strings.ToUpper(strings.TrimSpace(req.Space))
+	via := s.config().JiraVia()
+	if via == setup.JiraNone {
+		return api.NewTicketResult{}, errNoJira
+	}
 	kind := strings.TrimSpace(req.Type)
 	if kind == "" {
 		kind = "ticket"
 	}
 	summary := fmt.Sprintf("Create a %s in %s: %q", kind, space, strings.TrimSpace(req.Summary))
 	if err := s.Ask(id, api.ApprovalTicket, summary, "needs your OK: create ticket in "+space); err != nil {
-		return api.Work{}, err
+		return api.NewTicketResult{}, err
 	}
-	return s.CreateTicket(id, req)
+	if via == setup.JiraConnector {
+		s.grantTicket(id)
+		w, err := s.Get(id)
+		return api.NewTicketResult{Work: w, Do: fmt.Sprintf(
+			"Approved: create it now with your Atlassian tools (space %s, summary %q, and the description), then call ticket_link with the new key, its title and status.",
+			space, strings.TrimSpace(req.Summary))}, err
+	}
+	w, err := s.CreateTicket(id, req)
+	return api.NewTicketResult{Work: w}, err
+}
+
+// errNoJira is a ticket asked for on a machine that can't reach Jira.
+var errNoJira = errors.New("this machine can't reach Jira: connect the Atlassian connector in Claude (claude.ai → Settings → Connectors) or log acli in, then run lasagna setup")
+
+// grantTTL is how long an approval to create a ticket lasts for the agent
+// to make it with its own tools.
+const grantTTL = 10 * time.Minute
+
+// grantTicket lets a work's agent make one Jira ticket with its own tools.
+func (s *Server) grantTicket(workID string) {
+	s.amu.Lock()
+	defer s.amu.Unlock()
+	if s.grants == nil {
+		s.grants = map[string][]time.Time{}
+	}
+	s.grants[workID] = append(s.grants[workID], time.Now().Add(grantTTL))
+}
+
+// takeTicketGrant uses up one of a work's grants, and reports whether it
+// had one that hasn't expired.
+func (s *Server) takeTicketGrant(workID string) bool {
+	s.amu.Lock()
+	defer s.amu.Unlock()
+	now := time.Now()
+	for i, until := range s.grants[workID] {
+		if now.Before(until) {
+			s.grants[workID] = append(s.grants[workID][:i:i], s.grants[workID][i+1:]...)
+			return true
+		}
+	}
+	delete(s.grants, workID)
+	return false
 }
 
 // OpenPR pushes the work's branch of a repo and opens a pull request from

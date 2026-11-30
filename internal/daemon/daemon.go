@@ -13,6 +13,7 @@ import (
 	"net/http"
 	"os"
 	"path/filepath"
+	"regexp"
 	"strings"
 	"sync"
 	"time"
@@ -69,6 +70,9 @@ type Server struct {
 	amu       sync.Mutex
 	approvals map[string]*pendingApproval
 	aseq      int
+	// grants are approved Jira creates a work's agent may still make with
+	// its own tools, by work id, as expiry times.
+	grants map[string][]time.Time
 
 	mu       sync.Mutex
 	subs     map[chan api.Event]struct{}
@@ -117,6 +121,7 @@ func (s *Server) routes(guard func(http.HandlerFunc) http.HandlerFunc) http.Hand
 	mux.HandleFunc("GET /repos", guard(s.reposHandler))
 	mux.HandleFunc("POST /guard", guard(s.guardHandler))
 	mux.HandleFunc("POST /works/{id}/start", guard(s.startHandler))
+	mux.HandleFunc("POST /works/{id}/resume", guard(s.resumeHandler))
 	mux.HandleFunc("POST /works/{id}/attachments", guard(s.attachmentHandler))
 	mux.HandleFunc("GET /works/{id}/attachments/{n}", guard(s.attachmentFileHandler))
 	mux.HandleFunc("POST /works/{id}/links", guard(s.addLinkHandler))
@@ -212,23 +217,36 @@ func (s *Server) Create(req api.CreateWork) (api.Work, error) {
 	cfg := s.config()
 
 	var tickets []api.Ticket
-	var refreshErr string
+	var refreshErr, ticketSpace string
+	via := cfg.JiraVia()
 	if keys := work.Keys(summary); len(keys) > 0 {
-		found, err := links.Tickets(keys)
-		switch {
-		case errors.Is(err, links.ErrNotFound):
-			return api.Work{}, err
-		case err != nil:
-			// Jira can't be asked right now: link the keys anyway and say why
-			// their details are missing.
-			refreshErr = err.Error()
+		// Only acli can look keys up; without it the agent fills in their
+		// details with ticket_link.
+		found := map[string]api.Ticket{}
+		if via == setup.JiraACLI {
+			var err error
+			found, err = links.Tickets(keys)
+			switch {
+			case errors.Is(err, links.ErrNotFound):
+				return api.Work{}, err
+			case err != nil:
+				// Jira can't be asked right now: link the keys anyway and say
+				// why their details are missing.
+				refreshErr = err.Error()
+			}
 		}
 		for _, k := range keys {
 			t := found[k]
 			t.Key, t.How = k, api.TicketLinked
 			tickets = append(tickets, t)
 		}
-	} else if space := strings.ToUpper(strings.TrimSpace(req.JiraSpace)); space != "" {
+	} else if space := strings.ToUpper(strings.TrimSpace(req.JiraSpace)); space != "" && via == setup.JiraNone {
+		return api.Work{}, errNoJira
+	} else if space != "" && via == setup.JiraConnector {
+		// The agent makes the ticket with Claude's Atlassian connector: its
+		// first prompt asks it to, and the work holds a grant for it.
+		ticketSpace = space
+	} else if space != "" {
 		issueType := cfg.Jira.IssueType
 		if issueType == "" {
 			issueType = "Task"
@@ -263,7 +281,7 @@ func (s *Server) Create(req api.CreateWork) (api.Work, error) {
 		status = api.StatusQueued
 	}
 	w, err := s.Store.Insert(api.Work{ID: id, Summary: summary, Folder: folder, Session: id, Status: status,
-		ParentID: req.ParentID, Handoff: strings.TrimSpace(req.Handoff)})
+		ParentID: req.ParentID, Handoff: strings.TrimSpace(req.Handoff), TicketSpace: ticketSpace})
 	if err != nil {
 		return api.Work{}, err
 	}
@@ -357,6 +375,66 @@ func (s *Server) Start(id string) (api.Work, error) {
 	}
 	return w, err
 }
+
+// Resume restarts the agent of a work whose agent ended, in the work's
+// folder with the same settings. It carries on the last conversation there
+// when Claude kept one, and otherwise starts afresh with the first prompt.
+func (s *Server) Resume(id string) (api.Work, error) {
+	s.changing.Lock()
+	defer s.changing.Unlock()
+	w, err := s.Store.Get(id)
+	if err != nil {
+		return w, err
+	}
+	if w.Status != api.StatusEnded {
+		return w, fmt.Errorf("work %s is %s, not ended", id, w.Status)
+	}
+	// An ended agent's session is normally gone; make sure.
+	_, _ = s.Tmux.Run("kill-session", "-t", "="+w.Session)
+	command, prompt := "claude", s.firstPrompt(w)
+	if HasConversation(w.Folder) {
+		command, prompt = "claude --continue", ""
+	}
+	status := api.StatusRunning
+	if s.HookSocket != "" {
+		status = api.StatusStarting
+	}
+	if err := s.setStatus(id, status, ""); err != nil {
+		return w, err
+	}
+	if err := s.start(w, command, prompt); err != nil {
+		_ = s.setStatus(id, api.StatusEnded, "")
+		return api.Work{}, err
+	}
+	w, err = s.Store.Get(id)
+	if err == nil {
+		s.publish("updated", w)
+	}
+	return w, err
+}
+
+// HasConversation reports whether Claude kept a conversation for a folder:
+// a transcript in ~/.claude/projects/<the folder's path, with every
+// character but letters, digits and "-" turned into "-">.
+func HasConversation(folder string) bool {
+	home, err := os.UserHomeDir()
+	if err != nil {
+		return false
+	}
+	folders := []string{folder}
+	if real, err := filepath.EvalSymlinks(folder); err == nil && real != folder {
+		folders = append(folders, real) // Claude names it by its real path
+	}
+	for _, f := range folders {
+		name := nonWord.ReplaceAllString(f, "-")
+		if found, _ := filepath.Glob(filepath.Join(home, ".claude", "projects", name, "*.jsonl")); len(found) > 0 {
+			return true
+		}
+	}
+	return false
+}
+
+var nonWord = regexp.MustCompile(`[^A-Za-z0-9-]`)
 
 // firstPrompt is what a work's agent is first asked: its summary, and for
 // a work spun off from another, that work and its handoff.
@@ -541,6 +619,11 @@ func (s *Server) start(w api.Work, command, prompt string) error {
 				prompt = " " + prompt
 			}
 			command += " " + tmux.Quote(prompt)
+			if w.TicketSpace != "" && len(w.Tickets) == 0 {
+				// The first prompt asks for the work's ticket, which counts
+				// as approved.
+				s.grantTicket(w.ID)
+			}
 		}
 		path := s.ClaudeConfig
 		if path == "" {
@@ -679,10 +762,10 @@ func (s *Server) AddRepo(id, name string) (api.Work, error) {
 }
 
 // LinkTicket links another ticket to a work, after checking Jira knows it.
-func (s *Server) LinkTicket(id, key string) (api.Work, error) {
+func (s *Server) LinkTicket(id string, req api.LinkTicket) (api.Work, error) {
 	s.changing.Lock()
 	defer s.changing.Unlock()
-	key = strings.ToUpper(strings.TrimSpace(key))
+	key := strings.ToUpper(strings.TrimSpace(req.Key))
 	if !work.IsKey(key) {
 		return api.Work{}, fmt.Errorf("%q is not an issue key", key)
 	}
@@ -690,14 +773,27 @@ func (s *Server) LinkTicket(id, key string) (api.Work, error) {
 		return api.Work{}, err
 	}
 	t := api.Ticket{Key: key, How: api.TicketLinked}
-	found, err := links.Tickets([]string{key})
-	if errors.Is(err, links.ErrNotFound) {
-		return api.Work{}, err
+	if s.config().JiraVia() == setup.JiraACLI {
+		// acli looks the ticket up, so what the agent says isn't needed.
+		found, err := links.Tickets([]string{key})
+		if errors.Is(err, links.ErrNotFound) {
+			return api.Work{}, err
+		}
+		if f, ok := found[key]; ok {
+			t.Title, t.Status, t.URL = f.Title, f.Status, f.URL
+		}
+		if err := s.Store.AddTicket(id, t); err != nil {
+			return api.Work{}, err
+		}
+		return s.changed(id)
 	}
-	if f, ok := found[key]; ok {
-		t.Title, t.Status, t.URL = f.Title, f.Status, f.URL
+	// Without acli the agent read the ticket with its own tools: keep what
+	// it says, and when, so the work pane can show how old the status is.
+	t.Title, t.Status, t.URL = strings.TrimSpace(req.Title), strings.TrimSpace(req.Status), strings.TrimSpace(req.URL)
+	if t.Status != "" || t.Title != "" {
+		t.Checked = time.Now().Unix()
 	}
-	if err := s.Store.AddTicket(id, t); err != nil {
+	if err := s.Store.ReportTicket(id, t); err != nil {
 		return api.Work{}, err
 	}
 	return s.changed(id)
@@ -935,13 +1031,20 @@ func (s *Server) setStatus(id, status, detail string) error {
 }
 
 // serverOptions sets what every UI on this socket relies on: no delay on
-// Escape, and no status line (the rail shows the works).
+// Escape, no status line (the rail shows the works), and the mouse.
 func (s *Server) serverOptions() {
 	_, _ = s.Tmux.Run("set-option", "-s", "escape-time", "0")
 	_, _ = s.Tmux.Run("set-option", "-g", "status", "off")
 	// Ending the work a client is looking at moves the client to another
 	// session (another work, or home) instead of detaching it.
 	_, _ = s.Tmux.Run("set-option", "-g", "detach-on-destroy", "off")
+	// Clicks focus a pane or pick a work in the rail, and the wheel
+	// scrolls, unless the config turns it off (`mouse: false`).
+	mouse := "on"
+	if !s.config().MouseOn() {
+		mouse = "off"
+	}
+	_, _ = s.Tmux.Run("set-option", "-g", "mouse", mouse)
 }
 
 // markPane records what one of Lasagna's own panes is, so `lasagna update`
@@ -1098,7 +1201,12 @@ func (s *Server) linkTicketHandler(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, err.Error(), http.StatusBadRequest)
 		return
 	}
-	wk, err := s.LinkTicket(r.PathValue("id"), req.Key)
+	wk, err := s.LinkTicket(r.PathValue("id"), req)
+	reply(w, http.StatusOK, wk, err)
+}
+
+func (s *Server) resumeHandler(w http.ResponseWriter, r *http.Request) {
+	wk, err := s.Resume(r.PathValue("id"))
 	reply(w, http.StatusOK, wk, err)
 }
 

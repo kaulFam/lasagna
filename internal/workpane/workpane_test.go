@@ -4,6 +4,7 @@ import (
 	"fmt"
 	"strings"
 	"testing"
+	"time"
 
 	tea "github.com/charmbracelet/bubbletea"
 	"github.com/charmbracelet/lipgloss"
@@ -228,5 +229,70 @@ func TestShortPaneScrollsAndFits(t *testing.T) {
 	}
 	if !strings.Contains(view, "#12") || !strings.Contains(view, "↑ more") || !strings.Contains(view, "x complete") {
 		t.Fatalf("selected PR, scroll marker or key help missing:\n%s", view)
+	}
+}
+
+// A click selects an item, a click on the selected item opens it, and the
+// wheel moves the selection; in a scrolled pane a click still lands on the
+// item drawn there.
+func TestClickAndWheel(t *testing.T) {
+	var prs []api.PR
+	for i := 1; i <= 12; i++ {
+		prs = append(prs, api.PR{Repo: "o/r", Number: i, Title: fmt.Sprintf("change number %d", i), State: "OPEN", URL: fmt.Sprintf("https://github.com/o/r/pull/%d", i)})
+	}
+	w := api.Work{ID: "w-1", Summary: "Many PRs", Status: api.StatusIdle, LinkedPRs: prs}
+	var opened []string
+	var m tea.Model = Model{id: "w-1", width: 46, height: 20, openURL: func(u string) { opened = append(opened, u) }}
+	m, _ = m.Update(eventMsg(api.Event{Type: "snapshot", Works: []api.Work{w}}))
+	// rowOf is the first screen line whose drawn text holds want.
+	rowOf := func(want string) int {
+		t.Helper()
+		for y, line := range strings.Split(ansi.Strip(m.View()), "\n") {
+			if strings.Contains(line, want) {
+				return y
+			}
+		}
+		t.Fatalf("%q not on screen:\n%s", want, ansi.Strip(m.View()))
+		return -1
+	}
+	click := func(y int) {
+		m, _ = m.Update(tea.MouseMsg{X: 6, Y: y, Button: tea.MouseButtonLeft, Action: tea.MouseActionPress})
+	}
+	click(rowOf("#3 "))
+	if got := m.(Model).cursor; got != 2 || len(opened) != 0 {
+		t.Fatalf("first click on #3: cursor %d, opened %v", got, opened)
+	}
+	click(rowOf("#3 "))
+	if len(opened) != 1 || opened[0] != "https://github.com/o/r/pull/3" {
+		t.Fatalf("second click on #3 opened %v", opened)
+	}
+	click(0) // the "Work w-1" header
+	if got := m.(Model).cursor; got != 2 {
+		t.Fatalf("a click on the header moved the cursor to %d", got)
+	}
+	for range 8 {
+		m, _ = m.Update(tea.MouseMsg{Button: tea.MouseButtonWheelDown, Action: tea.MouseActionPress})
+	}
+	if got := m.(Model).cursor; got != 10 {
+		t.Fatalf("cursor after 8 wheel steps down from 2 = %d, want 10", got)
+	}
+	// Scrolled now: a click on #9, drawn under the "↑ more" marker, picks #9.
+	if !strings.Contains(ansi.Strip(m.View()), "↑ more") {
+		t.Fatalf("pane didn't scroll:\n%s", ansi.Strip(m.View()))
+	}
+	click(rowOf("#9 "))
+	if got := m.(Model).cursor; got != 8 {
+		t.Fatalf("click on #9 in a scrolled pane: cursor %d, want 8", got)
+	}
+}
+
+// A status the agent reported says how old it is.
+func TestReportedTicketStatusShowsAge(t *testing.T) {
+	w := api.Work{ID: "w-1", Summary: "Speed up login",
+		Tickets: []api.Ticket{{Key: "B2B-1", Status: "In Progress", Checked: time.Now().Add(-2*time.Hour - time.Minute).Unix()}}}
+	var m tea.Model = Model{id: "w-1", width: 80}
+	m, _ = m.Update(eventMsg(api.Event{Type: "snapshot", Works: []api.Work{w}}))
+	if !strings.Contains(m.View(), "B2B-1 In Progress · 2h ago") {
+		t.Fatalf("no status age:\n%s", m.View())
 	}
 }

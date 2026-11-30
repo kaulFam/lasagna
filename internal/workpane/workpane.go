@@ -11,6 +11,7 @@ import (
 	"runtime"
 	"sort"
 	"strings"
+	"time"
 
 	tea "github.com/charmbracelet/bubbletea"
 	"github.com/charmbracelet/lipgloss"
@@ -63,6 +64,9 @@ type Model struct {
 	switchTo func(id string, start bool) error
 	// decide answers an approval; nil means the daemon's API.
 	decide func(approvalID string, approve bool) error
+	// openURL opens a link in the browser or app for it; nil means the
+	// system's open command. Tests replace it.
+	openURL func(url string)
 }
 
 // link is something in the pane the cursor can rest on: what `o` opens, or
@@ -239,6 +243,27 @@ func (m Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		m.err = ""
 	case errMsg:
 		m.err = string(msg)
+	case tea.MouseMsg:
+		switch {
+		case msg.Button == tea.MouseButtonWheelUp:
+			return m.Update(tea.KeyMsg{Type: tea.KeyRunes, Runes: []rune("k")})
+		case msg.Button == tea.MouseButtonWheelDown:
+			return m.Update(tea.KeyMsg{Type: tea.KeyRunes, Runes: []rune("j")})
+		case msg.Button == tea.MouseButtonLeft && msg.Action == tea.MouseActionPress:
+			i, ok := m.itemAt(msg.Y)
+			if !ok {
+				return m, nil
+			}
+			// A click answers no pending y/n question: it moves on.
+			m.confirm, m.confirmPR, m.confirmStart = 0, "", ""
+			if i != m.cursor {
+				// The first click selects the item.
+				m.cursor = i
+				return m, nil
+			}
+			// A click on the selected item opens it, as o does.
+			return m.Update(tea.KeyMsg{Type: tea.KeyRunes, Runes: []rune("o")})
+		}
 	case tea.KeyMsg:
 		w, ok := m.work()
 		if !ok {
@@ -305,7 +330,11 @@ func (m Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 				return m, nil
 			}
 			if m.cursor < len(ls) && ls[m.cursor].url != "" {
-				open(ls[m.cursor].url)
+				if m.openURL != nil {
+					m.openURL(ls[m.cursor].url)
+				} else {
+					open(ls[m.cursor].url)
+				}
 			}
 		case "e":
 			rail.Popup(m.exe, 14, "dialog", "edit", w.ID)
@@ -425,7 +454,17 @@ func wrap(s string, width int) string {
 	return lipgloss.NewStyle().Width(width).Render(s)
 }
 
-func (m Model) View() string {
+func (m Model) View() string { return m.render().text }
+
+// rendered is the pane as drawn, with where each item's lines landed in the
+// body, and which part of the body the window shows.
+type rendered struct {
+	text  string
+	spans [][2]int // per item, its first and last body line
+	win   window
+}
+
+func (m Model) render() rendered {
 	width := m.width
 	if width == 0 {
 		width = 46
@@ -433,9 +472,9 @@ func (m Model) View() string {
 	w, ok := m.work()
 	if !ok {
 		if m.err != "" {
-			return errStyle.Render(m.err)
+			return rendered{text: errStyle.Render(m.err)}
 		}
-		return dimStyle.Render("waiting for the daemon…")
+		return rendered{text: dimStyle.Render("waiting for the daemon…")}
 	}
 	var b strings.Builder
 	b.WriteString(headStyle.Render("Work "+w.ID) + "\n")
@@ -454,6 +493,7 @@ func (m Model) View() string {
 	// The lines the selected item takes, so a pane too short for everything
 	// can scroll to keep it in view. -1 means no item is selected.
 	selFrom, selTo := -1, -1
+	var spans [][2]int
 	// item draws one selectable item: lead (indent and glyph), then text
 	// wrapped to two lines under itself, highlighted when selected.
 	item := func(lead, text string) string {
@@ -462,10 +502,11 @@ func (m Model) View() string {
 		var out strings.Builder
 		indent := strings.Repeat(" ", lipgloss.Width(lead))
 		lines := itemLines(text, width-lipgloss.Width(lead))
+		// Callers write what's before the item to b before calling.
+		from := strings.Count(b.String(), "\n")
+		spans = append(spans, [2]int{from, from + len(lines) - 1})
 		if selected {
-			// Callers write what's before the item to b before calling.
-			selFrom = strings.Count(b.String(), "\n")
-			selTo = selFrom + len(lines) - 1
+			selFrom, selTo = from, from+len(lines)-1
 		}
 		for i, line := range lines {
 			if selected {
@@ -498,6 +539,10 @@ func (m Model) View() string {
 			status = "?"
 		}
 		text := t.Key + " " + status
+		if t.Checked != 0 {
+			// The agent reported this status; say how old it is.
+			text += " · " + ago(time.Since(time.Unix(t.Checked, 0)))
+		}
 		if t.Title != "" {
 			text += " · " + t.Title
 		}
@@ -563,23 +608,62 @@ func (m Model) View() string {
 		b.WriteString("\n" + errStyle.Render(m.err) + "\n")
 	}
 	help := dimStyle.Render(wrap("j/k move · o open · e edit · a image · l link · d remove · x complete", width))
-	return fit(strings.TrimRight(b.String(), "\n"), help, m.height, selFrom, selTo)
+	text, win := fit(strings.TrimRight(b.String(), "\n"), help, m.height, selFrom, selTo)
+	return rendered{text: text, spans: spans, win: win}
+}
+
+// itemAt is the item on screen line y, if a click there lands on one.
+func (m Model) itemAt(y int) (int, bool) {
+	r := m.render()
+	line, ok := r.win.bodyLine(y)
+	if !ok {
+		return 0, false
+	}
+	for i, sp := range r.spans {
+		if line >= sp[0] && line <= sp[1] {
+			return i, true
+		}
+	}
+	return 0, false
+}
+
+// window is the part of the body a short pane shows: from body line start,
+// room lines, with "↑ more" over its first line when start > 0 and
+// "↓ more" over its last when more is cut below. room 0 means the whole
+// body shows.
+type window struct {
+	start, room, body int
+}
+
+// bodyLine maps a screen line to the body line drawn there, or false for a
+// marker, the footer, or past the end.
+func (w window) bodyLine(y int) (int, bool) {
+	if y < 0 {
+		return 0, false
+	}
+	if w.room == 0 {
+		return y, y < w.body
+	}
+	if y >= w.room || (y == 0 && w.start > 0) || (y == w.room-1 && w.start+w.room < w.body) {
+		return 0, false
+	}
+	return w.start + y, true
 }
 
 // fit returns body above footer in at most height lines. When the body
 // doesn't fit, it shows a window of it that holds the selected lines
 // (from..to; -1 when nothing is selected), and says what's cut off above
 // and below. The footer always shows. A height of 0 means no limit.
-func fit(body, footer string, height, from, to int) string {
+func fit(body, footer string, height, from, to int) (string, window) {
 	lines := strings.Split(body, "\n")
 	foot := strings.Split(footer, "\n")
 	room := height - len(foot) - 1 // a blank line between body and footer
 	if height <= 0 || len(lines) <= room {
-		return body + "\n\n" + footer
+		return body + "\n\n" + footer, window{body: len(lines)}
 	}
 	if room < 3 {
 		// Too short for a window with its markers: the footer goes first.
-		return strings.Join(lines[:max(room+1, 0)], "\n")
+		return strings.Join(lines[:max(room+1, 0)], "\n"), window{room: max(room+1, 0), body: len(lines)}
 	}
 	start := 0
 	if from >= 0 && to >= room-1 {
@@ -589,14 +673,14 @@ func fit(body, footer string, height, from, to int) string {
 		start = min(start, from-1)
 	}
 	start = max(start, 0)
-	window := append([]string(nil), lines[start:min(start+room, len(lines))]...)
+	shown := append([]string(nil), lines[start:min(start+room, len(lines))]...)
 	if start > 0 {
-		window[0] = dimStyle.Render("  ↑ more")
+		shown[0] = dimStyle.Render("  ↑ more")
 	}
 	if start+room < len(lines) {
-		window[len(window)-1] = dimStyle.Render("  ↓ more")
+		shown[len(shown)-1] = dimStyle.Render("  ↓ more")
 	}
-	return strings.Join(window, "\n") + "\n\n" + footer
+	return strings.Join(shown, "\n") + "\n\n" + footer, window{start: start, room: room, body: len(lines)}
 }
 
 // Run runs the pane for $LASAGNA_WORK until it is killed with its pane.
@@ -607,7 +691,7 @@ func Run() error {
 	}
 	// The alternate screen redraws the pane in place. Drawn inline, a view
 	// taller than the pane left its old header lines behind on each update.
-	p := tea.NewProgram(Model{id: os.Getenv("LASAGNA_WORK"), exe: exe}, tea.WithAltScreen())
+	p := tea.NewProgram(Model{id: os.Getenv("LASAGNA_WORK"), exe: exe}, tea.WithAltScreen(), tea.WithMouseCellMotion())
 	go rail.Follow(p, func(ev api.Event) tea.Msg { return eventMsg(ev) }, func(s string) tea.Msg { return errMsg(s) })
 	_, err = p.Run()
 	return err
@@ -713,4 +797,18 @@ func prText(repo string, p api.PR) string {
 		return head + " …" + title
 	}
 	return head + review + title
+}
+
+// ago says how long ago something was, roughly: "just now", "5m ago",
+// "2h ago", "3d ago".
+func ago(d time.Duration) string {
+	switch {
+	case d < time.Minute:
+		return "just now"
+	case d < time.Hour:
+		return fmt.Sprintf("%dm ago", int(d.Minutes()))
+	case d < 48*time.Hour:
+		return fmt.Sprintf("%dh ago", int(d.Hours()))
+	}
+	return fmt.Sprintf("%dd ago", int(d.Hours()/24))
 }

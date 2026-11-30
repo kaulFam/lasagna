@@ -87,7 +87,7 @@ func TestClaudeStartsWithToolsSettingsAndWorkdir(t *testing.T) {
 	}
 	var guarded bool
 	for _, e := range settings.Hooks["PreToolUse"] {
-		if e.Matcher == "Edit|Write|MultiEdit|NotebookEdit|Bash" && strings.HasSuffix(e.Hooks[0].Command, " hook guard") {
+		if e.Matcher == "Edit|Write|MultiEdit|NotebookEdit|Bash|mcp__.*([Aa]tlassian|[Jj]ira).*" && strings.HasSuffix(e.Hooks[0].Command, " hook guard") {
 			guarded = true
 		}
 	}
