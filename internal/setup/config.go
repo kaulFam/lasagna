@@ -23,6 +23,16 @@ type Config struct {
 	// Mouse turns tmux's mouse mode on for Lasagna's server: a click
 	// focuses a pane or picks a work, and the wheel scrolls. Unset means on.
 	Mouse *bool `yaml:"mouse,omitempty"`
+	// Web is the web UI on this machine's Tailscale address.
+	Web Web `yaml:"web,omitempty"`
+}
+
+// Web says whether the daemon serves the web UI on the tailnet, and on
+// which port. It is changed with `lasagna web on|off` or w on the rail.
+type Web struct {
+	Enabled bool `yaml:"enabled,omitempty"`
+	// Port is the port on the Tailscale address; zero means the daemon's.
+	Port int `yaml:"port,omitempty"`
 }
 
 // MouseOn reports whether Lasagna's tmux server takes the mouse.

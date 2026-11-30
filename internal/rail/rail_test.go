@@ -214,3 +214,19 @@ func TestClickAndWheel(t *testing.T) {
 		t.Fatalf("click on card 6 in a scrolled rail: cursor %d, shown %v", m.cursor, shown)
 	}
 }
+
+// The header says when the web UI is on the tailnet, and w is in the help.
+func TestRailShowsWeb(t *testing.T) {
+	var m tea.Model = model{width: 40, height: 30}
+	if v := m.View(); strings.Contains(v, "web ●") || !strings.Contains(v, "w web") {
+		t.Fatalf("off:\n%s", v)
+	}
+	m, _ = m.Update(eventMsg(api.Event{Type: "web", Status: "on"}))
+	if v := m.View(); !strings.Contains(v, "web ●") {
+		t.Fatalf("on:\n%s", v)
+	}
+	m, _ = m.Update(eventMsg(api.Event{Type: "web", Status: "off"}))
+	if v := m.View(); strings.Contains(v, "web ●") {
+		t.Fatalf("off again:\n%s", v)
+	}
+}

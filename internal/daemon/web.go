@@ -22,12 +22,13 @@ import (
 )
 
 // The browser UI signs in once and then carries a session cookie, so the
-// token never sits in the page or its address.
+// token never sits in the page, and a link with the token is redirected
+// to one without it.
 const (
 	sessionCookie = "lasagna_session"
 	sessionTTL    = 30 * 24 * time.Hour
-	// A login code is what `lasagna web` prints in a link: good once, and
-	// only for a short while.
+	// A login code (POST /web/code) signs a browser in once, and only for
+	// a short while.
 	loginCodeTTL = 10 * time.Minute
 )
 
@@ -126,10 +127,11 @@ func (s *Server) setSession(w http.ResponseWriter, r *http.Request) {
 
 // webRoutes adds the browser UI and the calls only it needs.
 func (s *Server) webRoutes(mux *http.ServeMux, guard func(http.HandlerFunc) http.HandlerFunc) {
-	mux.HandleFunc("GET /{$}", web.Index)
+	mux.HandleFunc("GET /{$}", s.page)
 	mux.Handle("GET /app/", web.Assets())
-	// /login?code=... signs in with a code from `lasagna web`; plain /login
-	// is the page, which asks for the token.
+	// /login?code=... signs in with a one-time code; /login?token=... and
+	// /?token=... with the link `lasagna web` prints; plain /login is the
+	// page, which asks for the token.
 	mux.HandleFunc("GET /login", func(w http.ResponseWriter, r *http.Request) {
 		if code := r.URL.Query().Get("code"); code != "" {
 			if !s.webAuth().takeCode(code) {
@@ -140,8 +142,10 @@ func (s *Server) webRoutes(mux *http.ServeMux, guard func(http.HandlerFunc) http
 			http.Redirect(w, r, "/", http.StatusSeeOther)
 			return
 		}
-		web.Index(w, r)
+		s.page(w, r)
 	})
+	mux.HandleFunc("GET /web", guard(s.webStatusHandler))
+	mux.HandleFunc("POST /web", guard(s.setWebHandler))
 	mux.HandleFunc("POST /session", func(w http.ResponseWriter, r *http.Request) {
 		var req struct {
 			Token string `json:"token"`
@@ -176,6 +180,29 @@ func (s *Server) webRoutes(mux *http.ServeMux, guard func(http.HandlerFunc) http
 	mux.HandleFunc("POST /works/{id}/send", guard(s.sendHandler))
 	mux.HandleFunc("POST /works/{id}/keys", guard(s.keysHandler))
 	mux.HandleFunc("GET /works/{id}/screen", guard(s.screenHandler))
+}
+
+// page serves the app. A link with ?token= signs the browser in and is
+// sent on without the token, so it leaves the address bar and history.
+func (s *Server) page(w http.ResponseWriter, r *http.Request) {
+	w.Header().Set("Referrer-Policy", "no-referrer")
+	q := r.URL.Query()
+	tok, ok := q["token"]
+	if !ok {
+		web.Index(w, r)
+		return
+	}
+	if len(tok) != 1 || subtle.ConstantTimeCompare([]byte(strings.TrimSpace(tok[0])), []byte(s.Token)) != 1 {
+		http.Redirect(w, r, "/login?login=bad", http.StatusSeeOther)
+		return
+	}
+	s.setSession(w, r)
+	q.Del("token")
+	to := "/"
+	if len(q) > 0 {
+		to += "?" + q.Encode()
+	}
+	http.Redirect(w, r, to, http.StatusSeeOther)
 }
 
 // agentPane is the tmux target of a work's agent pane.

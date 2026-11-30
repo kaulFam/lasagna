@@ -65,6 +65,16 @@ type Server struct {
 	// ApprovalTimeout is how long an agent's request waits for the user's
 	// yes or no. Zero means ten minutes.
 	ApprovalTimeout time.Duration
+	// Addr is the daemon's own listener (host:port), for the web UI's
+	// local link and its default port on the tailnet.
+	Addr string
+	// Tailnet finds this machine's Tailscale address; nil means
+	// FindTailnet. Tests replace it.
+	Tailnet func() (Tailnet, error)
+
+	// web is the web UI's listener on the tailnet, under wmu.
+	wmu sync.Mutex
+	web webHost
 
 	// approvals are the requests waiting for the user, by id.
 	amu       sync.Mutex

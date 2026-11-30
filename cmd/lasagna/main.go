@@ -51,7 +51,7 @@ const usage = `lasagna
                                            remove Lasagna from this machine; refuses while a work
                                            holds changes found nowhere else
   lasagna history [--json]                 completed works, most recent first
-  lasagna web [--url URL]                  a link that signs a browser in to the web UI
+  lasagna web [on|off|open]                the web UI: its links, on the tailnet or not, open in Chrome
   lasagna update [--force]                 install the latest release and restart Lasagna's own
                                            daemon and panes on it; agents keep running
   lasagna bench [--cols 273 --rows 123 --reps 5]
@@ -194,6 +194,7 @@ func runDaemon(args []string) error {
 		WorkpaneCommand: tmux.Quote(exe) + " workpane",
 		WelcomeCommand:  tmux.Quote(exe) + " welcome",
 		Version:         version,
+		Addr:            ln.Addr().String(),
 		// The agent runs `lasagna work ...`, so this binary goes first on PATH.
 		PaneEnv: []string{"LASAGNA_HOME=" + home, "LASAGNA_SOCKET=" + config.Socket(),
 			"PATH=" + filepath.Dir(exe) + string(os.PathListSeparator) + os.Getenv("PATH")},
@@ -204,6 +205,8 @@ func runDaemon(args []string) error {
 	go srv.Watch(context.Background())
 	go srv.CheckUpdates(context.Background())
 	go srv.Poll(context.Background())
+	// The web UI on the tailnet, when it was on before this start.
+	go srv.RestoreWeb(context.Background())
 	go func() { _ = http.Serve(local, srv.LocalHandler()) }()
 	fmt.Printf("lasagna daemon on http://%s (socket %s, token in %s)\n", ln.Addr(), config.Socket(), filepath.Join(home, "token"))
 	return http.Serve(ln, srv.Handler())

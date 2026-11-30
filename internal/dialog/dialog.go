@@ -395,8 +395,10 @@ func RunPopup(args []string) error {
 		}
 		_, err = tea.NewProgram(historyModel{works: works}).Run()
 		return err
+	case "web":
+		return runWebPopup(c)
 	default:
-		return errors.New("usage: lasagna dialog new | edit <work id> | attach <work id> | link <work id> | complete <work id> | history")
+		return errors.New("usage: lasagna dialog new | edit <work id> | attach <work id> | link <work id> | complete <work id> | history | web")
 	}
 	_, err = tea.NewProgram(p).Run()
 	return err

@@ -330,6 +330,27 @@ func (c *Client) Guard(g api.Guard) (api.GuardDecision, error) {
 	return d, err
 }
 
+// WebStatus says whether the web UI is served on the tailnet, with the
+// links that sign a browser in.
+func (c *Client) WebStatus() (api.WebStatus, error) {
+	var st api.WebStatus
+	err := c.do("GET", "/web", nil, &st)
+	return st, err
+}
+
+// SetWeb turns the web UI on the tailnet on or off. Turning it on fails,
+// with the status, when the daemon couldn't serve it.
+func (c *Client) SetWeb(on bool) (api.WebStatus, error) {
+	var st api.WebStatus
+	if err := c.do("POST", "/web", api.SetWeb{Enabled: on}, &st); err != nil {
+		return st, err
+	}
+	if on && st.Listening == "" && st.Error != "" {
+		return st, errors.New(st.Error)
+	}
+	return st, nil
+}
+
 // LoginCode asks the daemon for a one-time code that signs a browser in to
 // the web UI at /login?code=.
 func (c *Client) LoginCode() (string, error) {

@@ -103,8 +103,10 @@ const fail = (e: any) => { if (!(e instanceof HttpError && e.status === 401)) sh
 
 function Login({ onDone }: { onDone: () => void }) {
   const [token, setToken] = useState('');
-  const [err, setErr] = useState(new URLSearchParams(location.search).get('login') === 'expired'
-    ? 'That sign-in link was used or has expired. Run `lasagna web` for a new one, or paste the token.' : '');
+  const [err, setErr] = useState(({
+    expired: 'That sign-in link was used or has expired. Run `lasagna web` for the current link, or paste the token.',
+    bad: "That link's token isn't this daemon's. Run `lasagna web` (or press w on the rail) for the current link.",
+  } as Record<string, string>)[new URLSearchParams(location.search).get('login') || ''] || '');
   const submit = async (e: Event) => {
     e.preventDefault();
     const r = await fetch('/session', { method: 'POST', credentials: 'same-origin', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ token: token.trim() }) });
@@ -114,7 +116,7 @@ function Login({ onDone }: { onDone: () => void }) {
     <div class="login">
       <form onSubmit={submit}>
         <h1 style="margin:0">Lasagna</h1>
-        <p class="muted" style="margin:0">Run <code>lasagna web</code> on the machine for a sign-in link, or paste the token from <code>~/.lasagna/token</code>.</p>
+        <p class="muted" style="margin:0">Open the link from <code>lasagna web</code> (or <b>w</b> on the rail), or paste the token from <code>~/.lasagna/token</code>.</p>
         <label for="token" class="sr">Token</label>
         <input id="token" type="password" autocomplete="current-password" placeholder="Token" value={token} onInput={(e: any) => setToken(e.target.value)} autoFocus />
         {err && <div class="s-needs" role="alert">{err}</div>}

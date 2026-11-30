@@ -22,6 +22,7 @@ var (
 	headStyle    = lipgloss.NewStyle().Bold(true).Foreground(lipgloss.Color("11"))
 	currentStyle = lipgloss.NewStyle().Foreground(lipgloss.Color("10"))
 	dimStyle     = lipgloss.NewStyle().Foreground(lipgloss.Color("8"))
+	webStyle     = lipgloss.NewStyle().Foreground(lipgloss.Color("10"))
 )
 
 type eventMsg api.Event
@@ -37,6 +38,8 @@ type model struct {
 	height  int
 	// latest is a newer release the daemon knows of, or "".
 	latest string
+	// web is whether the web UI is served on the tailnet.
+	web bool
 	// open shows a work in this client: nil means start it if it's queued,
 	// then switch to its session. Tests replace it.
 	open func(api.Work) error
@@ -85,8 +88,12 @@ func (m model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		// otherwise stay below the new frame.
 		return m, tea.ClearScreen
 	case eventMsg:
-		if api.Event(msg).Type == "update" {
+		switch api.Event(msg).Type {
+		case "update":
 			m.latest = api.Event(msg).Status
+			return m, nil
+		case "web":
+			m.web = api.Event(msg).Status == "on"
 			return m, nil
 		}
 		m.works = Apply(m.works, api.Event(msg))
@@ -154,6 +161,8 @@ func (m model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 			}
 		case "h":
 			Popup(m.exe, 24, "dialog", "history")
+		case "w":
+			Popup(m.exe, 20, "dialog", "web")
 		case "U":
 			if m.latest != "" {
 				Popup(m.exe, 30, "update", "--popup")
@@ -251,7 +260,7 @@ func Truncate(s string, n int) string {
 // summaryLines is the most a card shows of a summary.
 const summaryLines = 5
 
-const railHelp = "↵ switch (resumes an ended agent) · n new · e edit · a image · l link · x complete · h history · q leave · lasagna stop ends everything"
+const railHelp = "↵ switch (resumes an ended agent) · n new · e edit · a image · l link · x complete · h history · w web · q leave · lasagna stop ends everything"
 
 // frame is the rail as drawn: the header, the blocks under it (cards and
 // "more" markers), which work each block is (-1 for a marker), and the help.
@@ -269,7 +278,11 @@ func (m model) layout() frame {
 	if width == 0 {
 		width = 34
 	}
-	head := headStyle.Render("🍝 lasagna") + "\n"
+	head := headStyle.Render("🍝 lasagna")
+	if m.web {
+		head += "  " + webStyle.Render("web ●")
+	}
+	head += "\n"
 	if m.latest != "" {
 		head += dimStyle.Render(Truncate(m.latest+" available · U to update", width)) + "\n"
 	}
@@ -577,6 +590,9 @@ func Run() error {
 		if c, err := client.Local(); err == nil {
 			if info, err := c.Info(); err == nil && info.LatestVersion != "" {
 				p.Send(eventMsg(api.Event{Type: "update", Status: info.LatestVersion}))
+			}
+			if st, err := c.WebStatus(); err == nil && st.Listening != "" {
+				p.Send(eventMsg(api.Event{Type: "web", Status: "on"}))
 			}
 		}
 	}()
