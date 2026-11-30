@@ -4,6 +4,20 @@ One place to run many Claude Code agents across the repos in your work dir. Each
 
 It's a terminal UI on top of tmux, with a small daemon behind it. It runs on one machine today; several machines in one UI, remote boxes and a Mac app are next.
 
+## Web UI
+
+The daemon also serves the UI to a browser. Press `w` on the rail (or run `lasagna web`) to see its link, and:
+
+- `s` (or `lasagna web on`) serves it on this machine's Tailscale address too, so your other devices on the tailnet can open it. `s` again (or `lasagna web off`) stops that. The choice is kept in `~/.lasagna/config.yaml` (`web: {enabled, port}`), so a restarted daemon serves it again; the port is the daemon's own (7433) unless `web.port` says otherwise.
+- `o` (or `lasagna web open`) opens the link in Chrome, or the default browser if Chrome isn't installed.
+- `c` copies the link.
+
+The link holds the daemon's token, so opening it signs the browser in (for 30 days, or until you sign out) and the token is dropped from the address bar. The link is a key: keep it to your own devices. Without it, the sign-in page takes the token from `~/.lasagna/token`.
+
+Without Tailscale the web UI still works on the machine itself, at `http://127.0.0.1:7433`. The first time the daemon serves on the tailnet, macOS may ask whether `lasagna` may accept incoming connections: allow it.
+
+On a wide screen it shows the rail, the agent's terminal and the work pane side by side; on a tablet the rail is a drawer. On a phone it has three tabs: Works (with a count of works that need you), Agent and Details. The Agent tab has the terminal, a box to type a message into, and keys a phone keyboard lacks (Esc, Ctrl-C, arrows, Tab, Enter, 1/2/3, y/n). Fit resizes the agent's window to the phone while it is open there.
+
 ## Install
 
 From the folder that holds your repos:
@@ -150,6 +164,7 @@ Each work's Claude starts in its own folder, with:
 | Rail | `e` / `a` / `l` | Edit the summary / attach a screenshot / add a link. |
 | Rail | `x` | Complete the work. |
 | Rail | `h` | Completed works. |
+| Rail | `w` | Use on web: the web UI's link, start or stop it on the tailnet, open it in Chrome, copy it. |
 | Rail | `U` | Update, when a new version is available. |
 | Rail | `q` | Leave the UI. Works and their agents keep running; `lasagna` brings you back. |
 | Work pane | `j` `k` / arrows | Move between items. |

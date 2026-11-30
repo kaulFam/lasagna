@@ -65,6 +65,16 @@ type Server struct {
 	// ApprovalTimeout is how long an agent's request waits for the user's
 	// yes or no. Zero means ten minutes.
 	ApprovalTimeout time.Duration
+	// Addr is the daemon's own listener (host:port), for the web UI's
+	// local link and its default port on the tailnet.
+	Addr string
+	// Tailnet finds this machine's Tailscale address; nil means
+	// FindTailnet. Tests replace it.
+	Tailnet func() (Tailnet, error)
+
+	// web is the web UI's listener on the tailnet, under wmu.
+	wmu sync.Mutex
+	web webHost
 
 	// approvals are the requests waiting for the user, by id.
 	amu       sync.Mutex
@@ -101,6 +111,7 @@ func (s *Server) LocalHandler() http.Handler {
 
 func (s *Server) routes(guard func(http.HandlerFunc) http.HandlerFunc) http.Handler {
 	mux := http.NewServeMux()
+	s.webRoutes(mux, guard)
 	mux.HandleFunc("GET /health", func(w http.ResponseWriter, _ *http.Request) {
 		writeJSON(w, http.StatusOK, map[string]any{"ok": true, "socket": s.Tmux.Socket,
 			"version": s.Version, "latest_version": s.LatestVersion()})
@@ -144,6 +155,11 @@ func (s *Server) routes(guard func(http.HandlerFunc) http.HandlerFunc) http.Hand
 
 func (s *Server) auth(next http.HandlerFunc) http.HandlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) {
+		// A browser signed in to the web UI carries a session cookie.
+		if s.webSignedIn(r) {
+			next(w, r)
+			return
+		}
 		got := strings.TrimPrefix(r.Header.Get("Authorization"), "Bearer ")
 		if got == "" {
 			got = r.URL.Query().Get("token")

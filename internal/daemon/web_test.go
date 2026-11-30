@@ -1,0 +1,198 @@
+package daemon_test
+
+import (
+	"context"
+	"encoding/json"
+	"io"
+	"net/http"
+	"strings"
+	"testing"
+	"time"
+
+	"github.com/coder/websocket"
+	"github.com/coder/websocket/wsjson"
+
+	"github.com/vaibhavkaul/lasagna/internal/api"
+	"github.com/vaibhavkaul/lasagna/internal/client"
+	"github.com/vaibhavkaul/lasagna/internal/daemon"
+)
+
+// req makes a request to the test daemon, with the token when bearer is
+// set and the cookie when there is one, and doesn't follow redirects.
+func req(t *testing.T, c *client.Client, method, path, body string, bearer bool, cookie *http.Cookie) *http.Response {
+	t.Helper()
+	r, err := http.NewRequest(method, c.Base+path, strings.NewReader(body))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if bearer {
+		r.Header.Set("Authorization", "Bearer "+c.Token)
+	}
+	if cookie != nil {
+		r.AddCookie(cookie)
+	}
+	if body != "" {
+		r.Header.Set("Content-Type", "application/json")
+	}
+	noFollow := &http.Client{CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }}
+	resp, err := noFollow.Do(r)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { resp.Body.Close() })
+	return resp
+}
+
+func sessionCookie(t *testing.T, resp *http.Response) *http.Cookie {
+	t.Helper()
+	for _, c := range resp.Cookies() {
+		if c.Name == "lasagna_session" && c.Value != "" {
+			if !c.HttpOnly || c.SameSite != http.SameSiteStrictMode {
+				t.Fatalf("session cookie should be HttpOnly and SameSite=Strict: %+v", c)
+			}
+			return c
+		}
+	}
+	t.Fatalf("no session cookie in %v", resp.Header.Values("Set-Cookie"))
+	return nil
+}
+
+// paneHas waits for the work's pane to show want.
+func paneHas(t *testing.T, srv *daemon.Server, w api.Work, want string, count int) {
+	t.Helper()
+	var out string
+	for i := 0; i < 50; i++ {
+		out, _ = srv.Tmux.Run("capture-pane", "-p", "-t", "="+w.Session+":")
+		if strings.Count(out, want) >= count {
+			return
+		}
+		time.Sleep(100 * time.Millisecond)
+	}
+	t.Fatalf("pane never showed %q %d times:\n%s", want, count, out)
+}
+
+func TestWebSendAndKeys(t *testing.T) {
+	c, _, srv := startServer(t)
+	w, err := c.Create(api.CreateWork{Summary: "send", Command: "sh"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	time.Sleep(300 * time.Millisecond)
+	if resp := req(t, c, "POST", "/works/"+w.ID+"/send", `{"text":"echo web-said-hi","enter":true}`, true, nil); resp.StatusCode != http.StatusNoContent {
+		t.Fatalf("send: %d", resp.StatusCode)
+	}
+	paneHas(t, srv, w, "web-said-hi", 2) // the command and its output
+
+	if resp := req(t, c, "POST", "/works/"+w.ID+"/keys", `{"keys":["rm -rf /"]}`, true, nil); resp.StatusCode != http.StatusBadRequest {
+		t.Fatalf("a key outside the allow-list: %d, want 400", resp.StatusCode)
+	}
+	if resp := req(t, c, "POST", "/works/"+w.ID+"/keys", `{"keys":["C-c","Enter"]}`, true, nil); resp.StatusCode != http.StatusNoContent {
+		t.Fatalf("allowed keys: %d", resp.StatusCode)
+	}
+}
+
+// The screen stream sends the agent pane's frames and types what it's sent.
+func TestWebScreen(t *testing.T) {
+	c, _, _ := startServer(t)
+	w, err := c.Create(api.CreateWork{Summary: "screen", Command: "sh"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+	defer cancel()
+	conn, _, err := websocket.Dial(ctx, "ws"+strings.TrimPrefix(c.Base, "http")+"/works/"+w.ID+"/screen",
+		&websocket.DialOptions{HTTPHeader: http.Header{"Authorization": {"Bearer " + c.Token}}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer conn.CloseNow()
+	if err := wsjson.Write(ctx, conn, map[string]string{"t": "input", "data": "echo on-the-screen\r"}); err != nil {
+		t.Fatal(err)
+	}
+	for {
+		var f daemon.Screen
+		if err := wsjson.Read(ctx, conn, &f); err != nil {
+			t.Fatalf("reading frames: %v", err)
+		}
+		if f.Cols == 0 || f.Rows == 0 || len(f.Text) == 0 {
+			t.Fatalf("frame without a size or lines: %+v", f)
+		}
+		if strings.Count(strings.Join(f.Text, "\n"), "on-the-screen") >= 2 {
+			return
+		}
+	}
+}
+
+func TestWebSessionLoginLogout(t *testing.T) {
+	c, _, _ := startServer(t)
+	if resp := req(t, c, "POST", "/session", `{"token":"wrong"}`, false, nil); resp.StatusCode != http.StatusUnauthorized {
+		t.Fatalf("wrong token: %d", resp.StatusCode)
+	}
+	resp := req(t, c, "POST", "/session", `{"token":"`+c.Token+`"}`, false, nil)
+	if resp.StatusCode != http.StatusNoContent {
+		t.Fatalf("sign in: %d", resp.StatusCode)
+	}
+	cookie := sessionCookie(t, resp)
+	if resp := req(t, c, "GET", "/works", "", false, cookie); resp.StatusCode != http.StatusOK {
+		t.Fatalf("works with the cookie: %d", resp.StatusCode)
+	}
+	if resp := req(t, c, "POST", "/logout", "", false, cookie); resp.StatusCode != http.StatusNoContent {
+		t.Fatalf("logout: %d", resp.StatusCode)
+	}
+	if resp := req(t, c, "GET", "/works", "", false, cookie); resp.StatusCode != http.StatusUnauthorized {
+		t.Fatalf("works after logout: %d, want 401", resp.StatusCode)
+	}
+}
+
+func TestWebLoginCode(t *testing.T) {
+	c, _, srv := startServer(t)
+	now := time.Now()
+	srv.SetWebClock(func() time.Time { return now })
+	code := func() string {
+		var out struct{ Code string }
+		resp := req(t, c, "POST", "/web/code", "", true, nil)
+		if err := json.NewDecoder(resp.Body).Decode(&out); err != nil || out.Code == "" {
+			t.Fatalf("code: %d %v", resp.StatusCode, err)
+		}
+		return out.Code
+	}
+
+	first := code()
+	resp := req(t, c, "GET", "/login?code="+first, "", false, nil)
+	if resp.StatusCode != http.StatusSeeOther || resp.Header.Get("Location") != "/" {
+		t.Fatalf("code exchange: %d to %q", resp.StatusCode, resp.Header.Get("Location"))
+	}
+	cookie := sessionCookie(t, resp)
+	if resp := req(t, c, "GET", "/web/me", "", false, cookie); resp.StatusCode != http.StatusOK {
+		t.Fatalf("me with the cookie: %d", resp.StatusCode)
+	}
+	if resp := req(t, c, "GET", "/login?code="+first, "", false, nil); resp.Header.Get("Location") != "/?login=expired" {
+		t.Fatalf("a used code should not sign in again: %d to %q", resp.StatusCode, resp.Header.Get("Location"))
+	}
+
+	late := code()
+	now = now.Add(11 * time.Minute)
+	if resp := req(t, c, "GET", "/login?code="+late, "", false, nil); resp.Header.Get("Location") != "/?login=expired" {
+		t.Fatalf("an expired code should not sign in: %d to %q", resp.StatusCode, resp.Header.Get("Location"))
+	}
+}
+
+func TestWebStaticAndAuth(t *testing.T) {
+	c, _, _ := startServer(t)
+	resp := req(t, c, "GET", "/", "", false, nil)
+	body, _ := io.ReadAll(resp.Body)
+	if resp.StatusCode != http.StatusOK || !strings.Contains(string(body), "/app/main.js") {
+		t.Fatalf("index: %d %q", resp.StatusCode, body)
+	}
+	if resp := req(t, c, "GET", "/app/main.js", "", false, nil); resp.StatusCode != http.StatusOK {
+		t.Fatalf("bundle: %d", resp.StatusCode)
+	}
+	for _, path := range []string{"/works", "/web/me", "/events"} {
+		if resp := req(t, c, "GET", path, "", false, nil); resp.StatusCode != http.StatusUnauthorized {
+			t.Fatalf("%s without a token or cookie: %d, want 401", path, resp.StatusCode)
+		}
+	}
+	if resp := req(t, c, "POST", "/web/code", "", false, nil); resp.StatusCode != http.StatusUnauthorized {
+		t.Fatalf("a login code without a token: %d, want 401", resp.StatusCode)
+	}
+}
