@@ -19,14 +19,21 @@ This downloads one binary to `~/.local/bin/lasagna` and offers to run `lasagna s
 - Claude Code installed and logged in
 - `gh` logged in
 - each repo's mise config is trusted, and a repo that uses git-crypt has its main checkout unlocked
+- a way to reach Jira (see below)
 
-Lasagna creates Jira tickets with `acli`. Setup doesn't check that yet, so run `acli jira auth login` once if you haven't.
+**Jira.** Lasagna uses whatever you already have, and setup finds it once and remembers it:
+
+- **Claude's Atlassian connector**, when `claude mcp list` shows it connected. Each agent makes and reads tickets with its own Atlassian tools and tells Lasagna the key, title and status. Lasagna can't read Jira itself this way, so a ticket's status is what the agent last reported, and the work pane says how old it is (`In Progress · 2h ago`).
+- **`acli`**, when it's logged in. Lasagna makes and reads tickets itself and keeps their status fresh. If you have both, acli is used.
+
+With neither, the Jira check fails with both fixes (connect the connector in Claude, or `acli jira auth login --web`). Lasagna still works, and ticket keys in a summary still link, but it can't create tickets. Run `lasagna setup` again after connecting either.
 
 Nothing is installed into Claude Code: no plugin, and no edits to `~/.claude/settings.json`. Everything the agents need is passed to each agent's own process when Lasagna starts it.
 
 | To | Run |
 | --- | --- |
 | Update | `lasagna update`, or `U` when the rail says a new version is available. Agents keep running. |
+| Stop everything | `lasagna stop`. Works are kept; Enter on one resumes it. |
 | Remove everything | `lasagna uninstall`. It lists what it removes, and refuses while a work has changes that exist nowhere else. |
 
 Details: [docs/install-and-onboarding.md](docs/install-and-onboarding.md).
@@ -75,7 +82,8 @@ The border's colour and the last line say what each work is doing:
 | `? needs your OK: create ticket in B2B` (blue) | Lasagna wants your y/n before a ticket or PR is created (see below). |
 | `▷ queued · enter starts it` | A work waiting to be started, e.g. one Claude spun off. |
 | `✓ ready to complete` (green) | All of the work's PRs are merged or closed. |
-| `… starting`, `✕ ended`, `· running` (grey) | Starting up, agent gone, or an agent Lasagna can't hear from. |
+| `✕ ended · enter resumes` (grey) | The work's Claude has exited. Enter or a click starts it again (see below). |
+| `… starting`, `· running` (grey) | Starting up, or an agent Lasagna can't hear from. |
 
 ## Working with works
 
@@ -84,7 +92,7 @@ A **work** is one piece of work: a summary you can edit, a folder with one Claud
 **Starting one.** `n` opens a box for a summary and an optional Jira space.
 
 - A ticket key in the summary (`B2B-3720 speed up login`) links that ticket.
-- With no key, a Jira space creates a ticket titled with the summary.
+- With no key, a Jira space gets a ticket titled with the summary: acli creates it, or with the Atlassian connector the agent is asked to create it first thing.
 - With neither, the work has no ticket.
 - Ctrl+V pastes a screenshot from the clipboard, and dragging an image file onto the terminal attaches it. Claude is told to look at the images first.
 
@@ -93,7 +101,7 @@ A **work** is one piece of work: a summary you can edit, a folder with one Claud
 | Section | What's in it |
 | --- | --- |
 | Needs your OK | Tickets or PRs waiting for your y/n. |
-| Tickets | Linked tickets with their Jira status. |
+| Tickets | Linked tickets with their Jira status, and how old it is when the agent reported it. |
 | Repos | Each repo the work touched, with its branch. |
 | PRs | Grouped by repo, the most urgent first. Open PRs show CI (`✓` `✗` `●`) and review state; merged (`◆ merged`) and closed (`✕ closed`) ones are dimmed. |
 | Docs | Claude artifacts (`◆`), wiki pages (`≡`), Google docs (`▤`) and other links (`↗`) published for the work. Lasagna records them automatically when Claude publishes them. |
@@ -122,13 +130,13 @@ Each work's Claude starts in its own folder, with:
   | --- | --- |
   | `work_get` | Reads the work: summary, tickets, repos, PRs, docs, screenshots. |
   | `work_set_summary` | Rewrites the summary as the work becomes clearer. |
-  | `ticket_link`, `ticket_create` | Links a ticket, or creates one in a Jira space. |
+  | `ticket_link`, `ticket_create` | Links a ticket (and reports its title and status), or asks to create one in a Jira space. |
   | `pr_create`, `pr_link` | Pushes a work branch and opens a PR, or links an existing PR. |
   | `link_add` | Adds a doc the automatic capture didn't catch. |
   | `attachments_list` | Lists your screenshots. |
   | `work_create` | Spins off a separate piece of work, queued, with a handoff note. |
 
-**You approve tickets and PRs.** When Claude wants to create a ticket or open a PR, the work pane shows what will happen under **Needs your OK** and the card turns blue. `y` goes ahead and `n` declines. This check is Lasagna's own, so it works whatever permission mode Claude runs in, auto mode included. A plain `gh pr create` from Claude is refused with a pointer to `pr_create`.
+**You approve tickets and PRs.** When Claude wants to create a ticket or open a PR, the work pane shows what will happen under **Needs your OK** and the card turns blue. `y` goes ahead and `n` declines. This check is Lasagna's own, so it works whatever permission mode Claude runs in, auto mode included. A plain `gh pr create` from Claude is refused with a pointer to `pr_create`, and so is a ticket made with Claude's Atlassian tools unless you approved it (through `ticket_create`, or as the new work's own ticket).
 
 **Spinning off work.** Tell Claude "make a new lasagna work for X". It creates a queued work with a summary and a handoff note: what it knows, files and links. The new card appears on the rail. Select it and press Enter to start it, and its Claude starts from the handoff.
 
@@ -137,7 +145,7 @@ Each work's Claude starts in its own folder, with:
 | Where | Key | Does |
 | --- | --- | --- |
 | Rail | `j` `k` / arrows | Move between works. |
-| Rail | Enter | Show the work (starts it if it's queued). |
+| Rail | Enter | Show the work (starts it if it's queued, resumes its Claude if it ended). |
 | Rail | `n` | New work. |
 | Rail | `e` / `a` / `l` | Edit the summary / attach a screenshot / add a link. |
 | Rail | `x` | Complete the work. |
@@ -152,7 +160,11 @@ Each work's Claude starts in its own folder, with:
 
 **Mouse.** Click a card to show that work. In the work pane, click an item to select it and click it again to open it. The wheel moves through cards and items, and in the agent pane scrolls back through Claude's output. Hold Option while dragging to select text. To leave the mouse to your terminal instead, put `mouse: false` in `~/.lasagna/config.yaml`.
 
-**Leaving and stopping.** Your tmux prefix then `d` (`Ctrl-b d` by default) leaves from any pane, the same as `q`. To stop everything, agents included: `tmux -L lasagna kill-server; pkill -f 'lasagna daemon'`. Your works stay and can be started again.
+**Leaving and stopping.** Your tmux prefix then `d` (`Ctrl-b d` by default) leaves from any pane, the same as `q`, and everything keeps running.
+
+`lasagna stop` ends everything instead: it lists the agents it will end (how many are working and how many wait on you), any requests for your OK it will decline, the daemon and the tmux server, then asks y/N (`--yes` skips that). Works, worktrees, branches and records are kept.
+
+**Resuming.** A work whose Claude has ended, after `lasagna stop`, a restart or Claude exiting, shows `✕ ended · enter resumes`. Enter or a click starts its Claude again in the work's folder with the same settings. It carries on the last conversation (`claude --continue`) when Claude kept one for that folder, and otherwise starts afresh from the summary.
 
 ## How it works
 

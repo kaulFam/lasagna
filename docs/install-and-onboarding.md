@@ -42,10 +42,11 @@ lasagna setup
    - Claude Code is installed and logged in (`claude auth status`, which makes no API call).
    - `gh` is logged in.
    - For each repo: its mise config is trusted, and if it uses git-crypt, its main checkout is unlocked.
+   - Jira: `acli` logged in (`acli jira auth status`), else an Atlassian connector shown as connected by `claude mcp list` (which can take tens of seconds, so it runs only here, with a minute's limit). Either passes; with neither, the check fails and names both fixes.
 3. **Offers fixes.** At a terminal it offers to run the ones it can (`claude auth login`, `gh auth login`, `mise trust`) and checks again. The rest are printed with the exact command, for example `git-crypt unlock <key file>`.
-4. **Writes the config** to `~/.lasagna/config.yaml`: the work dir and its repos. Settings you add yourself (below) survive running setup again.
+4. **Writes the config** to `~/.lasagna/config.yaml`: the work dir, its repos, and how Jira is reached (`jira.via`: `acli`, `connector` or `none`, with `jira.checked`). Settings you add yourself (below) survive running setup again.
 
-Setup doesn't check Jira. Lasagna creates tickets with `acli`, so run `acli jira auth login` once.
+With `acli`, the daemon creates tickets and refreshes their status. With the connector, the agents do both with their own Atlassian tools and report tickets through `ticket_link`; the daemon never runs `claude mcp list` and doesn't refresh those tickets. Run setup again after connecting either.
 
 A bare `lasagna` on a machine with no config runs setup first, in the current folder, then opens the UI.
 
@@ -102,5 +103,4 @@ Not in this stage yet:
 - **Remote nodes:** one UI over daemons on other machines (a token, over Tailscale).
 - **Per-repo defaults learned with Claude:** setup commands, PR rules, which Jira project.
 - **The ticket prefix to repo map**, to suggest repos for a work.
-- **A setup check for Jira** (`acli` logged in).
 - **Homebrew:** a tap, once releases settle.

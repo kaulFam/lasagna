@@ -421,9 +421,17 @@ func HasConversation(folder string) bool {
 	if err != nil {
 		return false
 	}
-	name := nonWord.ReplaceAllString(folder, "-")
-	found, _ := filepath.Glob(filepath.Join(home, ".claude", "projects", name, "*.jsonl"))
-	return len(found) > 0
+	folders := []string{folder}
+	if real, err := filepath.EvalSymlinks(folder); err == nil && real != folder {
+		folders = append(folders, real) // Claude names it by its real path
+	}
+	for _, f := range folders {
+		name := nonWord.ReplaceAllString(f, "-")
+		if found, _ := filepath.Glob(filepath.Join(home, ".claude", "projects", name, "*.jsonl")); len(found) > 0 {
+			return true
+		}
+	}
+	return false
 }
 
 var nonWord = regexp.MustCompile(`[^A-Za-z0-9-]`)
