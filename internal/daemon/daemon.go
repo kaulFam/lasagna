@@ -748,8 +748,27 @@ func StatusOf(h api.Hook) (status, detail string) {
 	status = StatusFor(h.Event)
 	switch h.Event {
 	case "Notification":
+		kind, _ := h.Payload["notification_type"].(string)
 		msg, _ := h.Payload["message"].(string)
+		switch {
+		case kind == "idle_prompt" || strings.Contains(strings.ToLower(msg), "waiting for your input"):
+			// Claude saying it's been sitting at its prompt is not a
+			// question: the Stop before it already said whether it asked
+			// one. It changes nothing.
+			return "", ""
+		case kind == "auth_success":
+			return "", ""
+		case kind == "elicitation_dialog":
+			return api.StatusNeedsInput, "has a question for you"
+		}
 		return status, NotificationDetail(msg)
+	case "Stop":
+		// Done, unless Claude's last words ask the user something.
+		path, _ := h.Payload["transcript_path"].(string)
+		if EndsWithQuestion(LastReply(path)) {
+			return api.StatusNeedsInput, "asked you something"
+		}
+		return status, ""
 	case "PreToolUse":
 		// Claude asking the user something is a tool call like any other,
 		// and the only sign of it before the user answers.
@@ -768,10 +787,113 @@ func NotificationDetail(msg string) string {
 	switch {
 	case strings.HasPrefix(msg, permission):
 		return "asks permission: " + strings.TrimSpace(strings.TrimPrefix(msg, permission))
-	case strings.Contains(strings.ToLower(msg), "waiting for your input"):
-		return "waiting for your reply"
 	}
 	return msg
+}
+
+// transcriptTail is how much of the end of a transcript LastReply reads. A
+// last reply longer than this is cut at its start, which leaves its end,
+// the part that matters, intact.
+const transcriptTail = 256 << 10
+
+// LastReply is the text of Claude's last reply in a Claude Code transcript
+// (JSON lines), leaving out subagents' messages. Empty when there is none,
+// or the file can't be read.
+func LastReply(path string) string {
+	if path == "" {
+		return ""
+	}
+	f, err := os.Open(path)
+	if err != nil {
+		return ""
+	}
+	defer f.Close()
+	info, err := f.Stat()
+	if err != nil {
+		return ""
+	}
+	start := max(info.Size()-transcriptTail, 0)
+	buf := make([]byte, info.Size()-start)
+	if _, err := f.ReadAt(buf, start); err != nil && !errors.Is(err, io.EOF) {
+		return ""
+	}
+	lines := strings.Split(string(buf), "\n")
+	if start > 0 {
+		lines = lines[1:] // the first line was cut by the tail
+	}
+	for i := len(lines) - 1; i >= 0; i-- {
+		var entry struct {
+			Type        string `json:"type"`
+			IsSidechain bool   `json:"isSidechain"`
+			Message     struct {
+				Content json.RawMessage `json:"content"`
+			} `json:"message"`
+		}
+		if json.Unmarshal([]byte(lines[i]), &entry) != nil || entry.Type != "assistant" || entry.IsSidechain {
+			continue
+		}
+		var blocks []struct {
+			Type string `json:"type"`
+			Text string `json:"text"`
+		}
+		if json.Unmarshal(entry.Message.Content, &blocks) != nil {
+			continue
+		}
+		var text []string
+		for _, b := range blocks {
+			if b.Type == "text" && strings.TrimSpace(b.Text) != "" {
+				text = append(text, b.Text)
+			}
+		}
+		if len(text) > 0 {
+			return strings.Join(text, "\n")
+		}
+	}
+	return ""
+}
+
+// invitations are the phrases a reply leaves the next step to the user with
+// when it offers choices rather than asking with a question mark.
+var invitations = []string{"want me to", "should i ", "would you like", "do you want", "let me know",
+	"either of these", "which one", "which of these", "shall i "}
+
+// EndsWithQuestion reports whether a reply ends by asking the user
+// something: a question mark in its last three lines (past closing markdown
+// and quotes), or its last paragraph offering choices ("I can do either of
+// these next: 1. … 2. …").
+func EndsWithQuestion(reply string) bool {
+	var lines []string
+	for _, l := range strings.Split(strings.TrimSpace(reply), "\n") {
+		if l = strings.TrimSpace(l); l != "" {
+			lines = append(lines, l)
+		}
+	}
+	if len(lines) == 0 {
+		return false
+	}
+	for _, l := range lines[max(len(lines)-3, 0):] {
+		if strings.HasSuffix(strings.TrimRight(l, "*_`\"')] "), "?") {
+			return true
+		}
+	}
+	paragraphs := strings.Split(strings.TrimSpace(reply), "\n\n")
+	last := strings.ToLower(paragraphs[len(paragraphs)-1])
+	if len(paragraphs) > 1 && looksLikeList(last) {
+		// A list's own lead-in is the paragraph before it.
+		last = strings.ToLower(paragraphs[len(paragraphs)-2]) + "\n" + last
+	}
+	for _, p := range invitations {
+		if strings.Contains(last, p) {
+			return true
+		}
+	}
+	return false
+}
+
+// looksLikeList reports whether a paragraph is a numbered or bulleted list.
+func looksLikeList(p string) bool {
+	first := strings.TrimSpace(strings.SplitN(p, "\n", 2)[0])
+	return strings.HasPrefix(first, "1.") || strings.HasPrefix(first, "- ") || strings.HasPrefix(first, "* ")
 }
 
 // Hook applies one hook event. An agent that has become idle is given what
@@ -792,7 +914,9 @@ func (s *Server) Hook(h api.Hook) error {
 	if err := s.setStatus(h.Work, status, detail); err != nil {
 		return err
 	}
-	if status == api.StatusIdle {
+	// Claude is at its prompt after a Stop, whether or not it asked
+	// something, so what was queued for it can go in.
+	if status == api.StatusIdle || h.Event == "Stop" {
 		s.flush(h.Work)
 	}
 	return nil
