@@ -92,7 +92,8 @@ func TestPreTrustNewFile(t *testing.T) {
 
 func TestClaudeMD(t *testing.T) {
 	md := ClaudeMD(api.Work{ID: "w-1", Summary: "Fix login"})
-	for _, want := range []string{"Lasagna work w-1", "Fix login", "`work_get`", "`ticket_create`", "`ticket_link`", "`work_set_summary`", "`pr_create`", "asks the user in its work pane"} {
+	for _, want := range []string{"Lasagna work w-1", "Fix login", "`work_get`", "`ticket_create`", "`ticket_link`", "`work_set_summary`", "`pr_create`", "asks the user in its work pane",
+		"without being asked", "`pr_link` it", "`ticket_link` it", "`link_add` it", "already linked"} {
 		if !strings.Contains(md, want) {
 			t.Fatalf("CLAUDE.md lacks %q:\n%s", want, md)
 		}
@@ -104,7 +105,7 @@ func TestClaudeMD(t *testing.T) {
 
 func TestAttachmentsInFirstPrompt(t *testing.T) {
 	w := api.Work{ID: "w-1", Summary: "Login is cut off"}
-	if got := FirstPrompt(w); got != "Login is cut off\n\nUse the lasagna tools (work_get) to see this work's tickets and repos. Artifacts and wiki pages you publish for this work are recorded automatically; use link_add for anything else, and pr_link for an existing pull request." {
+	if got := FirstPrompt(w); got != "Login is cut off\n\nUse the lasagna tools (work_get) to see this work's tickets and repos. Keep the work's links complete without being asked: pr_link a PR you push to, sync, fix or merge for it, ticket_link a ticket you work from or change, link_add a doc you read or write for it." {
 		t.Fatalf("FirstPrompt without images = %q", got)
 	}
 	w.Attachments = []api.Attachment{{N: 1, Path: "attachments/1-shot.png"}, {N: 2, Path: "attachments/2-more.png"}}
