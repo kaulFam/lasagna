@@ -32,6 +32,10 @@ import (
 // ErrNodeOffline means the node isn't connected.
 var ErrNodeOffline = errors.New("node is offline")
 
+// nodeReadLimit is the largest message on a node's connection: an image
+// attached from the main travels in one.
+const nodeReadLimit = 64 << 20
+
 // inviteTTL is how long an invite code works.
 const inviteTTL = 10 * time.Minute
 
@@ -51,6 +55,10 @@ type nodeConn struct {
 	mu      sync.Mutex
 	seq     int
 	pending map[string]chan api.NodeMsg
+	// streams are the terminal streams open on the node, by stream id.
+	streams map[string]chan api.TermMsg
+	// done closes when the connection ends.
+	done chan struct{}
 }
 
 var nodeHubs sync.Map // *Server -> *nodeHub
@@ -199,8 +207,9 @@ func (s *Server) connectHandler(w http.ResponseWriter, r *http.Request) {
 	if err != nil {
 		return
 	}
-	c.SetReadLimit(16 << 20)
-	nc := &nodeConn{id: n.ID, c: c, version: n.Version, pending: map[string]chan api.NodeMsg{}}
+	c.SetReadLimit(nodeReadLimit)
+	nc := &nodeConn{id: n.ID, c: c, version: n.Version, pending: map[string]chan api.NodeMsg{},
+		streams: map[string]chan api.TermMsg{}, done: make(chan struct{})}
 	h := s.hub()
 	h.mu.Lock()
 	old := h.conns[n.ID]
@@ -221,6 +230,7 @@ func (s *Server) connectHandler(w http.ResponseWriter, r *http.Request) {
 		}
 		h.mu.Unlock()
 		nc.failPending()
+		close(nc.done)
 		_ = s.Store.SeenNode(n.ID, "", time.Now().Unix())
 		_ = c.CloseNow()
 		if !replaced(h, n.ID, nc) {
@@ -269,6 +279,14 @@ func (s *Server) nodeEvent(n api.Node, nc *nodeConn, m api.NodeMsg) {
 		var works []api.Work
 		if json.Unmarshal(m.Body, &works) == nil {
 			s.setNodeWorks(n, works)
+		}
+	case "term.frame", "term.end":
+		var t api.TermMsg
+		if json.Unmarshal(m.Body, &t) == nil {
+			if m.Method == "term.end" && t.Reason == "" {
+				t.Reason = "the stream ended"
+			}
+			nc.deliver(t, m.Method == "term.end")
 		}
 	}
 }

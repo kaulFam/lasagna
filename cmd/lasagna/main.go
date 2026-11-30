@@ -61,7 +61,7 @@ const usage = `lasagna
                                            compare repaint cost with the old nested design
 
 for scripts and agents (the UI does all of this for you):
-  lasagna work new "<summary>" [--jira SPACE] [--command CMD] [--queue] [--handoff-file F] [--parent ID]
+  lasagna work new "<summary>" [--jira SPACE] [--command CMD] [--queue] [--handoff-file F] [--parent ID] [--node NAME]
                                            start a piece of work; keys in the summary are linked,
                                            else --jira creates a ticket in that Jira space
   lasagna work list                        list the works
@@ -119,6 +119,8 @@ func main() {
 		err = rail.Run()
 	case "workpane":
 		err = workpane.Run(os.Args[2:]...)
+	case "attach":
+		err = runAttach(os.Args[2:])
 	case "dialog":
 		err = dialog.RunPopup(os.Args[2:])
 	case "mockrail":
@@ -199,6 +201,7 @@ func runDaemon(args []string) error {
 		HookSocket:      sock,
 		RailCommand:     tmux.Quote(exe) + " rail",
 		WorkpaneCommand: tmux.Quote(exe) + " workpane",
+		AttachCommand:   tmux.Quote(exe) + " attach",
 		WelcomeCommand:  tmux.Quote(exe) + " welcome",
 		Version:         version,
 		Addr:            ln.Addr().String(),

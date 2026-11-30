@@ -17,8 +17,8 @@ import (
 
 // The works of joined machines, as the main shows them: each node sends
 // its works when it connects and again whenever they change, and the main
-// keeps the last list it heard. They are read-only here; a node's own
-// daemon is the only one that changes them.
+// keeps the last list it heard. The main changes them only by asking the
+// node to (nodedrive.go).
 
 // nodeWorks is what the main last heard from one node, under nodeWorksMu.
 type nodeWorks struct {
@@ -52,6 +52,8 @@ func isRemote(id string) bool { return strings.Contains(id, api.RemoteSep) }
 func asRemote(node string, w api.Work) api.Work {
 	w.Node = node
 	w.ID = RemoteID(node, w.ID)
+	// On the main, the work shows in a session of its own that streams it.
+	w.Session = mirrorSession(w.ID)
 	if w.ParentID != "" {
 		w.ParentID = RemoteID(node, w.ParentID)
 	}
@@ -152,6 +154,8 @@ func (s *Server) publishDiff(old, next []api.Work) {
 	}
 	for id := range was {
 		evs = append(evs, api.Event{Type: "removed", ID: id})
+		// Completed there, or its machine removed: nothing to show.
+		s.dropMirror(id)
 	}
 	if len(evs) == 0 {
 		return

@@ -296,6 +296,42 @@ func (c *Client) Attach(ctx context.Context, id string) (*websocket.Conn, error)
 	return c.dial(ctx, "/works/"+url.PathEscape(id)+"/attach")
 }
 
+// Screen opens a work's agent pane as a stream of frames (GET
+// /works/{id}/screen), another machine's work included.
+func (c *Client) Screen(ctx context.Context, id string) (*websocket.Conn, error) {
+	conn, resp, err := websocket.Dial(ctx, c.wsURL("/works/"+url.PathEscape(id)+"/screen"), &websocket.DialOptions{
+		HTTPHeader: http.Header{"Authorization": {"Bearer " + c.Token}},
+	})
+	if err != nil {
+		if resp != nil && resp.Body != nil {
+			msg, _ := io.ReadAll(io.LimitReader(resp.Body, 1<<12))
+			if m := strings.TrimSpace(string(msg)); m != "" {
+				return nil, errors.New(m)
+			}
+		}
+		return nil, err
+	}
+	conn.SetReadLimit(8 << 20)
+	return conn, nil
+}
+
+// Mirror makes sure this machine has a session showing another machine's
+// work, and returns its name.
+func (c *Client) Mirror(id string) (string, error) {
+	var m api.Mirror
+	err := c.do("POST", "/works/"+url.PathEscape(id)+"/mirror", nil, &m)
+	return m.Session, err
+}
+
+// SessionFor is the session to switch to for a work: its own, or for
+// another machine's work, the session here that shows it.
+func (c *Client) SessionFor(w api.Work) (string, error) {
+	if w.Node == "" {
+		return w.Session, nil
+	}
+	return c.Mirror(w.ID)
+}
+
 // CreateTicket creates a ticket in a Jira space and links it to the work.
 func (c *Client) CreateTicket(id string, req api.NewTicket) (api.NewTicketResult, error) {
 	var res api.NewTicketResult

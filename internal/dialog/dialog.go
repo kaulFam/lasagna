@@ -8,6 +8,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"runtime"
 	"strings"
 
 	tea "github.com/charmbracelet/bubbletea"
@@ -52,6 +53,69 @@ type Form struct {
 	// Width is the popup's width in cells, so long values wrap inside the
 	// box. Zero means no wrapping.
 	Width int
+	// runOn is the machines a new work can run on, this one first, and
+	// which can be picked (connected); empty means the choice isn't shown.
+	runOn   []string
+	runOnOK []bool
+	pick    int
+}
+
+// thisMachine is how the "run on" choice names the machine it runs on.
+func thisMachine() string {
+	if runtime.GOOS == "darwin" {
+		return "this Mac"
+	}
+	return "this machine"
+}
+
+// WithRunOn adds the choice of which machine runs the new work, when any
+// have joined this one: this machine, picked unless changed, then each
+// joined one. One that is offline is listed but can't be picked.
+func (f Form) WithRunOn(nodes []api.Node) Form {
+	if len(nodes) == 0 {
+		return f
+	}
+	f.runOn = []string{thisMachine()}
+	f.runOnOK = []bool{true}
+	for _, n := range nodes {
+		f.runOn = append(f.runOn, n.Name)
+		f.runOnOK = append(f.runOnOK, n.Connected)
+	}
+	f.pick = 0
+	f.Help += "\n←/→ on run on: which machine runs it"
+	return f
+}
+
+// RunOn is the joined machine picked to run the work, or "" for this one.
+func (f Form) RunOn() string {
+	if f.pick == 0 || f.pick >= len(f.runOn) {
+		return ""
+	}
+	return f.runOn[f.pick]
+}
+
+// fields counts the rows focus moves through: the text fields, then the
+// "run on" choice when shown.
+func (f Form) fields() int {
+	if len(f.runOn) > 0 {
+		return len(f.values) + 1
+	}
+	return len(f.values)
+}
+
+// onChoice reports whether the "run on" choice has the focus.
+func (f Form) onChoice() bool { return f.focus >= len(f.values) }
+
+// step moves the "run on" choice to the next machine that can be picked.
+func (f *Form) step(by int) {
+	n := len(f.runOn)
+	for i := 1; i < n; i++ {
+		next := (f.pick + by*i + n*n) % n
+		if f.runOnOK[next] {
+			f.pick = next
+			return
+		}
+	}
 }
 
 // NewWorkForm asks for a summary and an optional Jira space, prefilled with
@@ -106,13 +170,26 @@ func (f *Form) Key(k tea.KeyMsg) (submit, cancel bool) {
 			f.values[i] = f.takePaths(f.values[i])
 		}
 		return f.Err == "", false
+	case tea.KeyTab, tea.KeyDown:
+		f.focus = (f.focus + 1) % f.fields()
+		return false, false
+	case tea.KeyShiftTab, tea.KeyUp:
+		f.focus = (f.focus + f.fields() - 1) % f.fields()
+		return false, false
+	}
+	if f.onChoice() {
+		switch {
+		case k.Type == tea.KeyRight, k.Type == tea.KeySpace, k.String() == "l":
+			f.step(1)
+		case k.Type == tea.KeyLeft, k.String() == "h":
+			f.step(-1)
+		}
+		return false, false
+	}
+	switch k.Type {
 	case tea.KeyCtrlV:
 		f.pasteClipboard()
 		return false, false
-	case tea.KeyTab, tea.KeyDown:
-		f.focus = (f.focus + 1) % len(f.values)
-	case tea.KeyShiftTab, tea.KeyUp:
-		f.focus = (f.focus + len(f.values) - 1) % len(f.values)
 	case tea.KeyBackspace:
 		v := []rune(f.values[f.focus])
 		if len(v) > 0 {
@@ -231,6 +308,24 @@ func (f Form) View() string {
 			}
 		}
 	}
+	if len(f.runOn) > 0 {
+		cursor := " "
+		if f.onChoice() {
+			cursor = focusStyle.Render(">")
+		}
+		var opts []string
+		for i, name := range f.runOn {
+			switch {
+			case i == f.pick:
+				opts = append(opts, focusStyle.Render("["+name+"]"))
+			case !f.runOnOK[i]:
+				opts = append(opts, labelStyle.Render(name+" (offline)"))
+			default:
+				opts = append(opts, name)
+			}
+		}
+		b.WriteString(cursor + " " + labelStyle.Render("run on:") + " " + strings.Join(opts, "  ") + "\n")
+	}
 	if len(f.Images) > 0 {
 		names := make([]string, 0, len(f.Images))
 		for _, im := range f.Images {
@@ -312,17 +407,23 @@ func RunPopup(args []string) error {
 	switch args[0] {
 	case "new":
 		last, _ := os.ReadFile(lastSpaceFile())
-		p = popup{form: NewWorkForm(strings.TrimSpace(string(last))), submit: func(f Form) error {
+		nodes, _ := c.Nodes()
+		form := NewWorkForm(strings.TrimSpace(string(last))).WithRunOn(nodes)
+		p = popup{form: form, submit: func(f Form) error {
 			if f.Value(0) == "" {
 				return errors.New("a work needs a summary")
 			}
-			w, err := CreateWithImages(c, api.CreateWork{Summary: f.Value(0), JiraSpace: f.Value(1)}, f.Images)
+			w, err := CreateWithImages(c, api.CreateWork{Summary: f.Value(0), JiraSpace: f.Value(1), Node: f.RunOn()}, f.Images)
 			if err != nil {
 				return err
 			}
 			_ = os.WriteFile(lastSpaceFile(), []byte(strings.ToUpper(f.Value(1))+"\n"), 0o600)
 			// Show the new work in the client that opened the popup.
-			_ = tmux.Tmux{Socket: config.Socket()}.Command("switch-client", "-t", "="+w.Session).Run()
+			session, err := c.SessionFor(w)
+			if err != nil {
+				return err
+			}
+			_ = tmux.Tmux{Socket: config.Socket()}.Command("switch-client", "-t", "="+session).Run()
 			return nil
 		}}
 	case "edit":

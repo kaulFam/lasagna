@@ -227,7 +227,12 @@ func links(w api.Work) []link {
 		out = append(out, link{label: l.Title, url: l.URL, doc: l.N})
 	}
 	for _, a := range w.Attachments {
-		out = append(out, link{label: a.Path, url: filepath.Join(w.Folder, a.Path)})
+		// Another machine's files open there, not here.
+		u := ""
+		if w.Node == "" {
+			u = filepath.Join(w.Folder, a.Path)
+		}
+		out = append(out, link{label: a.Path, url: u})
 	}
 	return out
 }
@@ -275,7 +280,7 @@ func (m Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		if !ok {
 			return m, nil
 		}
-		if w.Node != "" {
+		if w.Offline {
 			return m.readOnly(w, msg), nil
 		}
 		ls := m.allLinks(w)
@@ -365,8 +370,8 @@ func (m Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 	return m, nil
 }
 
-// readOnly handles a key on another machine's work, which this pane only
-// shows: moving, and opening its web links (its files are on that machine).
+// readOnly handles a key on another machine's work while that machine is
+// offline: moving, and opening its web links.
 func (m Model) readOnly(w api.Work, msg tea.KeyMsg) Model {
 	ls := m.allLinks(w)
 	switch msg.String() {
@@ -432,7 +437,11 @@ func (m Model) show(id string, start bool) error {
 	if err != nil {
 		return err
 	}
-	return rail.SwitchTo(w.Session)
+	session, err := c.SessionFor(w)
+	if err != nil {
+		return err
+	}
+	return rail.SwitchTo(session)
 }
 
 func (m Model) unlinkPR(id, url string) error {
@@ -513,9 +522,9 @@ func (m Model) render() rendered {
 	var b strings.Builder
 	b.WriteString(headStyle.Render("Work "+w.ID) + "\n")
 	if w.Node != "" {
-		where := "on " + w.Node + " · read-only, driving it from here comes next"
+		where := "on " + w.Node
 		if w.Offline {
-			where = "on " + w.Node + " · offline, as it last said"
+			where += " · offline, as it last said"
 		}
 		b.WriteString(dimStyle.Render(wrap(where, width)) + "\n")
 	}
@@ -567,8 +576,8 @@ func (m Model) render() rendered {
 		for _, a := range w.Approvals {
 			b.WriteString(item("  ", a.Summary))
 		}
-		if w.Node != "" {
-			b.WriteString(waitStyle.Render("  answer it on "+w.Node+" for now") + "\n")
+		if w.Offline {
+			b.WriteString(waitStyle.Render("  answer it once "+w.Node+" is back") + "\n")
 		} else {
 			b.WriteString(waitStyle.Render("  y approve · n decline") + "\n")
 		}
@@ -653,7 +662,7 @@ func (m Model) render() rendered {
 		b.WriteString("\n" + errStyle.Render(m.err) + "\n")
 	}
 	keys := "j/k move · o open · e edit · a image · l link · d remove · x complete"
-	if w.Node != "" {
+	if w.Offline {
 		keys = "j/k move · o open"
 	}
 	if m.popup {

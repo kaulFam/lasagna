@@ -231,16 +231,17 @@ func TestRailShowsWeb(t *testing.T) {
 	}
 }
 
-// Another machine's work shows whose it is, greys out when that machine is
-// offline, and Enter shows its details instead of switching to it.
+// Another machine's work shows whose it is and opens like a local one;
+// while that machine is offline it greys out and Enter only shows its
+// details.
 func TestRemoteCard(t *testing.T) {
 	var popped [][]string
-	shown := 0
+	var shown []string
 	m := model{width: 34, height: 30, works: []api.Work{
 		{ID: "w-1", Summary: "Here", Status: api.StatusIdle},
 		{ID: "mini:w-1", Node: "mini", Summary: "There", Status: api.StatusWorking},
 	}, cursor: 1,
-		open:  func(api.Work) error { shown++; return nil },
+		open:  func(w api.Work) error { shown = append(shown, w.ID); return nil },
 		popup: func(_ int, args ...string) { popped = append(popped, args) }}
 	plain := ansi.Strip(m.View())
 	if !strings.Contains(plain, "✻ working ⇢ mini") {
@@ -248,14 +249,19 @@ func TestRemoteCard(t *testing.T) {
 	}
 	next, _ := m.Update(tea.KeyMsg{Type: tea.KeyEnter})
 	m = next.(model)
-	if shown != 0 || len(popped) != 1 || strings.Join(popped[0], " ") != "workpane mini:w-1" {
-		t.Fatalf("enter on a remote work: shown %d, popups %v", shown, popped)
-	}
-	if !strings.Contains(m.err, "on mini, driving it from here comes next") {
-		t.Fatalf("message %q", m.err)
+	if len(shown) != 1 || shown[0] != "mini:w-1" || len(popped) != 0 {
+		t.Fatalf("enter on a connected remote work: shown %v, popups %v", shown, popped)
 	}
 	m.works[1].Offline = true
 	if plain := ansi.Strip(m.View()); !strings.Contains(plain, "○ offline ⇢ mini") {
 		t.Fatalf("offline card:\n%s", plain)
+	}
+	next, _ = m.Update(tea.KeyMsg{Type: tea.KeyEnter})
+	m = next.(model)
+	if len(shown) != 1 || len(popped) != 1 || strings.Join(popped[0], " ") != "workpane mini:w-1" {
+		t.Fatalf("enter on an offline remote work: shown %v, popups %v", shown, popped)
+	}
+	if !strings.Contains(m.err, "mini is offline") {
+		t.Fatalf("message %q", m.err)
 	}
 }
