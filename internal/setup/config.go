@@ -20,7 +20,13 @@ type Config struct {
 	Workdir string `yaml:"workdir"`
 	Repos   []Repo `yaml:"repos"`
 	Jira    Jira   `yaml:"jira,omitempty"`
+	// Mouse turns tmux's mouse mode on for Lasagna's server: a click
+	// focuses a pane or picks a work, and the wheel scrolls. Unset means on.
+	Mouse *bool `yaml:"mouse,omitempty"`
 }
+
+// MouseOn reports whether Lasagna's tmux server takes the mouse.
+func (c Config) MouseOn() bool { return c.Mouse == nil || *c.Mouse }
 
 // Jira says how new tickets are made.
 type Jira struct {

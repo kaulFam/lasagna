@@ -566,3 +566,28 @@ func TestLinksRouteToPRsTicketsAndDocs(t *testing.T) {
 		t.Fatalf("after unlink: %+v, %v", w.LinkedPRs, err)
 	}
 }
+
+// Lasagna's tmux server takes the mouse by default.
+func TestMouseOn(t *testing.T) { checkMouse(t, nil, "on") }
+
+// `mouse: false` in the config leaves the mouse to the terminal.
+func TestMouseOff(t *testing.T) {
+	off := false
+	checkMouse(t, &off, "off")
+}
+
+func checkMouse(t *testing.T, mouse *bool, want string) {
+	t.Helper()
+	c, _, srv := startServer(t)
+	if err := setup.Save(srv.StateDir, setup.Config{Mouse: mouse}); err != nil {
+		t.Fatal(err)
+	}
+	srv.RailCommand, srv.WelcomeCommand = "sh", "sh"
+	if _, err := c.Home(); err != nil {
+		t.Fatal(err)
+	}
+	got, err := srv.Tmux.Run("show-options", "-gv", "mouse")
+	if err != nil || strings.TrimSpace(got) != want {
+		t.Fatalf("mouse = %q (%v), want %q", strings.TrimSpace(got), err, want)
+	}
+}

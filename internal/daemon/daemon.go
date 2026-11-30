@@ -934,13 +934,20 @@ func (s *Server) setStatus(id, status, detail string) error {
 }
 
 // serverOptions sets what every UI on this socket relies on: no delay on
-// Escape, and no status line (the rail shows the works).
+// Escape, no status line (the rail shows the works), and the mouse.
 func (s *Server) serverOptions() {
 	_, _ = s.Tmux.Run("set-option", "-s", "escape-time", "0")
 	_, _ = s.Tmux.Run("set-option", "-g", "status", "off")
 	// Ending the work a client is looking at moves the client to another
 	// session (another work, or home) instead of detaching it.
 	_, _ = s.Tmux.Run("set-option", "-g", "detach-on-destroy", "off")
+	// Clicks focus a pane or pick a work in the rail, and the wheel
+	// scrolls, unless the config turns it off (`mouse: false`).
+	mouse := "on"
+	if !s.config().MouseOn() {
+		mouse = "off"
+	}
+	_, _ = s.Tmux.Run("set-option", "-g", "mouse", mouse)
 }
 
 // markPane records what one of Lasagna's own panes is, so `lasagna update`

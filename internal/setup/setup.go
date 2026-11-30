@@ -80,7 +80,8 @@ func Run(o Options) (Config, error) {
 
 	cfg := Config{Workdir: dir, Repos: repos}
 	if prev, err := Load(o.Home); err == nil {
-		cfg.Jira = prev.Jira // what setup doesn't learn survives a rerun
+		// What setup doesn't learn survives a rerun.
+		cfg.Jira, cfg.Mouse = prev.Jira, prev.Mouse
 	}
 	if err := Save(o.Home, cfg); err != nil {
 		return cfg, err
