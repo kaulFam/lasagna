@@ -20,7 +20,7 @@ func TestViewShowsTheWorksLinks(t *testing.T) {
 	var m tea.Model = Model{id: "w-1", width: 46}
 	m, _ = m.Update(eventMsg(api.Event{Type: "snapshot", Works: []api.Work{w}}))
 	view := m.View()
-	for _, want := range []string{"Speed up login", "B2B-1", "In Progress", "Login is slow", "tb", "B2B-1-speed-up-login", "tb #7", "✓", "approved"} {
+	for _, want := range []string{"Speed up login", "B2B-1", "In Progress", "Login is slow", "tb", "B2B-1-speed-up-login", "tb\n    ✓ #7", "✓", "approved"} {
 		if !strings.Contains(view, want) {
 			t.Fatalf("view lacks %q:\n%s", want, view)
 		}
@@ -115,7 +115,7 @@ func TestItemsWrapToTwoLines(t *testing.T) {
 		}
 	}
 	plain := ansi.Strip(view)
-	for _, start := range []string{"terraform #6948", "≡ [PLAT-5882]"} {
+	for _, start := range []string{"· #6948", "≡ [PLAT-5882]"} {
 		i := strings.Index(plain, start)
 		if i < 0 {
 			t.Fatalf("%q missing:\n%s", start, plain)
@@ -162,5 +162,71 @@ func TestRelatedWorks(t *testing.T) {
 	plain = ansi.Strip(c.View())
 	if !strings.Contains(plain, "handoff: Start with infra/iam.tf") || !strings.Contains(plain, "from Lock down Parameter Store") {
 		t.Fatalf("child pane lacks its handoff or parent:\n%s", plain)
+	}
+}
+
+// Merged and closed PRs read as done and sort last; the ones that need you
+// come first, the header counts them, and the cursor follows the drawn order.
+func TestPRsShowTheirState(t *testing.T) {
+	w := api.Work{ID: "w-1", Summary: "Lock down Parameter Store", Status: api.StatusIdle,
+		Repos: []api.WorkRepo{{Name: "terraform", PRs: []api.PR{
+			{Number: 1, Title: "Deny reads", State: "MERGED", CI: "passing", Review: "APPROVED", URL: "https://github.com/o/terraform/pull/1"},
+			{Number: 2, Title: "Pin the workflows", State: "OPEN", CI: "passing", Review: "REVIEW_REQUIRED", URL: "https://github.com/o/terraform/pull/2"},
+		}}},
+		LinkedPRs: []api.PR{
+			{Repo: "o/appian", Number: 3, Title: "Verify mise", State: "OPEN", CI: "failing", URL: "https://github.com/o/appian/pull/3"},
+			{Repo: "o/web", Number: 4, Title: "Old idea", State: "CLOSED", URL: "https://github.com/o/web/pull/4"},
+		}}
+	var m tea.Model = Model{id: "w-1", width: 60}
+	m, _ = m.Update(eventMsg(api.Event{Type: "snapshot", Works: []api.Work{w}}))
+	view := ansi.Strip(m.View())
+	if !strings.Contains(view, "PRs  2 open · 1 merged · 1 closed") {
+		t.Fatalf("no counts in the header:\n%s", view)
+	}
+	// Grouped by repo, repos ordered by their most urgent PR: appian (a
+	// failing PR), terraform (an open one, then its merged one), web (closed).
+	order := []string{"  appian\n", "#3", "  terraform\n", "#2", "merged #1", "  web\n", "closed #4"}
+	prs := view[strings.Index(view, "PRs  "):]
+	at := -1
+	for _, s := range order {
+		i := strings.Index(prs, s)
+		if i < at {
+			t.Fatalf("%q out of order:\n%s", s, view)
+		}
+		at = i
+	}
+	if strings.Contains(view, "#1 · approved") || strings.Contains(view, "terraform #2") {
+		t.Fatalf("a merged PR still shows its review:\n%s", view)
+	}
+	ls := links(w)
+	if ls[0].url != "https://github.com/o/appian/pull/3" || !ls[0].linkedPR || ls[2].url != "https://github.com/o/terraform/pull/1" {
+		t.Fatalf("links not in drawn order: %+v", ls)
+	}
+}
+
+// A work pane shorter than its content draws no more lines than it has,
+// keeps the key help, scrolls to keep the selected item in view, and
+// clears the screen when it's resized.
+func TestShortPaneScrollsAndFits(t *testing.T) {
+	var prs []api.PR
+	for i := 1; i <= 12; i++ {
+		prs = append(prs, api.PR{Repo: "o/r", Number: i, Title: fmt.Sprintf("change number %d", i), State: "OPEN", URL: fmt.Sprintf("https://github.com/o/r/pull/%d", i)})
+	}
+	w := api.Work{ID: "w-1", Summary: "Many PRs", Status: api.StatusIdle, LinkedPRs: prs}
+	var m tea.Model = Model{id: "w-1"}
+	m, cmd := m.Update(tea.WindowSizeMsg{Width: 46, Height: 20})
+	if cmd == nil {
+		t.Fatal("a resize didn't clear the screen")
+	}
+	m, _ = m.Update(eventMsg(api.Event{Type: "snapshot", Works: []api.Work{w}}))
+	for range 11 {
+		m, _ = m.Update(tea.KeyMsg{Type: tea.KeyRunes, Runes: []rune("j")})
+	}
+	view := ansi.Strip(m.View())
+	if n := len(strings.Split(view, "\n")); n > 20 {
+		t.Fatalf("view is %d lines in a 20-line pane:\n%s", n, view)
+	}
+	if !strings.Contains(view, "#12") || !strings.Contains(view, "↑ more") || !strings.Contains(view, "x complete") {
+		t.Fatalf("selected PR, scroll marker or key help missing:\n%s", view)
 	}
 }

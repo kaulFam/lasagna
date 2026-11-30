@@ -9,6 +9,7 @@ import (
 	"os/exec"
 	"path/filepath"
 	"runtime"
+	"sort"
 	"strings"
 
 	tea "github.com/charmbracelet/bubbletea"
@@ -40,6 +41,9 @@ type Model struct {
 	works  []api.Work
 	cursor int
 	width  int
+	// height is the pane's height. The view never draws more lines than
+	// this: a view taller than its pane leaves stale lines behind.
+	height int
 	err    string
 	exe    string
 	// confirm is the number of the doc waiting for y/n before it is
@@ -120,6 +124,75 @@ func linkedPRs(w api.Work) []api.PR {
 	return out
 }
 
+// prRow is one PR as the pane draws it: the repo's short name, and whether
+// it was linked by address rather than found from one of the work's branches.
+type prRow struct {
+	name   string
+	pr     api.PR
+	linked bool
+}
+
+// prRank orders PRs by what they need from you: open ones that are failing
+// or have changes requested first, then other open ones, drafts, and last
+// the merged and closed ones, which need nothing.
+func prRank(p api.PR) int {
+	switch {
+	case p.State == "MERGED":
+		return 3
+	case p.State == "CLOSED":
+		return 4
+	case p.Draft:
+		return 2
+	case p.CI == "failing" || p.Review == "CHANGES_REQUESTED":
+		return 0
+	}
+	return 1
+}
+
+// prRows lists a work's PRs, its branches' and the ones linked to it, in the
+// order they're drawn and selected.
+func prRows(w api.Work) []prRow {
+	var rows []prRow
+	for _, r := range w.Repos {
+		for _, p := range r.PRs {
+			rows = append(rows, prRow{name: r.Name, pr: p})
+		}
+	}
+	for _, p := range linkedPRs(w) {
+		name := p.Repo
+		if i := strings.LastIndex(name, "/"); i >= 0 {
+			name = name[i+1:]
+		}
+		rows = append(rows, prRow{name: name, pr: p, linked: true})
+	}
+	// Grouped by repo: a repo goes where its most urgent PR would, so repos
+	// with nothing left to do sink to the bottom. Ties keep the order the
+	// repos were found in; inside a repo, PRs go most urgent first.
+	urgency := map[string]int{}
+	for _, r := range rows {
+		if u, ok := urgency[r.name]; !ok || prRank(r.pr) < u {
+			urgency[r.name] = prRank(r.pr)
+		}
+	}
+	first := map[string]int{}
+	for i, r := range rows {
+		if _, ok := first[r.name]; !ok {
+			first[r.name] = i
+		}
+	}
+	sort.SliceStable(rows, func(i, j int) bool {
+		a, b := rows[i], rows[j]
+		if a.name != b.name {
+			if urgency[a.name] != urgency[b.name] {
+				return urgency[a.name] < urgency[b.name]
+			}
+			return first[a.name] < first[b.name]
+		}
+		return prRank(a.pr) < prRank(b.pr)
+	})
+	return rows
+}
+
 func (m Model) work() (api.Work, bool) {
 	for _, w := range m.works {
 		if w.ID == m.id {
@@ -140,13 +213,8 @@ func links(w api.Work) []link {
 	for _, t := range w.Tickets {
 		out = append(out, link{label: t.Key, url: t.URL})
 	}
-	for _, r := range w.Repos {
-		for _, p := range r.PRs {
-			out = append(out, link{label: fmt.Sprintf("%s#%d", r.Name, p.Number), url: p.URL})
-		}
-	}
-	for _, p := range linkedPRs(w) {
-		out = append(out, link{label: fmt.Sprintf("%s#%d", p.Repo, p.Number), url: p.URL, linkedPR: true})
+	for _, r := range prRows(w) {
+		out = append(out, link{label: fmt.Sprintf("%s#%d", r.name, r.pr.Number), url: r.pr.URL, linkedPR: r.linked})
 	}
 	for _, l := range w.Links {
 		out = append(out, link{label: l.Title, url: l.URL, doc: l.N})
@@ -162,7 +230,10 @@ func (m Model) Init() tea.Cmd { return nil }
 func (m Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 	switch msg := msg.(type) {
 	case tea.WindowSizeMsg:
-		m.width = msg.Width
+		m.width, m.height = msg.Width, msg.Height
+		// Redraw from a clear screen: lines drawn at the old size would
+		// otherwise stay below the new frame.
+		return m, tea.ClearScreen
 	case eventMsg:
 		m.works = rail.Apply(m.works, api.Event(msg))
 		m.err = ""
@@ -380,6 +451,9 @@ func (m Model) View() string {
 	}
 
 	n := 0 // index into links, to draw the cursor
+	// The lines the selected item takes, so a pane too short for everything
+	// can scroll to keep it in view. -1 means no item is selected.
+	selFrom, selTo := -1, -1
 	// item draws one selectable item: lead (indent and glyph), then text
 	// wrapped to two lines under itself, highlighted when selected.
 	item := func(lead, text string) string {
@@ -387,7 +461,13 @@ func (m Model) View() string {
 		n++
 		var out strings.Builder
 		indent := strings.Repeat(" ", lipgloss.Width(lead))
-		for i, line := range itemLines(text, width-lipgloss.Width(lead)) {
+		lines := itemLines(text, width-lipgloss.Width(lead))
+		if selected {
+			// Callers write what's before the item to b before calling.
+			selFrom = strings.Count(b.String(), "\n")
+			selTo = selFrom + len(lines) - 1
+		}
+		for i, line := range lines {
 			if selected {
 				line = cursorStyle.Render(line)
 			}
@@ -432,26 +512,18 @@ func (m Model) View() string {
 		b.WriteString("  " + r.Name + "\n" + dimStyle.Render("    "+rail.Truncate(r.Branch, width-4)) + "\n")
 	}
 
-	b.WriteString("\n" + sectStyle.Render("PRs") + "\n")
-	any := false
-	for _, r := range w.Repos {
-		for _, p := range r.PRs {
-			any = true
-			b.WriteString(item("  "+ciGlyph(p.CI)+" ", prText(r.Name, p)))
+	rows := prRows(w)
+	b.WriteString("\n" + sectStyle.Render("PRs") + dimStyle.Render(prCounts(rows)) + "\n")
+	for i, r := range rows {
+		if i == 0 || rows[i-1].name != r.name {
+			b.WriteString("  " + repoStyle.Render(rail.Truncate(r.name, width-2)) + "\n")
 		}
-	}
-	for _, p := range linkedPRs(w) {
-		any = true
-		name := p.Repo
-		if i := strings.LastIndex(name, "/"); i >= 0 {
-			name = name[i+1:]
-		}
-		b.WriteString(item("  "+ciGlyph(p.CI)+" ", prText(name, p)))
-		if p.URL == m.confirmPR {
+		b.WriteString(item("    "+prGlyph(r.pr)+" ", prText("", r.pr)))
+		if r.linked && r.pr.URL == m.confirmPR {
 			b.WriteString(waitStyle.Render("    unlink this PR? y/n (the PR itself stays)") + "\n")
 		}
 	}
-	if !any {
+	if len(rows) == 0 {
 		b.WriteString(dimStyle.Render("  none yet") + "\n")
 	}
 	if len(w.Links) > 0 {
@@ -490,8 +562,41 @@ func (m Model) View() string {
 	if m.err != "" {
 		b.WriteString("\n" + errStyle.Render(m.err) + "\n")
 	}
-	b.WriteString("\n" + dimStyle.Render(wrap("j/k select · o open · e edit summary · a attach image · l add link · d remove doc or unlink PR · x complete", width)))
-	return b.String()
+	help := dimStyle.Render(wrap("j/k move · o open · e edit · a image · l link · d remove · x complete", width))
+	return fit(strings.TrimRight(b.String(), "\n"), help, m.height, selFrom, selTo)
+}
+
+// fit returns body above footer in at most height lines. When the body
+// doesn't fit, it shows a window of it that holds the selected lines
+// (from..to; -1 when nothing is selected), and says what's cut off above
+// and below. The footer always shows. A height of 0 means no limit.
+func fit(body, footer string, height, from, to int) string {
+	lines := strings.Split(body, "\n")
+	foot := strings.Split(footer, "\n")
+	room := height - len(foot) - 1 // a blank line between body and footer
+	if height <= 0 || len(lines) <= room {
+		return body + "\n\n" + footer
+	}
+	if room < 3 {
+		// Too short for a window with its markers: the footer goes first.
+		return strings.Join(lines[:max(room+1, 0)], "\n")
+	}
+	start := 0
+	if from >= 0 && to >= room-1 {
+		// Scroll just far enough that the selection's last line is in view,
+		// one row clear of the "more below" marker.
+		start = min(to-room+2, len(lines)-room)
+		start = min(start, from-1)
+	}
+	start = max(start, 0)
+	window := append([]string(nil), lines[start:min(start+room, len(lines))]...)
+	if start > 0 {
+		window[0] = dimStyle.Render("  ↑ more")
+	}
+	if start+room < len(lines) {
+		window[len(window)-1] = dimStyle.Render("  ↓ more")
+	}
+	return strings.Join(window, "\n") + "\n\n" + footer
 }
 
 // Run runs the pane for $LASAGNA_WORK until it is killed with its pane.
@@ -526,27 +631,86 @@ func itemLines(text string, width int) []string {
 	return lines
 }
 
-// prText is a PR's line: repo, number, state, review and title.
-func prText(repo string, p api.PR) string {
-	state := strings.ToLower(p.State)
-	if state == "" {
-		state = "…"
+var (
+	mergedStyle = lipgloss.NewStyle().Foreground(lipgloss.Color("141")).Bold(true)
+	repoStyle   = lipgloss.NewStyle().Bold(true)
+	closedStyle = lipgloss.NewStyle().Foreground(lipgloss.Color("8")).Bold(true)
+)
+
+// prGlyph leads a PR's line: merged and closed PRs say so, an open one
+// shows its CI.
+func prGlyph(p api.PR) string {
+	switch {
+	case p.State == "MERGED":
+		return mergedStyle.Render("◆")
+	case p.State == "CLOSED":
+		return closedStyle.Render("✕")
+	case p.Draft:
+		return dimStyle.Render("◌")
 	}
-	if p.Draft {
-		state = "draft"
+	return ciGlyph(p.CI)
+}
+
+// prCounts sums the PRs up for the section header: "  3 open · 4 merged".
+func prCounts(rows []prRow) string {
+	var open, merged, closed int
+	for _, r := range rows {
+		switch r.pr.State {
+		case "MERGED":
+			merged++
+		case "CLOSED":
+			closed++
+		default:
+			open++
+		}
+	}
+	var parts []string
+	for _, c := range []struct {
+		n     int
+		label string
+	}{{open, "open"}, {merged, "merged"}, {closed, "closed"}} {
+		if c.n > 0 {
+			parts = append(parts, fmt.Sprintf("%d %s", c.n, c.label))
+		}
+	}
+	if len(parts) == 0 {
+		return ""
+	}
+	return "  " + strings.Join(parts, " · ")
+}
+
+// prText is a PR's line. A merged or closed PR reads as done: its state in
+// its colour and the rest dimmed, with no CI or review left to act on. An
+// open one shows its review in colour.
+func prText(repo string, p api.PR) string {
+	// Under a repo heading the repo's name is left out.
+	head := fmt.Sprintf("#%d", p.Number)
+	if repo != "" {
+		head = repo + " " + head
+	}
+	title := ""
+	if p.Title != "" {
+		title = " · " + p.Title
+	}
+	switch {
+	case p.State == "MERGED":
+		return mergedStyle.Render("merged") + " " + dimStyle.Render(head+title)
+	case p.State == "CLOSED":
+		return closedStyle.Render("closed") + " " + dimStyle.Render(head+title)
+	case p.Draft:
+		return dimStyle.Render("draft") + " " + head + title
 	}
 	review := ""
 	switch p.Review {
 	case "APPROVED":
-		review = " approved"
+		review = " · " + goodStyle.Render("approved")
 	case "CHANGES_REQUESTED":
-		review = " changes requested"
+		review = " · " + badStyle.Render("changes requested")
 	case "REVIEW_REQUIRED":
-		review = " needs review"
+		review = " · " + waitStyle.Render("needs review")
 	}
-	text := fmt.Sprintf("%s #%d %s%s", repo, p.Number, state, review)
-	if p.Title != "" {
-		text += " · " + p.Title
+	if p.State == "" {
+		return head + " …" + title
 	}
-	return text
+	return head + review + title
 }

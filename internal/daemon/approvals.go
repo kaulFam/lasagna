@@ -29,6 +29,14 @@ type pendingApproval struct {
 // will happen. It returns nil once approved. This is Lasagna's own check,
 // so it holds whatever permission mode Claude runs in.
 func (s *Server) Ask(workID, kind, summary, detail string) error {
+	// The work shows as waiting before the approval can be seen with it, so
+	// no reader sees an approval on a work whose status doesn't say so. The
+	// detail is the oldest waiting approval's, as approvalsChanged keeps it.
+	shown := detail
+	if pending := s.pendingFor(workID); len(pending) > 0 {
+		shown = pending[0].Detail
+	}
+	_ = s.setStatus(workID, api.StatusNeedsInput, shown)
 	s.amu.Lock()
 	if s.approvals == nil {
 		s.approvals = map[string]*pendingApproval{}
@@ -65,6 +73,20 @@ func (s *Server) Ask(workID, kind, summary, detail string) error {
 		return ErrDeclined
 	}
 	return nil
+}
+
+// DeclineAll answers every waiting approval with no, so the tool calls
+// waiting on them return now instead of when they time out. Tests call it
+// before shutting a server down.
+func (s *Server) DeclineAll() {
+	s.amu.Lock()
+	defer s.amu.Unlock()
+	for _, p := range s.approvals {
+		select {
+		case p.done <- false:
+		default: // answered already
+		}
+	}
 }
 
 // Decide answers a waiting approval.
