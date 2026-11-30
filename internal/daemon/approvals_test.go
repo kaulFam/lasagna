@@ -1,9 +1,11 @@
 package daemon_test
 
 import (
+	"fmt"
 	"os"
 	"path/filepath"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 
@@ -156,5 +158,60 @@ func TestPRCreateWaitsForTheUserAndGhIsBlocked(t *testing.T) {
 	}
 	if d.Decision != "deny" || !strings.Contains(d.Reason, "pr_create") {
 		t.Fatalf("gh pr create: %+v, want it refused in favour of pr_create", d)
+	}
+}
+
+// While approvals come and go, a reader never sees one on a work whose
+// status doesn't say it's waiting, nor a waiting work with none.
+func TestApprovalAndStatusAreReadTogether(t *testing.T) {
+	c, _, srv := startServer(t)
+	w, err := c.Create(api.CreateWork{Summary: "Tidy the logs", Command: "sh"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	stop := make(chan struct{})
+	bad := make(chan string, 1)
+	var readers sync.WaitGroup
+	for range 4 {
+		readers.Add(1)
+		go func() {
+			defer readers.Done()
+			for {
+				select {
+				case <-stop:
+					return
+				default:
+				}
+				got, err := srv.Get(w.ID)
+				if err != nil {
+					continue
+				}
+				waiting := got.Status == api.StatusNeedsInput
+				if (len(got.Approvals) > 0) != waiting {
+					select {
+					case bad <- fmt.Sprintf("status %q with %d approvals", got.Status, len(got.Approvals)):
+					default:
+					}
+				}
+			}
+		}()
+	}
+	for range 200 {
+		done := make(chan error, 1)
+		go func() { done <- srv.Ask(w.ID, api.ApprovalTicket, "Create a ticket", "needs your OK") }()
+		for {
+			if got, err := srv.Get(w.ID); err == nil && len(got.Approvals) > 0 {
+				_ = srv.Decide(got.Approvals[0].ID, false)
+				break
+			}
+		}
+		<-done
+	}
+	close(stop)
+	readers.Wait()
+	select {
+	case msg := <-bad:
+		t.Fatal(msg)
+	default:
 	}
 }

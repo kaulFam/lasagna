@@ -29,15 +29,16 @@ type pendingApproval struct {
 // will happen. It returns nil once approved. This is Lasagna's own check,
 // so it holds whatever permission mode Claude runs in.
 func (s *Server) Ask(workID, kind, summary, detail string) error {
-	// The work shows as waiting before the approval can be seen with it, so
-	// no reader sees an approval on a work whose status doesn't say so. The
-	// detail is the oldest waiting approval's, as approvalsChanged keeps it.
+	// amu is held across the status write and the approval going in, and
+	// readers (Get, Works) hold it across reading both, so no reader sees an
+	// approval on a work whose status doesn't say so. The detail is the
+	// oldest waiting approval's.
+	s.amu.Lock()
 	shown := detail
-	if pending := s.pendingFor(workID); len(pending) > 0 {
+	if pending := s.pendingLocked(workID); len(pending) > 0 {
 		shown = pending[0].Detail
 	}
 	_ = s.setStatus(workID, api.StatusNeedsInput, shown)
-	s.amu.Lock()
 	if s.approvals == nil {
 		s.approvals = map[string]*pendingApproval{}
 	}
@@ -62,9 +63,13 @@ func (s *Server) Ask(workID, kind, summary, detail string) error {
 	}
 	s.amu.Lock()
 	delete(s.approvals, p.a.ID)
+	if pending := s.pendingLocked(workID); len(pending) > 0 {
+		_ = s.setStatus(workID, api.StatusNeedsInput, pending[0].Detail)
+	} else {
+		// The agent's tool call carries on (or fails) either way.
+		_ = s.setStatus(workID, api.StatusWorking, "")
+	}
 	s.amu.Unlock()
-	// The agent's tool call carries on (or fails) either way.
-	_ = s.setStatus(workID, api.StatusWorking, "")
 	s.approvalsChanged(workID)
 	switch {
 	case !answered:
@@ -108,6 +113,11 @@ func (s *Server) Decide(id string, approve bool) error {
 func (s *Server) pendingFor(workID string) []api.Approval {
 	s.amu.Lock()
 	defer s.amu.Unlock()
+	return s.pendingLocked(workID)
+}
+
+// pendingLocked is pendingFor for a caller already holding amu.
+func (s *Server) pendingLocked(workID string) []api.Approval {
 	var out []api.Approval
 	for _, p := range s.approvals {
 		if p.a.Work == workID {
@@ -124,12 +134,9 @@ func (s *Server) decorate(w api.Work) api.Work {
 	return w
 }
 
-// approvalsChanged shows the work as needing input while anything waits,
-// and sends the work out so panes redraw the list.
+// approvalsChanged sends the work out so panes redraw its approvals. The
+// status that goes with them was set where they changed, under amu.
 func (s *Server) approvalsChanged(workID string) {
-	if pending := s.pendingFor(workID); len(pending) > 0 {
-		_ = s.setStatus(workID, api.StatusNeedsInput, pending[0].Detail)
-	}
 	if w, err := s.Store.Get(workID); err == nil {
 		s.publish("updated", w)
 	}

@@ -171,9 +171,12 @@ func (s *Server) Watch(ctx context.Context) {
 
 // Works lists the node's works.
 func (s *Server) Works() ([]api.Work, error) {
+	// Under amu, each work's status and its approvals are read together.
+	s.amu.Lock()
+	defer s.amu.Unlock()
 	works, err := s.Store.List()
 	for i := range works {
-		works[i] = s.decorate(works[i])
+		works[i].Approvals = s.pendingLocked(works[i].ID)
 	}
 	return works, err
 }
@@ -610,11 +613,15 @@ func (s *Server) start(w api.Work, command, prompt string) error {
 
 // Get returns one work.
 func (s *Server) Get(id string) (api.Work, error) {
+	// Under amu, the work's status and its approvals are read together.
+	s.amu.Lock()
+	defer s.amu.Unlock()
 	w, err := s.Store.Get(id)
 	if err != nil {
 		return w, err
 	}
-	return s.decorate(w), nil
+	w.Approvals = s.pendingLocked(id)
+	return w, nil
 }
 
 // SetSummary changes a work's summary and rewrites its CLAUDE.md. Branches
