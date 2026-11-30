@@ -1,0 +1,199 @@
+import Foundation
+
+/// Where the daemon is: its state folder ($LASAGNA_HOME or ~/.lasagna), and
+/// the address and token the daemon wrote there.
+struct DaemonConfig {
+    var home: URL
+    var addr: String
+    var token: String
+
+    static func homeURL(env: [String: String] = ProcessInfo.processInfo.environment) -> URL {
+        if let h = env["LASAGNA_HOME"], !h.isEmpty { return URL(fileURLWithPath: h) }
+        return FileManager.default.homeDirectoryForCurrentUser.appendingPathComponent(".lasagna")
+    }
+
+    /// Reads ~/.lasagna/addr and ~/.lasagna/token. The address falls back
+    /// to $LASAGNA_ADDR, then the default port.
+    static func load(env: [String: String] = ProcessInfo.processInfo.environment) -> DaemonConfig {
+        let home = homeURL(env: env)
+        func read(_ name: String) -> String? {
+            guard let s = try? String(contentsOf: home.appendingPathComponent(name), encoding: .utf8) else { return nil }
+            let t = s.trimmingCharacters(in: .whitespacesAndNewlines)
+            return t.isEmpty ? nil : t
+        }
+        let addr = read("addr") ?? env["LASAGNA_ADDR"] ?? "127.0.0.1:7433"
+        return DaemonConfig(home: home, addr: addr, token: read("token") ?? "")
+    }
+
+    var lastJiraSpace: String {
+        let s = try? String(contentsOf: home.appendingPathComponent("last-jira-space"), encoding: .utf8)
+        return s?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+    }
+}
+
+enum DaemonError: LocalizedError, Equatable {
+    /// Nothing answers at the address: the daemon isn't running.
+    case unreachable(String)
+    /// The daemon answered with an error.
+    case http(Int, String)
+
+    var errorDescription: String? {
+        switch self {
+        case .unreachable(let why): return "Lasagna isn't running (\(why))"
+        case .http(_, let msg): return msg
+        }
+    }
+
+    var status: Int? {
+        if case .http(let s, _) = self { return s }
+        return nil
+    }
+}
+
+/// The daemon's HTTP API, with async/await.
+final class DaemonClient: @unchecked Sendable {
+    let config: DaemonConfig
+    let session: URLSession
+
+    init(config: DaemonConfig = .load(), session: URLSession = .shared) {
+        self.config = config
+        self.session = session
+    }
+
+    var base: URL { URL(string: "http://\(config.addr)")! }
+
+    static func escape(_ id: String) -> String {
+        id.addingPercentEncoding(withAllowedCharacters: .urlPathAllowed.subtracting(CharacterSet(charactersIn: "/"))) ?? id
+    }
+
+    func request(_ method: String, _ path: String, query: [URLQueryItem] = [], body: Data? = nil,
+                 contentType: String = "application/json") -> URLRequest {
+        var comps = URLComponents(url: base.appendingPathComponent(""), resolvingAgainstBaseURL: false)!
+        comps.percentEncodedPath = path
+        if !query.isEmpty { comps.queryItems = query }
+        var req = URLRequest(url: comps.url!)
+        req.httpMethod = method
+        req.setValue("Bearer \(config.token)", forHTTPHeaderField: "Authorization")
+        if body != nil { req.setValue(contentType, forHTTPHeaderField: "Content-Type") }
+        req.httpBody = body
+        req.timeoutInterval = 30
+        return req
+    }
+
+    /// Sends a request and returns the body of a 2xx answer.
+    func send(_ req: URLRequest) async throws -> Data {
+        let data: Data
+        let resp: URLResponse
+        do {
+            (data, resp) = try await session.data(for: req)
+        } catch let e as URLError where [.cannotConnectToHost, .networkConnectionLost, .cannotFindHost, .timedOut, .notConnectedToInternet].contains(e.code) {
+            throw DaemonError.unreachable(e.localizedDescription)
+        }
+        let status = (resp as? HTTPURLResponse)?.statusCode ?? 0
+        guard (200..<300).contains(status) else {
+            let msg = String(data: data, encoding: .utf8)?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+            throw DaemonError.http(status, msg.isEmpty ? HTTPURLResponse.localizedString(forStatusCode: status) : msg)
+        }
+        return data
+    }
+
+    func get<T: Decodable>(_ path: String, query: [URLQueryItem] = []) async throws -> T {
+        try JSON.decoder.decode(T.self, from: try await send(request("GET", path, query: query)))
+    }
+
+    func call<T: Decodable>(_ method: String, _ path: String, _ body: some Encodable) async throws -> T {
+        let data = try await send(request(method, path, body: try JSON.encoder.encode(body)))
+        return try JSON.decoder.decode(T.self, from: data)
+    }
+
+    func callNoResult(_ method: String, _ path: String, _ body: (some Encodable)?) async throws {
+        _ = try await send(request(method, path, body: try body.map { try JSON.encoder.encode($0) }))
+    }
+
+    func work(_ id: String) -> String { "/works/" + Self.escape(id) }
+
+    // MARK: works
+
+    func health() async throws { _ = try await send(request("GET", "/health")) }
+    func works() async throws -> [Work] { try await get("/works") }
+    func completed() async throws -> [Work] { try await get("/works", query: [URLQueryItem(name: "status", value: "completed")]) }
+    func getWork(_ id: String) async throws -> Work { try await get(work(id)) }
+    func nodes() async throws -> [Node] { (try await get("/nodes") as [Node]?) ?? [] }
+
+    func create(_ req: CreateWork) async throws -> Work { try await call("POST", "/works", req) }
+    func start(_ id: String) async throws -> Work { try await call("POST", work(id) + "/start", [String: String]()) }
+    func resume(_ id: String) async throws -> Work { try await call("POST", work(id) + "/resume", [String: String]()) }
+    func setSummary(_ id: String, _ summary: String) async throws -> Work {
+        try await call("PATCH", work(id), ["summary": summary])
+    }
+
+    func addLink(_ id: String, url: String, title: String) async throws -> Work {
+        try await call("POST", work(id) + "/links", ["url": url, "title": title])
+    }
+
+    func deleteLink(_ id: String, n: Int) async throws -> Work {
+        try JSON.decoder.decode(Work.self, from: try await send(request("DELETE", work(id) + "/links/\(n)")))
+    }
+
+    func unlinkPR(_ id: String, url: String) async throws -> Work {
+        try await call("DELETE", work(id) + "/linked-prs", ["url": url])
+    }
+
+    func unsaved(_ id: String) async throws -> [Unsaved] { (try await get(work(id) + "/unsaved") as [Unsaved]?) ?? [] }
+
+    /// Completes a work. A work holding unsaved work is refused with 409
+    /// unless discard.
+    func complete(_ id: String, discard: Bool) async throws -> Work {
+        try await call("POST", work(id) + "/complete", ["discard": discard])
+    }
+
+    func decide(_ approvalID: String, approve: Bool) async throws {
+        try await callNoResult("POST", "/approvals/" + Self.escape(approvalID), ["approve": approve])
+    }
+
+    /// Types text into the work's agent as one paste, then Enter.
+    func sendText(_ id: String, _ text: String) async throws {
+        struct Send: Encodable { var text: String; var enter: Bool }
+        try await callNoResult("POST", work(id) + "/send", Send(text: text, enter: true))
+    }
+
+    func keys(_ id: String, _ keys: [String]) async throws {
+        try await callNoResult("POST", work(id) + "/keys", ["keys": keys])
+    }
+
+    func attach(_ id: String, name: String, data: Data) async throws -> Attachment {
+        let req = request("POST", work(id) + "/attachments", query: [URLQueryItem(name: "name", value: name)],
+                          body: data, contentType: "application/octet-stream")
+        return try JSON.decoder.decode(Attachment.self, from: try await send(req))
+    }
+
+    // MARK: chat and dialogs
+
+    func chat(_ id: String, after: String? = nil, limit: Int = 200) async throws -> ChatPage {
+        var q = [URLQueryItem(name: "limit", value: String(limit))]
+        if let after, !after.isEmpty { q.append(URLQueryItem(name: "after", value: after)) }
+        return try await get(work(id) + "/chat", query: q)
+    }
+
+    func prompt(_ id: String) async throws -> Prompt { try await get(work(id) + "/prompt") }
+
+    /// Answers the dialog on screen. A 409 means it is no longer the one
+    /// answered; its body is the dialog shown now.
+    func answer(_ id: String, _ a: Answer) async throws {
+        try await callNoResult("POST", work(id) + "/prompt", a)
+    }
+
+    // MARK: streams
+
+    func webSocket(_ path: String) -> URLSessionWebSocketTask {
+        var comps = URLComponents()
+        comps.scheme = "ws"
+        let parts = config.addr.split(separator: ":", maxSplits: 1)
+        comps.host = String(parts.first ?? "127.0.0.1")
+        if parts.count > 1 { comps.port = Int(parts[1]) }
+        comps.percentEncodedPath = path
+        var req = URLRequest(url: comps.url!)
+        req.setValue("Bearer \(config.token)", forHTTPHeaderField: "Authorization")
+        return session.webSocketTask(with: req)
+    }
+}

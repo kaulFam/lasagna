@@ -1,0 +1,129 @@
+import XCTest
+@testable import Lasagna
+
+/// The Go tests' fixtures, read in place: the chat items each real
+/// (anonymised) transcript reads as, and the prompt each captured screen
+/// reads as. The app must decode exactly what the daemon sends.
+enum Fixtures {
+    static let testdata: URL = URL(fileURLWithPath: #filePath)
+        .deletingLastPathComponent() // LasagnaTests
+        .deletingLastPathComponent() // Tests
+        .deletingLastPathComponent() // macapp
+        .deletingLastPathComponent() // the repo
+        .appendingPathComponent("internal/chat/testdata")
+
+    static func files(_ dir: URL, suffix: String) throws -> [URL] {
+        try FileManager.default.contentsOfDirectory(at: dir, includingPropertiesForKeys: nil)
+            .filter { $0.lastPathComponent.hasSuffix(suffix) }
+            .sorted { $0.path < $1.path }
+    }
+}
+
+final class DecodingTests: XCTestCase {
+    func testChatGoldens() throws {
+        let files = try Fixtures.files(Fixtures.testdata, suffix: ".golden.json")
+        XCTAssertGreaterThanOrEqual(files.count, 4)
+        var kinds = Set<String>()
+        for f in files {
+            let items = try JSON.decoder.decode([ChatItem].self, from: Data(contentsOf: f))
+            XCTAssertFalse(items.isEmpty, f.lastPathComponent)
+            for it in items {
+                kinds.insert(it.kind)
+                XCTAssertFalse(it.id.isEmpty)
+                XCTAssertNotNil(it.date, "\(f.lastPathComponent) \(it.id) at \(it.at ?? "")")
+            }
+        }
+        XCTAssertEqual(kinds, [ChatKind.user, ChatKind.assistant, ChatKind.tools, ChatKind.question, ChatKind.note])
+    }
+
+    func testToolGroupFields() throws {
+        let items = try JSON.decoder.decode([ChatItem].self,
+                                            from: Data(contentsOf: Fixtures.testdata.appendingPathComponent("session.golden.json")))
+        let group = try XCTUnwrap(items.first { $0.kind == ChatKind.tools && ($0.calls?.count ?? 0) > 1 })
+        XCTAssertGreaterThan(group.tookMs ?? 0, 0)
+        XCTAssertEqual(group.calls?.first?.tool, "Bash")
+        XCTAssertTrue(items.contains { $0.calls?.contains { !$0.ok && $0.running != true } == true }, "a failed call")
+        XCTAssertTrue(items.contains { $0.kind == ChatKind.question && $0.answered == false })
+        let image = try JSON.decoder.decode([ChatItem].self,
+                                            from: Data(contentsOf: Fixtures.testdata.appendingPathComponent("image.golden.json")))
+        XCTAssertEqual(image.first?.images, 1)
+    }
+
+    func testPromptGoldens() throws {
+        let files = try Fixtures.files(Fixtures.testdata.appendingPathComponent("screens"), suffix: ".prompt.json")
+        XCTAssertGreaterThanOrEqual(files.count, 10)
+        var seen = Set<String>()
+        for f in files {
+            let p = try JSON.decoder.decode(Prompt.self, from: Data(contentsOf: f))
+            let name = f.lastPathComponent
+            if name.hasPrefix("idle") || name.hasPrefix("working") {
+                XCTAssertTrue(p.isEmpty, name)
+                continue
+            }
+            XCTAssertFalse(p.isEmpty, name)
+            XCTAssertFalse((p.options ?? []).isEmpty, name)
+            if let s = p.seen { seen.insert(s) }
+        }
+        let bash = try JSON.decoder.decode(Prompt.self, from: Data(contentsOf:
+            Fixtures.testdata.appendingPathComponent("screens/permission-bash.prompt.json")))
+        XCTAssertEqual(bash.kind, PromptKind.permission)
+        XCTAssertEqual(bash.tool, "Bash")
+        XCTAssertEqual(bash.input, "cksum greet.js")
+        XCTAssertEqual(bash.options?.first?.key, "1")
+        let multi = try JSON.decoder.decode(Prompt.self, from: Data(contentsOf:
+            Fixtures.testdata.appendingPathComponent("screens/q-multi.prompt.json")))
+        XCTAssertEqual(multi.multi, true)
+        XCTAssertNil(multi.other)
+        let one = try JSON.decoder.decode(Prompt.self, from: Data(contentsOf:
+            Fixtures.testdata.appendingPathComponent("screens/question-one.prompt.json")))
+        XCTAssertEqual(one.multi, false)
+        XCTAssertEqual(one.other, "4")
+    }
+
+    func testEvents() throws {
+        let lines = [
+            #"{"type":"snapshot","works":[{"id":"w-1","summary":"a","folder":"/f","session":"w-1","status":"idle","created":1,"tickets":[],"repos":[],"attachments":[],"links":[]}]}"#,
+            #"{"type":"status","id":"w-1","status":"needs_input","detail":"asks permission: Bash"}"#,
+            #"{"type":"chat","id":"w-1","items":[{"id":"u1","kind":"user","at":"2026-12-01T10:00:00Z","text":"hi"}]}"#,
+            #"{"type":"prompt","id":"w-1","prompt":{"kind":"permission","tool":"Bash","input":"ls","prompt":"Do you want to proceed?","options":[{"key":"1","label":"Yes"}],"seen":"abc"}}"#,
+            #"{"type":"prompt","id":"w-1"}"#,
+            #"{"type":"web","enabled":true,"listening":"x"}"#,
+            #"{"type":"updated","work":{"id":"mini:w-2","summary":"b","status":"working","node":"mini","offline":true,"linked_prs":[{"number":3,"url":"u","state":"MERGED"}],"status_detail":"x"}}"#,
+        ]
+        let evs = try lines.map { try JSON.decoder.decode(Event.self, from: Data($0.utf8)) }
+        XCTAssertEqual(evs[0].works?.first?.id, "w-1")
+        XCTAssertEqual(evs[2].items?.first?.text, "hi")
+        XCTAssertEqual(evs[3].prompt?.seen, "abc")
+        XCTAssertNil(evs[4].prompt)
+        XCTAssertEqual(evs[6].work?.linkedPrs?.first?.number, 3)
+        XCTAssertEqual(evs[6].work?.statusDetail, "x")
+        XCTAssertEqual(evs[6].work?.isOffline, true)
+    }
+
+    func testEncodesRequests() throws {
+        let body = try JSON.encoder.encode(CreateWork(summary: "x", jiraSpace: "B2B", hold: nil, node: "mini"))
+        let obj = try XCTUnwrap(JSONSerialization.jsonObject(with: body) as? [String: Any])
+        XCTAssertEqual(obj["jira_space"] as? String, "B2B")
+        XCTAssertEqual(obj["node"] as? String, "mini")
+        XCTAssertNil(obj["hold"])
+    }
+
+    func testConfig() throws {
+        let dir = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: dir) }
+        var c = DaemonConfig.load(env: ["LASAGNA_HOME": dir.path, "LASAGNA_ADDR": "127.0.0.1:9999"])
+        XCTAssertEqual(c.addr, "127.0.0.1:9999")
+        XCTAssertEqual(c.token, "")
+        try "127.0.0.1:7500\n".write(to: dir.appendingPathComponent("addr"), atomically: true, encoding: .utf8)
+        try "secret\n".write(to: dir.appendingPathComponent("token"), atomically: true, encoding: .utf8)
+        try "B2B\n".write(to: dir.appendingPathComponent("last-jira-space"), atomically: true, encoding: .utf8)
+        c = DaemonConfig.load(env: ["LASAGNA_HOME": dir.path])
+        XCTAssertEqual(c.addr, "127.0.0.1:7500")
+        XCTAssertEqual(c.token, "secret")
+        XCTAssertEqual(c.lastJiraSpace, "B2B")
+        XCTAssertEqual(DaemonClient.escape("mini:w-1"), "mini:w-1")
+        XCTAssertEqual(DaemonClient(config: c).request("GET", "/works/mini:w-1/chat").url?.absoluteString,
+                       "http://127.0.0.1:7500/works/mini:w-1/chat")
+    }
+}

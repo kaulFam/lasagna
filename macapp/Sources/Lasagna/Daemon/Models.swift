@@ -1,0 +1,245 @@
+import Foundation
+
+// Codable mirrors of the daemon's types (internal/api in the Go code). Keys
+// are snake_case on the wire; the decoder converts them. Fields a daemon
+// may leave out are optional, so older and newer daemons both decode.
+
+enum Status {
+    static let starting = "starting"
+    static let idle = "idle"
+    static let working = "working"
+    static let needsInput = "needs_input"
+    static let ended = "ended"
+    static let running = "running"
+    static let completed = "completed"
+    static let queued = "queued"
+}
+
+struct Work: Codable, Identifiable, Hashable {
+    var id: String
+    var summary: String
+    var folder: String?
+    var session: String?
+    var status: String
+    var statusDetail: String?
+    var created: Int64?
+    var parentId: String?
+    var completed: Int64?
+    var tickets: [Ticket]?
+    var repos: [WorkRepo]?
+    var attachments: [Attachment]?
+    var linkedPrs: [PR]?
+    var links: [Link]?
+    var error: String?
+    var approvals: [Approval]?
+    var node: String?
+    var offline: Bool?
+
+    var isRemote: Bool { node != nil && node != "" }
+    var isOffline: Bool { offline ?? false }
+    var waitsOnUser: Bool { status == Status.needsInput || !(approvals ?? []).isEmpty }
+    var isWorking: Bool { status == Status.working || status == Status.starting }
+
+    /// Every PR of the work: its repos' first, then the linked ones.
+    var allPRs: [(repo: String, pr: PR)] {
+        var out: [(String, PR)] = []
+        for r in repos ?? [] {
+            for p in r.prs ?? [] { out.append((r.name, p)) }
+        }
+        for p in linkedPrs ?? [] {
+            if !out.contains(where: { $0.1.url == p.url }) {
+                out.append((p.repo ?? "linked", p))
+            }
+        }
+        return out
+    }
+}
+
+struct Ticket: Codable, Hashable {
+    var key: String
+    var how: String?
+    var title: String?
+    var status: String?
+    var url: String?
+}
+
+struct WorkRepo: Codable, Hashable {
+    var name: String
+    var path: String?
+    var worktree: String?
+    var branch: String?
+    var prs: [PR]?
+}
+
+struct PR: Codable, Hashable {
+    var repo: String?
+    var number: Int
+    var title: String?
+    var state: String?
+    var draft: Bool?
+    var url: String
+    var ci: String?
+    var review: String?
+}
+
+struct Attachment: Codable, Hashable {
+    var n: Int
+    var name: String
+    var path: String
+    var size: Int64?
+}
+
+struct Link: Codable, Hashable {
+    var n: Int
+    var url: String
+    var title: String?
+    var kind: String?
+    var source: String?
+}
+
+struct Approval: Codable, Hashable, Identifiable {
+    var id: String
+    var work: String
+    var kind: String
+    var summary: String
+    var detail: String?
+    var created: Int64?
+}
+
+struct Node: Codable, Hashable, Identifiable {
+    var id: String
+    var name: String
+    var connected: Bool
+    var version: String?
+    var warning: String?
+    var logins: [String]?
+}
+
+/// One message on GET /events. Types the app doesn't know are skipped.
+struct Event: Codable {
+    var type: String
+    var works: [Work]?
+    var work: Work?
+    var id: String?
+    var status: String?
+    var detail: String?
+    var items: [ChatItem]?
+    var prompt: Prompt?
+}
+
+enum ChatKind {
+    static let user = "user"
+    static let assistant = "assistant"
+    static let tools = "tools"
+    static let question = "question"
+    static let approval = "approval"
+    static let note = "note"
+}
+
+struct ChatItem: Codable, Hashable, Identifiable {
+    var id: String
+    var kind: String
+    var at: String?
+    var text: String?
+    var images: Int?
+    var markdown: String?
+    var tookMs: Int64?
+    var calls: [ChatCall]?
+    var prompt: String?
+    var options: [String]?
+    var multi: Bool?
+    var answered: Bool?
+    var source: String?
+    var tool: String?
+    var input: String?
+    var pending: Bool?
+    var truncated: Bool?
+}
+
+struct ChatCall: Codable, Hashable {
+    var tool: String
+    var summary: String
+    var ok: Bool
+    var running: Bool?
+}
+
+struct ChatPage: Codable {
+    var items: [ChatItem]
+    var cursor: String
+}
+
+enum PromptKind {
+    static let permission = "permission"
+    static let question = "question"
+}
+
+/// A dialog Claude Code shows in a work's agent pane. An empty one (`{}`)
+/// means there is none.
+struct Prompt: Codable, Hashable {
+    var kind: String?
+    var tool: String?
+    var input: String?
+    var prompt: String?
+    var options: [PromptOption]?
+    var multi: Bool?
+    var other: String?
+    var subagent: String?
+    var seen: String?
+
+    var isEmpty: Bool { (kind ?? "").isEmpty }
+}
+
+struct PromptOption: Codable, Hashable {
+    var key: String
+    var label: String
+    var description: String?
+    var checked: Bool?
+}
+
+struct Answer: Codable {
+    var seen: String
+    var choose: String?
+    var text: String?
+}
+
+struct CreateWork: Codable {
+    var summary: String
+    var jiraSpace: String?
+    var hold: Bool?
+    var node: String?
+}
+
+struct Unsaved: Codable, Hashable {
+    var repo: String
+    var branch: String
+    var reason: String
+}
+
+struct CompleteRefused: Codable {
+    var unsaved: [Unsaved]
+}
+
+enum JSON {
+    static let decoder: JSONDecoder = {
+        let d = JSONDecoder()
+        d.keyDecodingStrategy = .convertFromSnakeCase
+        return d
+    }()
+
+    static let encoder: JSONEncoder = {
+        let e = JSONEncoder()
+        e.keyEncodingStrategy = .convertToSnakeCase
+        return e
+    }()
+}
+
+extension ChatItem {
+    /// When the item was said, from its RFC 3339 `at`.
+    var date: Date? {
+        guard let at else { return nil }
+        let f = ISO8601DateFormatter()
+        if let d = f.date(from: at) { return d }
+        f.formatOptions = [.withInternetDateTime, .withFractionalSeconds]
+        return f.date(from: at)
+    }
+}
