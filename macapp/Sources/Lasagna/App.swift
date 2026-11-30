@@ -11,9 +11,21 @@ struct LasagnaApp: App {
             RootView()
                 .environment(store)
                 .frame(minWidth: 900, minHeight: 560)
-                .onAppear { store.connect() }
+                .onAppear { store.launch() }
         }
         .commands { LasagnaCommands(store: store) }
+
+        Settings {
+            SettingsView()
+                .environment(store)
+        }
+
+        MenuBarExtra {
+            MenuBarContent()
+                .environment(store)
+        } label: {
+            MenuBarLabel(count: store.waiting.count)
+        }
     }
 }
 
@@ -26,7 +38,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         Updater.finishStagedUpdate()
     }
 
-    func applicationShouldTerminateAfterLastWindowClosed(_ sender: NSApplication) -> Bool { true }
+    // The menu bar item stays when the window is closed.
+    func applicationShouldTerminateAfterLastWindowClosed(_ sender: NSApplication) -> Bool { false }
 }
 
 struct LasagnaCommands: Commands {
@@ -77,9 +90,28 @@ extension Notification.Name {
 
 struct RootView: View {
     @Environment(AppStore.self) private var store
+    @Environment(\.openWindow) private var openWindow
 
     var body: some View {
         @Bindable var store = store
+        VStack(spacing: 0) {
+            if let v = store.updateAvailable {
+                UpdateBanner(version: v)
+            }
+            content
+        }
+        .onAppear { store.openMainWindow = { openWindow(id: "main") } }
+        .sheet(item: $store.sheet) { kind in
+            switch kind {
+            case .newWork: NewWorkSheet()
+            case .complete(let id): CompleteSheet(workID: id)
+            case .history: HistoryView()
+            case .addLink(let id): AddLinkSheet(workID: id)
+            }
+        }
+    }
+
+    @ViewBuilder private var content: some View {
         Group {
             if store.daemonDown {
                 OfflineView()
@@ -105,14 +137,32 @@ struct RootView: View {
                 }
             }
         }
-        .sheet(item: $store.sheet) { kind in
-            switch kind {
-            case .newWork: NewWorkSheet()
-            case .complete(let id): CompleteSheet(workID: id)
-            case .history: HistoryView()
-            case .addLink(let id): AddLinkSheet(workID: id)
+    }
+}
+
+/// "Lasagna vX is out · Update", while a newer release is known.
+struct UpdateBanner: View {
+    @Environment(AppStore.self) private var store
+    let version: String
+
+    var body: some View {
+        HStack(spacing: Theme.small) {
+            Image(systemName: "arrow.down.circle.fill").foregroundStyle(.tint)
+            Text("Lasagna \(version) is out")
+            Spacer()
+            if store.updating {
+                ProgressView().controlSize(.small)
+                Text("Updating…").foregroundStyle(.secondary)
+            } else {
+                Button("Update") { store.installUpdate() }
+                    .buttonStyle(.borderedProminent)
+                    .controlSize(.small)
             }
         }
+        .font(.callout)
+        .padding(.horizontal, Theme.large)
+        .padding(.vertical, Theme.small)
+        .background(.tint.opacity(0.1))
     }
 }
 

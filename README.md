@@ -25,7 +25,10 @@ On a Mac, `install.sh` and `lasagna update` also install Lasagna.app to `~/Appli
 - The chat is read from Claude's transcript. Return sends a message, Shift-Return makes a new line, a pasted or dropped screenshot is attached and its path put in the message, and Esc interrupts.
 - When Claude asks for permission or asks a question, the dialog shows as a card above the composer. The app answers it only while the same dialog is still on the agent's screen; if it changed, the card reloads.
 - ⌘T shows the agent's terminal. ⌘N makes a work (Run on picks a joined machine), ⌘E edits the summary, ⌘L adds a link, ⌘⌫ completes the work, ⌘K searches, ⌘1 to ⌘9 and ⌘[ ⌘] move between works, ⌘⌥0 shows or hides the details.
-- If the daemon isn't running, the app says so and its Start button starts it.
+- If the daemon isn't running, the app says so and its Start button starts it. The app also starts it when it opens, unless Settings says not to.
+- Notifications tell you when a work asks for permission or has a question, when Lasagna wants your approval for a ticket or PR, when a work is done, when an agent ends, and when a joined machine goes offline or is logged out. Allow, Decline and Approve work from the notification itself. Each kind has a switch in Settings.
+- The menu bar item and the Dock icon count the works waiting on you; the menu lists them. ⌥⌘L brings Lasagna forward from any app (change it in Settings).
+- Settings (⌘,) has the login item, the hotkey, the notifications, the web UI's link, the joined machines (invite and remove) and how Jira is reached. When a newer release is out, the app offers to update itself.
 
 The app is ad-hoc signed. Installed with curl it opens without a Gatekeeper prompt; downloaded in a browser it needs System Settings → Privacy & Security → Open Anyway once. While it runs, `lasagna update` leaves the new version beside it, and it swaps in when you next open the app.
 

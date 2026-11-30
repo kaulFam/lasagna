@@ -143,9 +143,21 @@ final class AppStore {
     /// When each work last did something the app heard of.
     var activity: [String: Date] = [:]
 
+    /// A newer release the daemon knows of, offered as an update.
+    var updateAvailable: String?
+    var updating = false
+
+    let settings = AppSettings()
     @ObservationIgnored private(set) var client = DaemonClient()
     @ObservationIgnored private var events: EventStream?
-    @ObservationIgnored private var health: Task<Void, Never>?
+    @ObservationIgnored private var notifier: Notifier?
+    @ObservationIgnored private var hotKey: HotKey?
+    @ObservationIgnored private var launched = false
+    /// Opens the main window again after it was closed; set by the window.
+    @ObservationIgnored var openMainWindow: (() -> Void)?
+
+    /// Works waiting on the user, for the menu bar and the dock.
+    var waiting: [Work] { works.filter { $0.waitsOnUser && !$0.isOffline } }
 
     var works: [Work] { StoreState.sidebarOrder(state.works) }
     var shownWorks: [Work] { StoreState.filter(works, search) }
@@ -156,6 +168,48 @@ final class AppStore {
     func prompt(_ id: String) -> Prompt? { state.prompts[id] }
 
     // MARK: connection
+
+    /// Starts the app's side of things once: notifications, the hotkey, the
+    /// update check, and the daemon itself when it isn't running and
+    /// Settings says to start it. Then connects.
+    func launch() {
+        guard !launched else { return }
+        launched = true
+        notifier = Notifier { [weak self] action in self?.perform(action) }
+        notifier?.requestPermission()
+        hotKey = HotKey { [weak self] in self?.bringForward() }
+        registerHotKey()
+        checkForUpdate()
+        Task {
+            if settings.startDaemon, (try? await client.health()) == nil {
+                try? DaemonLauncher.start(home: client.config.home)
+                for _ in 0..<25 {
+                    try? await Task.sleep(nanoseconds: 200_000_000)
+                    if (try? await DaemonClient().health()) != nil { break }
+                }
+            }
+            connect()
+        }
+        Task {
+            while !Task.isCancelled {
+                try? await Task.sleep(nanoseconds: 3600 * 1_000_000_000)
+                checkForUpdate()
+            }
+        }
+    }
+
+    @discardableResult
+    func registerHotKey() -> Bool { hotKey?.register(settings.hotKey) ?? false }
+
+    /// Brings the window to the front, opening it again if it was closed.
+    func bringForward() {
+        NSApp.activate(ignoringOtherApps: true)
+        if let w = NSApp.windows.first(where: { $0.identifier?.rawValue.hasPrefix("main") == true && $0.isVisible }) {
+            w.makeKeyAndOrderFront(nil)
+        } else {
+            openMainWindow?()
+        }
+    }
 
     func connect() {
         events?.stop()
@@ -198,7 +252,17 @@ final class AppStore {
     }
 
     func receive(_ ev: Event) {
+        let before = state
         state.apply(ev)
+        if ev.type == "nodes" {
+            Task { await refreshSide() }
+        }
+        if ev.type == "update" { checkForUpdate() }
+        if state != before {
+            notifier?.apply(NoteDiff.between(before, state, oldNodes: nodes, newNodes: nodes, front: front),
+                            settings: settings)
+            updateDock()
+        }
         if let id = ev.id ?? ev.work?.id, ["status", "chat", "prompt", "updated"].contains(ev.type) {
             activity[id] = Date()
         }
@@ -214,8 +278,22 @@ final class AppStore {
         }
     }
 
+    /// The work in front of the user: the selected one while the app is
+    /// active. It gets no notification.
+    var front: String? { NSApp.isActive ? selectedID : nil }
+
+    func updateDock() {
+        let n = waiting.count
+        NSApp.dockTile.badgeLabel = n > 0 ? String(n) : nil
+    }
+
     func refreshSide() async {
+        let before = nodes
         nodes = (try? await client.nodes()) ?? []
+        if before != nodes {
+            notifier?.apply(NoteDiff.between(state, state, oldNodes: before, newNodes: nodes, front: front),
+                            settings: settings)
+        }
         completedCount = (try? await client.completed().count) ?? completedCount
     }
 
@@ -234,6 +312,52 @@ final class AppStore {
             }
             startingDaemon = false
             retry()
+        }
+    }
+
+    // MARK: notifications and updates
+
+    private func perform(_ action: Notifier.Action) {
+        switch action {
+        case .open(let work):
+            bringForward()
+            if !work.isEmpty { select(work) }
+        case .answer(let work, let seen, let key):
+            guard !key.isEmpty else {
+                bringForward()
+                select(work)
+                return
+            }
+            Task {
+                do {
+                    try await client.answer(work, Answer(seen: seen, choose: key))
+                } catch {
+                    // Changed or gone since: show it.
+                    bringForward()
+                    select(work)
+                    await loadPrompt(work)
+                }
+            }
+        case .decide(let approval, let approve):
+            run { try await self.client.decide(approval, approve: approve) }
+        }
+    }
+
+    func checkForUpdate() {
+        updateAvailable = UpdateCheck.available(home: client.config.home, appVersion: UpdateCheck.appVersion)
+    }
+
+    /// Runs `lasagna update`, then opens the app again on the new version.
+    func installUpdate() {
+        updating = true
+        Task {
+            do {
+                _ = try await UpdateCheck.runUpdate()
+                Updater.relaunch()
+            } catch {
+                self.error = "The update didn't finish: " + error.localizedDescription
+            }
+            updating = false
         }
     }
 
