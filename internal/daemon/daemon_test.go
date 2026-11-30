@@ -98,6 +98,7 @@ esac
 	gh := `#!/bin/sh
 echo "gh $*" >> "` + dir + `/calls"
 case "$*" in
+  *"pr view https://github.com/acme/infra/pull/6948"*) echo '{"number":6948,"title":"Deny Parameter Store reads","state":"MERGED","isDraft":false,"url":"https://github.com/acme/infra/pull/6948","reviewDecision":"APPROVED","statusCheckRollup":[{"status":"COMPLETED","conclusion":"SUCCESS"}]}' ;;
   *"--repo acme/tb --head B2B-1-"*) echo '[{"number":7,"title":"Speed up","state":"OPEN","isDraft":false,"url":"https://github.com/acme/tb/pull/7","reviewDecision":"REVIEW_REQUIRED","statusCheckRollup":[{"status":"COMPLETED","conclusion":"SUCCESS"},{"status":"IN_PROGRESS","conclusion":""}]}]' ;;
   *) echo '[]' ;;
 esac
@@ -449,5 +450,90 @@ func TestRefreshPRs(t *testing.T) {
 	pr := got.Repos[0].PRs[0]
 	if pr.Number != 7 || pr.CI != "pending" || pr.Review != "REVIEW_REQUIRED" || got.Error != "" {
 		t.Fatalf("work = %+v", got)
+	}
+}
+
+// What a hook says the work waits on: Claude's permission and idle
+// notifications in words, a question asked with AskUserQuestion, and
+// nothing once a turn ends.
+func TestHookStatusDetail(t *testing.T) {
+	for _, tc := range []struct {
+		hook           api.Hook
+		status, detail string
+	}{
+		{api.Hook{Event: "Notification", Payload: map[string]any{"message": "Claude needs your permission to use Bash"}}, api.StatusNeedsInput, "asks permission: Bash"},
+		{api.Hook{Event: "Notification", Payload: map[string]any{"message": "Claude is waiting for your input"}}, api.StatusNeedsInput, "waiting for your reply"},
+		{api.Hook{Event: "PreToolUse", Payload: map[string]any{"tool_name": "AskUserQuestion"}}, api.StatusNeedsInput, "has a question for you"},
+		{api.Hook{Event: "PreToolUse", Payload: map[string]any{"tool_name": "Read"}}, api.StatusWorking, ""},
+		{api.Hook{Event: "Stop"}, api.StatusIdle, ""},
+	} {
+		status, detail := daemon.StatusOf(tc.hook)
+		if status != tc.status || detail != tc.detail {
+			t.Errorf("%s %v: got %q %q, want %q %q", tc.hook.Event, tc.hook.Payload, status, detail, tc.status, tc.detail)
+		}
+	}
+
+	c, _, srv := startServer(t)
+	w, err := c.Create(api.CreateWork{Summary: "Tidy the logs", Command: "sh"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := srv.Hook(api.Hook{Work: w.ID, Event: "Notification", Payload: map[string]any{"message": "Claude needs your permission to use Bash"}}); err != nil {
+		t.Fatal(err)
+	}
+	if got, _ := c.Get(w.ID); got.StatusDetail != "asks permission: Bash" {
+		t.Fatalf("detail after the notification = %q", got.StatusDetail)
+	}
+	if err := srv.Hook(api.Hook{Work: w.ID, Event: "Stop"}); err != nil {
+		t.Fatal(err)
+	}
+	if got, _ := c.Get(w.ID); got.Status != api.StatusIdle || got.StatusDetail != "" {
+		t.Fatalf("after Stop: status %q, detail %q", got.Status, got.StatusDetail)
+	}
+}
+
+// A pull request's address goes to the work's PRs, a Jira issue's page to
+// its tickets, and an artifact to its docs. The poller fills in a linked
+// PR's state, checks and review; d in the pane (here the API) unlinks it.
+func TestLinksRouteToPRsTicketsAndDocs(t *testing.T) {
+	c, _, srv := startServer(t)
+	w, err := c.Create(api.CreateWork{Summary: "Lock down Parameter Store", Command: "sh"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, u := range []string{
+		"https://github.com/acme/infra/pull/6948",
+		"https://example.atlassian.net/browse/B2B-1",
+		"https://claude.ai/artifact/abc",
+	} {
+		if w, err = c.AddLink(w.ID, api.AddLink{URL: u, Source: api.SourceAgent}); err != nil {
+			t.Fatalf("%s: %v", u, err)
+		}
+	}
+	if len(w.LinkedPRs) != 1 || w.LinkedPRs[0].Repo != "acme/infra" || w.LinkedPRs[0].Number != 6948 {
+		t.Fatalf("linked PRs = %+v", w.LinkedPRs)
+	}
+	if len(w.Tickets) != 1 || w.Tickets[0].Key != "B2B-1" {
+		t.Fatalf("tickets = %+v", w.Tickets)
+	}
+	if len(w.Links) != 1 || w.Links[0].Kind != api.LinkArtifact {
+		t.Fatalf("docs = %+v", w.Links)
+	}
+
+	srv.Refresh()
+	var pr api.PR
+	for i := 0; i < 100 && pr.State == ""; i++ {
+		got, _ := c.Get(w.ID)
+		if len(got.LinkedPRs) == 1 {
+			pr = got.LinkedPRs[0]
+		}
+		time.Sleep(20 * time.Millisecond)
+	}
+	if pr.State != "MERGED" || pr.Review != "APPROVED" || pr.CI != "passing" || pr.Title != "Deny Parameter Store reads" {
+		t.Fatalf("refreshed linked PR = %+v", pr)
+	}
+
+	if w, err = c.UnlinkPR(w.ID, pr.URL); err != nil || len(w.LinkedPRs) != 0 {
+		t.Fatalf("after unlink: %+v, %v", w.LinkedPRs, err)
 	}
 }

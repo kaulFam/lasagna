@@ -87,7 +87,7 @@ func runWork(args []string) error {
 		return err
 	}
 	sub, rest := args[0], args[1:]
-	pos, flags, err := workArgs(rest, "jira", "command", "work", "attach")
+	pos, flags, err := workArgs(rest, "jira", "command", "work", "attach", "handoff-file", "parent")
 	if err != nil {
 		return err
 	}
@@ -100,7 +100,27 @@ func runWork(args []string) error {
 		if err != nil {
 			return err
 		}
-		w, err := dialog.CreateWithImages(c, api.CreateWork{Summary: strings.Join(pos, " "), JiraSpace: flags["jira"], Command: flags["command"]}, images)
+		req := api.CreateWork{Summary: strings.Join(pos, " "), JiraSpace: flags["jira"], Command: flags["command"]}
+		// Queued, or spun off from another work (the one this runs in, by
+		// default, when there's a handoff or --queue).
+		_, req.Queue = flags["queue"]
+		if p := flags["handoff-file"]; p != "" {
+			b, err := os.ReadFile(p)
+			if err != nil {
+				return err
+			}
+			req.Handoff = string(b)
+		}
+		req.ParentID = flags["parent"]
+		if req.ParentID == "" && (req.Queue || req.Handoff != "") {
+			req.ParentID = os.Getenv("LASAGNA_WORK")
+		}
+		var w api.Work
+		if req.Queue {
+			w, err = c.Create(req)
+		} else {
+			w, err = dialog.CreateWithImages(c, req, images)
+		}
 		if err != nil {
 			return err
 		}
@@ -200,7 +220,7 @@ func runWork(args []string) error {
 			return err
 		}
 		printWork(w)
-	case "end":
+	case "complete", "end":
 		id := flags["work"]
 		if len(pos) > 0 {
 			id = pos[0]
@@ -209,7 +229,15 @@ func runWork(args []string) error {
 			return err
 		}
 		_, remove := flags["remove"]
-		return c.Delete(id, remove)
+		_, discard := flags["discard"]
+		if sub == "end" && !remove {
+			return c.Delete(id, false)
+		}
+		w, err := c.Complete(id, discard)
+		if err != nil {
+			return err
+		}
+		fmt.Println("completed " + w.ID + ": " + w.Summary)
 	default:
 		return fmt.Errorf("unknown work command %q; see lasagna help", sub)
 	}
@@ -240,4 +268,28 @@ func printWork(w api.Work) {
 	if w.Error != "" {
 		fmt.Printf("  note:   %s\n", w.Error)
 	}
+}
+
+// runHistory lists completed works, most recent first.
+func runHistory(args []string) error {
+	c, err := client.Local()
+	if err != nil {
+		return err
+	}
+	works, err := c.History()
+	if err != nil {
+		return err
+	}
+	if len(args) > 0 && args[0] == "--json" {
+		enc := json.NewEncoder(os.Stdout)
+		enc.SetIndent("", "  ")
+		return enc.Encode(works)
+	}
+	if len(works) == 0 {
+		fmt.Println("No completed works yet.")
+	}
+	for _, w := range works {
+		fmt.Println(dialog.HistoryLine(w))
+	}
+	return nil
 }

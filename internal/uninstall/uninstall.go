@@ -21,6 +21,7 @@ import (
 	"github.com/vaibhavkaul/lasagna/internal/store"
 	"github.com/vaibhavkaul/lasagna/internal/tmux"
 	"github.com/vaibhavkaul/lasagna/internal/work"
+	"github.com/vaibhavkaul/lasagna/internal/worktree"
 )
 
 // Options say what to remove. Zero values mean the real locations.
@@ -104,26 +105,7 @@ func openIfThere(home string) (*store.Store, error) {
 
 // unsafe says why removing a worktree would lose work, or "" when it
 // wouldn't.
-func unsafe(r api.WorkRepo) string {
-	if _, err := os.Stat(r.Worktree); err != nil {
-		return ""
-	}
-	if out, _ := gitOut(r.Worktree, "status", "--porcelain"); strings.TrimSpace(out) != "" {
-		return "uncommitted changes"
-	}
-	// Commits on the work's branch that no other branch and no remote has.
-	refs, _ := gitOut(r.Path, "for-each-ref", "--format=%(refname)", "refs/heads", "refs/remotes")
-	args := []string{"rev-list", "--count", "refs/heads/" + r.Branch, "--not"}
-	for _, ref := range strings.Fields(refs) {
-		if ref != "refs/heads/"+r.Branch {
-			args = append(args, ref)
-		}
-	}
-	if n, err := gitOut(r.Path, args...); err == nil && strings.TrimSpace(n) != "0" {
-		return strings.TrimSpace(n) + " commit(s) not pushed or on any other branch"
-	}
-	return ""
-}
+func unsafe(r api.WorkRepo) string { return worktree.Unsaved(r.Path, r.Worktree, r.Branch) }
 
 // Describe prints the plan.
 func (p Plan) Describe(w io.Writer) {
@@ -154,7 +136,7 @@ func Run(p Plan, w io.Writer) error {
 			strings.Join(p.Unsafe, "\n  "))
 	}
 	var errs []error
-	if stopped, err := stopDaemon(p.Home); err != nil {
+	if stopped, err := StopDaemon(p.Home); err != nil {
 		errs = append(errs, err)
 	} else if stopped {
 		fmt.Fprintln(w, "Stopped the daemon.")
@@ -191,9 +173,9 @@ func Run(p Plan, w io.Writer) error {
 	return errors.Join(errs...)
 }
 
-// stopDaemon stops the daemon whose pid file is in home, when that process
+// StopDaemon stops the daemon whose pid file is in home, when that process
 // is still a lasagna daemon.
-func stopDaemon(home string) (bool, error) {
+func StopDaemon(home string) (bool, error) {
 	b, err := os.ReadFile(config.PIDPath(home))
 	if err != nil {
 		return false, nil

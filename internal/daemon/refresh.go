@@ -112,6 +112,33 @@ func (s *Server) refresh() {
 		}
 	}
 
+	// Pull requests linked by address, looked up once each.
+	linkedBy := map[string][]string{} // url -> works that link it
+	for _, w := range works {
+		for _, p := range w.LinkedPRs {
+			linkedBy[p.URL] = append(linkedBy[p.URL], w.ID)
+		}
+	}
+	urls := make([]string, 0, len(linkedBy))
+	for u := range linkedBy {
+		urls = append(urls, u)
+	}
+	sort.Strings(urls)
+	for _, u := range urls {
+		pr, err := links.PR(u)
+		if err != nil {
+			for _, id := range linkedBy[u] {
+				problems[id] = append(problems[id], "PR "+u+": "+err.Error())
+			}
+			continue
+		}
+		pr.URL = u
+		ids, _ := s.Store.UpdateLinkedPR(pr)
+		for _, id := range ids {
+			changed[id] = true
+		}
+	}
+
 	for _, w := range works {
 		if c, _ := s.Store.SetError(w.ID, strings.Join(problems[w.ID], "; ")); c {
 			changed[w.ID] = true

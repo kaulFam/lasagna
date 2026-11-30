@@ -3,6 +3,7 @@ package mcpserver
 import (
 	"context"
 	"encoding/json"
+	"fmt"
 	"strings"
 	"testing"
 
@@ -16,6 +17,20 @@ type fake struct {
 	w       api.Work
 	created []api.NewTicket
 	prs     []api.NewPR
+	spun    []api.CreateWork
+}
+
+func (f *fake) Create(req api.CreateWork) (api.Work, error) {
+	f.spun = append(f.spun, req)
+	return api.Work{ID: "w-2", Summary: req.Summary, Status: api.StatusQueued, ParentID: req.ParentID}, nil
+}
+
+func (f *fake) List() ([]api.Work, error) {
+	works := []api.Work{f.w}
+	for _, req := range f.spun {
+		works = append(works, api.Work{ID: "w-2", Summary: req.Summary, Status: api.StatusQueued, ParentID: req.ParentID})
+	}
+	return works, nil
 }
 
 func (f *fake) OpenPR(_ string, req api.NewPR) (api.OpenedPR, error) {
@@ -40,6 +55,11 @@ func (f *fake) CreateTicket(_ string, req api.NewTicket) (api.Work, error) {
 
 func (f *fake) AddLink(_ string, req api.AddLink) (api.Work, error) {
 	f.w.Links = append(f.w.Links, api.Link{N: len(f.w.Links) + 1, URL: req.URL, Title: req.Title, Kind: req.Kind, Source: req.Source})
+	return f.w, nil
+}
+
+func (f *fake) LinkPR(_ string, u string) (api.Work, error) {
+	f.w.LinkedPRs = append(f.w.LinkedPRs, api.PR{URL: u})
 	return f.w, nil
 }
 
@@ -79,7 +99,7 @@ func TestTools(t *testing.T) {
 	for _, tl := range tools.Tools {
 		names = append(names, tl.Name)
 	}
-	if got := strings.Join(names, ","); !strings.Contains(got, "work_get") || !strings.Contains(got, "ticket_create") || !strings.Contains(got, "pr_create") || len(names) != 7 {
+	if got := strings.Join(names, ","); !strings.Contains(got, "work_get") || !strings.Contains(got, "ticket_create") || !strings.Contains(got, "pr_create") || !strings.Contains(got, "pr_link") || !strings.Contains(got, "work_create") || len(names) != 9 {
 		t.Fatalf("tools = %s", got)
 	}
 
@@ -111,6 +131,18 @@ func TestTools(t *testing.T) {
 	}
 	if out := call(t, cs, "work_get", nil); !strings.Contains(out, "https://example.com/runbook") {
 		t.Fatalf("work_get lacks the link: %s", out)
+	}
+
+	// work_create spins off a queued child of this work.
+	call(t, cs, "work_create", map[string]any{"summary": "Audit the other roles", "handoff": "Start with infra/iam.tf", "copy_attachments": []string{"shot.png"}})
+	if len(f.spun) != 1 || f.spun[0].ParentID != "w-1" || !f.spun[0].Queue || f.spun[0].Handoff != "Start with infra/iam.tf" || f.spun[0].CopyAttachments[0] != "shot.png" {
+		t.Fatalf("work_create sent %+v", f.spun)
+	}
+	var got View
+	if err := json.Unmarshal([]byte(call(t, cs, "work_get", nil)), &got); err != nil || len(got.Children) != 1 ||
+		got.Children[0] != (Related{ID: "w-2", Summary: "Audit the other roles", Status: api.StatusQueued}) {
+		out := fmt.Sprint(got.Children, err)
+		t.Fatalf("work_get lacks the child: %s", out)
 	}
 	out = call(t, cs, "pr_create", map[string]any{"repo": "tb", "title": "B2B-1 Fix login", "draft": true})
 	if !strings.Contains(out, "https://g/pr/1") || len(f.prs) != 1 || f.prs[0].Repo != "tb" || !f.prs[0].Draft {

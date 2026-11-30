@@ -1,6 +1,7 @@
 package store
 
 import (
+	"database/sql"
 	"errors"
 	"path/filepath"
 	"testing"
@@ -47,5 +48,74 @@ func TestRoundTrip(t *testing.T) {
 	}
 	if _, err := s.Get("w-1"); !errors.Is(err, ErrNotFound) {
 		t.Fatalf("after delete: %v", err)
+	}
+}
+
+// A database made by v0.1.0 has no status_detail column: opening it adds
+// one, and the works in it keep their data.
+func TestOpenAddsStatusDetailToOldDatabase(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "old.db")
+	db, err := sql.Open("sqlite", "file:"+path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := db.Exec(`CREATE TABLE works (id TEXT PRIMARY KEY, summary TEXT NOT NULL, folder TEXT NOT NULL,
+		session TEXT NOT NULL, status TEXT NOT NULL DEFAULT 'starting', error TEXT NOT NULL DEFAULT '',
+		created_at INTEGER NOT NULL);
+		INSERT INTO works VALUES ('w-1', 'Fix login', '/f', 'w-1', 'idle', '', 1)`); err != nil {
+		t.Fatal(err)
+	}
+	db.Close()
+	s, err := Open(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer s.Close()
+	if _, err := s.SetStatus("w-1", api.StatusNeedsInput, "has a question for you"); err != nil {
+		t.Fatal(err)
+	}
+	w, err := s.Get("w-1")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if w.Summary != "Fix login" || w.StatusDetail != "has a question for you" {
+		t.Fatalf("work after the upgrade = %+v", w)
+	}
+}
+
+// Links an earlier build kept as docs move on open: a PR's address to the
+// work's linked PRs, a Jira issue's page to its tickets. Other docs stay.
+func TestOpenMovesPRAndTicketLinks(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "l.db")
+	s, err := Open(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := s.Insert(api.Work{ID: "w-1", Summary: "Lock down", Folder: "/f", Session: "w-1"}); err != nil {
+		t.Fatal(err)
+	}
+	for i, u := range []string{"https://github.com/acme/infra/pull/6948", "https://example.atlassian.net/browse/PLAT-5882", "https://claude.ai/artifact/abc"} {
+		if _, err := s.db.Exec(`INSERT INTO work_links (work_id, n, url, norm, title, kind, source, created_at, updated_at)
+			VALUES ('w-1', ?, ?, ?, 'x', 'link', 'agent', 1, 1)`, i+1, u, u); err != nil {
+			t.Fatal(err)
+		}
+	}
+	s.Close()
+	if s, err = Open(path); err != nil {
+		t.Fatal(err)
+	}
+	defer s.Close()
+	w, err := s.Get("w-1")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(w.LinkedPRs) != 1 || w.LinkedPRs[0].Number != 6948 || w.LinkedPRs[0].Repo != "acme/infra" {
+		t.Fatalf("linked PRs = %+v", w.LinkedPRs)
+	}
+	if len(w.Tickets) != 1 || w.Tickets[0].Key != "PLAT-5882" {
+		t.Fatalf("tickets = %+v", w.Tickets)
+	}
+	if len(w.Links) != 1 || w.Links[0].URL != "https://claude.ai/artifact/abc" {
+		t.Fatalf("docs left = %+v", w.Links)
 	}
 }

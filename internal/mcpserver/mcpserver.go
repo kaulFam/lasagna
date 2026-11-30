@@ -25,6 +25,9 @@ type Backend interface {
 	LinkTicket(id, key string) (api.Work, error)
 	CreateTicket(id string, req api.NewTicket) (api.Work, error)
 	AddLink(id string, req api.AddLink) (api.Work, error)
+	LinkPR(id, url string) (api.Work, error)
+	Create(req api.CreateWork) (api.Work, error)
+	List() ([]api.Work, error)
 	OpenPR(id string, req api.NewPR) (api.OpenedPR, error)
 }
 
@@ -38,8 +41,18 @@ type View struct {
 	Repos        []api.WorkRepo  `json:"repos"`
 	Attachments  []AttachmentRef `json:"attachments"`
 	Links        []api.Link      `json:"links"`
+	LinkedPRs    []api.PR        `json:"linked_prs"`
+	Parent       *Related        `json:"parent,omitempty"`
+	Children     []Related       `json:"children"`
 	WorkdirRepos []work.RepoRef  `json:"workdir_repos"`
 	Note         string          `json:"note"`
+}
+
+// Related is a work this one was spun off from, or spun off.
+type Related struct {
+	ID      string `json:"id"`
+	Summary string `json:"summary"`
+	Status  string `json:"status"`
 }
 
 // AttachmentRef is one image, with the absolute path to read it from.
@@ -49,7 +62,7 @@ type AttachmentRef struct {
 }
 
 func view(w api.Work, repos []work.RepoRef) View {
-	v := View{ID: w.ID, Summary: w.Summary, Folder: w.Folder, Tickets: w.Tickets, Repos: w.Repos, Links: w.Links, WorkdirRepos: repos,
+	v := View{ID: w.ID, Summary: w.Summary, Folder: w.Folder, Tickets: w.Tickets, Repos: w.Repos, Links: w.Links, LinkedPRs: w.LinkedPRs, WorkdirRepos: repos,
 		Note: "Each repo in `repos` is this work's worktree, on its branch: edit and run git there. The `workdir_repos` are the main checkouts: read them freely; the first edit to one makes its worktree here."}
 	for _, a := range w.Attachments {
 		v.Attachments = append(v.Attachments, AttachmentRef{Name: a.Name, Path: filepath.Join(w.Folder, a.Path)})
@@ -66,6 +79,10 @@ func view(w api.Work, repos []work.RepoRef) View {
 	if v.Links == nil {
 		v.Links = []api.Link{}
 	}
+	if v.LinkedPRs == nil {
+		v.LinkedPRs = []api.PR{}
+	}
+	v.Children = []Related{}
 	return v
 }
 
@@ -85,6 +102,18 @@ type summaryIn struct {
 
 type keyIn struct {
 	Key string `json:"key" jsonschema:"an existing ticket key, such as B2B-3720"`
+}
+
+type createIn struct {
+	Summary         string   `json:"summary" jsonschema:"one line saying what the new work is"`
+	Handoff         string   `json:"handoff,omitempty" jsonschema:"everything its agent needs to start without this conversation: what's known, files, links, open questions"`
+	JiraSpace       string   `json:"jira_space,omitempty" jsonschema:"a Jira space to create its ticket in; empty: none (a key in the summary is linked)"`
+	Start           bool     `json:"start,omitempty" jsonschema:"start its agent now; default false leaves it queued for the user"`
+	CopyAttachments []string `json:"copy_attachments,omitempty" jsonschema:"names of this work's images to copy into it"`
+}
+
+type urlIn struct {
+	URL string `json:"url" jsonschema:"the pull request's address, https://github.com/<owner>/<repo>/pull/<number>"`
 }
 
 type linkIn struct {
@@ -123,7 +152,19 @@ func New(b Backend, workID string) *mcp.Server {
 			if err != nil {
 				return nil, nil, err
 			}
-			return result(view(w, repos))
+			v := view(w, repos)
+			// The works it was spun off from, and spun off.
+			if all, err := b.List(); err == nil {
+				for _, o := range all {
+					switch {
+					case o.ID == w.ParentID:
+						v.Parent = &Related{ID: o.ID, Summary: o.Summary, Status: o.Status}
+					case o.ParentID == w.ID:
+						v.Children = append(v.Children, Related{ID: o.ID, Summary: o.Summary, Status: o.Status})
+					}
+				}
+			}
+			return result(v)
 		})
 
 	mcp.AddTool(s, &mcp.Tool{Name: "attachments_list", Annotations: readOnly,
@@ -164,6 +205,27 @@ func New(b Backend, workID string) *mcp.Server {
 				return nil, nil, err
 			}
 			return result(w.Links)
+		})
+
+	mcp.AddTool(s, &mcp.Tool{Name: "work_create",
+		Description: "Spin off a separate piece of work from this one: it shows on the user's rail as its own work, with this work as its parent. Use it when the user asks to split off, queue or hand off something. Give a clear summary and a self-contained handoff (what's known, files, links, open questions), since its agent starts without this conversation. It is queued, not started, unless the user asked to start it now (start: true). copy_attachments names this work's images to copy into it."},
+		func(_ context.Context, _ *mcp.CallToolRequest, in createIn) (*mcp.CallToolResult, any, error) {
+			w, err := b.Create(api.CreateWork{Summary: in.Summary, Handoff: in.Handoff, JiraSpace: in.JiraSpace,
+				ParentID: workID, Queue: !in.Start, CopyAttachments: in.CopyAttachments})
+			if err != nil {
+				return nil, nil, err
+			}
+			return result(map[string]string{"id": w.ID, "summary": w.Summary, "status": w.Status})
+		})
+
+	mcp.AddTool(s, &mcp.Tool{Name: "pr_link",
+		Description: "Link an existing GitHub pull request (any repo) to this work by its address, so it shows under the work's PRs with its state, checks and review. PRs opened from this work's own branches are found without this."},
+		func(_ context.Context, _ *mcp.CallToolRequest, in urlIn) (*mcp.CallToolResult, any, error) {
+			w, err := b.LinkPR(workID, in.URL)
+			if err != nil {
+				return nil, nil, err
+			}
+			return result(w.LinkedPRs)
 		})
 
 	mcp.AddTool(s, &mcp.Tool{Name: "ticket_create",

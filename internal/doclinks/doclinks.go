@@ -28,6 +28,9 @@ var (
 	artifactURL = regexp.MustCompile(`https://claude\.ai/(?:code/)?artifact/[A-Za-z0-9_-]+`)
 	wikiURL     = regexp.MustCompile(`https://[A-Za-z0-9-]+\.atlassian\.net/wiki/[^\s"'<>\\` + "`" + `]+`)
 	docURL      = regexp.MustCompile(`https://docs\.google\.com/(?:document|spreadsheets|presentation)/d/[A-Za-z0-9_-]+[^\s"'<>\\` + "`" + `]*`)
+	// A pull request on GitHub, and a Jira issue's page.
+	prURL      = regexp.MustCompile(`https://github\.com/([A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+)/pull/(\d+)`)
+	jiraBrowse = regexp.MustCompile(`^https://[A-Za-z0-9-]+\.atlassian\.net/browse/([A-Z][A-Z0-9]+-\d+)`)
 
 	// Tools whose names say they change something remotely.
 	writeName = regexp.MustCompile(`(?i)create|publish|update|write|edit|batch|save|post`)
@@ -148,6 +151,9 @@ func search(v any) []Found {
 	}
 	for _, u := range docURL.FindAllString(text, -1) {
 		add(u, api.LinkDoc)
+	}
+	for _, u := range prURL.FindAllString(text, -1) {
+		add(u, KindPR)
 	}
 	return found
 }
@@ -299,4 +305,31 @@ func Title(u string) string {
 		return p.Host
 	}
 	return u
+}
+
+// KindPR marks a Found that is a pull request rather than a doc: it goes
+// to the work's PRs.
+const KindPR = "pr"
+
+// PullRequest reads a GitHub pull request's address: its repo (owner/name)
+// and number, and the address in a standard form.
+func PullRequest(u string) (repo string, number int, canonical string, ok bool) {
+	m := prURL.FindStringSubmatch(strings.TrimSpace(u))
+	if m == nil || !strings.HasPrefix(strings.TrimSpace(u), m[0]) {
+		return "", 0, "", false
+	}
+	n := 0
+	for _, c := range m[2] {
+		n = n*10 + int(c-'0')
+	}
+	return m[1], n, "https://github.com/" + m[1] + "/pull/" + m[2], true
+}
+
+// JiraKey reads the issue key of a Jira issue's page (…/browse/KEY-1).
+func JiraKey(u string) (string, bool) {
+	m := jiraBrowse.FindStringSubmatch(strings.TrimSpace(u))
+	if m == nil {
+		return "", false
+	}
+	return m[1], true
 }

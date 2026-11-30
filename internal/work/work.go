@@ -95,6 +95,8 @@ func ClaudeMD(w api.Work) string {
 	b.WriteString("- Tickets: `ticket_link` links an existing ticket; `ticket_create` creates one in a Jira space and links it. Keep the summary current with `work_set_summary` when the work becomes clearer.\n")
 	b.WriteString("- PRs: commit in the repo's worktree, then open one PR per repo with the `pr_create` tool (it pushes the work's branch), with the ticket key at the start of the title. `gh pr create` is blocked. Lasagna finds PRs by branch, so there is nothing to link.\n")
 	b.WriteString("- Docs: artifacts and wiki pages you publish for this work are recorded automatically; use `link_add` for anything else (a doc made some other way, or one the work relies on).\n")
+	b.WriteString("- Existing PRs: link one this work relies on or continues with `pr_link`; it shows with its state and checks. PRs from this work's branches are found without it.\n")
+	b.WriteString("- Separate work: when the user asks to split off, queue or hand off something, call `work_create` with a clear summary and a self-contained handoff (what's known, files, links, open questions). It waits on their rail; don't start it unless they ask.\n")
 	b.WriteString("- `ticket_create` and `pr_create` wait while Lasagna asks the user in its work pane. That is expected; if the user declines, don't look for a way around it.\n")
 	return b.String()
 }
@@ -106,8 +108,19 @@ func WriteClaudeMD(w api.Work) error {
 
 // FirstPrompt is what the lead agent is asked first: the summary, and the
 // images it should look at before anything else.
-func FirstPrompt(w api.Work) string {
+func FirstPrompt(w api.Work) string { return FirstPromptFrom(w, "") }
+
+// FirstPromptFrom is FirstPrompt for a work spun off from another, whose
+// summary is parentSummary: the parent and its agent's handoff follow the
+// summary.
+func FirstPromptFrom(w api.Work, parentSummary string) string {
 	p := w.Summary
+	if w.ParentID != "" {
+		p += fmt.Sprintf("\n\nSpun off from work %s (%q).", w.ParentID, parentSummary)
+		if w.Handoff != "" {
+			p += " Handoff from that work's agent:\n" + w.Handoff
+		}
+	}
 	if len(w.Attachments) > 0 {
 		paths := make([]string, 0, len(w.Attachments))
 		for _, a := range w.Attachments {
@@ -115,7 +128,7 @@ func FirstPrompt(w api.Work) string {
 		}
 		p += "\n\nScreenshots attached for this work: " + strings.Join(paths, ", ") + ". Read them first."
 	}
-	return p + "\n\nUse the lasagna tools (work_get) to see this work's tickets and repos. Artifacts and wiki pages you publish for this work are recorded automatically; use link_add for anything else."
+	return p + "\n\nUse the lasagna tools (work_get) to see this work's tickets and repos. Artifacts and wiki pages you publish for this work are recorded automatically; use link_add for anything else, and pr_link for an existing pull request."
 }
 
 // AttachedMessage is what is typed into a running agent when an image is

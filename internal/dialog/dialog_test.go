@@ -6,9 +6,12 @@ import (
 	"image/png"
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 
 	tea "github.com/charmbracelet/bubbletea"
+	"github.com/charmbracelet/lipgloss"
+	"github.com/charmbracelet/x/ansi"
 
 	"github.com/vaibhavkaul/lasagna/internal/api"
 	"github.com/vaibhavkaul/lasagna/internal/attach"
@@ -130,4 +133,27 @@ func join(s []string) string {
 		out += x
 	}
 	return out
+}
+
+// A summary longer than the popup wraps inside the box: no line is wider
+// than the popup, and every word is still there.
+func TestLongSummaryWraps(t *testing.T) {
+	f := dialog.NewWorkForm("")
+	f.Width = 60
+	summary := "what are the PRs i have open in terraform, lets see which ones are approved and which still need a review from the platform team"
+	for _, r := range summary {
+		f.Key(tea.KeyMsg{Type: tea.KeyRunes, Runes: []rune{r}})
+	}
+	view := f.View()
+	for _, line := range strings.Split(view, "\n") {
+		if w := lipgloss.Width(line); w > 60 {
+			t.Fatalf("line is %d cells wide, popup is 60:\n%s", w, line)
+		}
+	}
+	plain := ansi.Strip(view)
+	for _, word := range strings.Fields(summary) {
+		if !strings.Contains(plain, word) {
+			t.Fatalf("%q missing from the wrapped view:\n%s", word, plain)
+		}
+	}
 }

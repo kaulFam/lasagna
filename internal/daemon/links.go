@@ -21,13 +21,22 @@ func (s *Server) captureLinks(h api.Hook) {
 		return
 	}
 	found := doclinks.Capture(tool, h.Payload["tool_input"], h.Payload["tool_response"])
-	changed := false
+	changed, prs := false, false
 	for _, f := range found {
+		if repo, number, u, ok := doclinks.PullRequest(f.URL); ok {
+			c, err := s.Store.LinkPR(h.Work, api.PR{Repo: repo, Number: number, URL: u})
+			changed = changed || (err == nil && c)
+			prs = prs || (err == nil && c)
+			continue
+		}
 		c, err := s.Store.UpsertLink(h.Work, doclinks.Normalize(f.URL), api.Link{URL: f.URL, Title: f.Title, Kind: f.Kind, Source: api.SourceAuto})
 		changed = changed || (err == nil && c)
 	}
 	if changed {
 		s.publishWork(h.Work)
+	}
+	if prs {
+		s.Refresh() // their state, checks and review
 	}
 }
 
@@ -38,6 +47,14 @@ func (s *Server) AddLink(id string, req api.AddLink) (api.Work, error) {
 	u, err := url.Parse(raw)
 	if err != nil || (u.Scheme != "http" && u.Scheme != "https") || u.Host == "" {
 		return api.Work{}, errors.New("a link needs an http or https address")
+	}
+	// A pull request goes under PRs, and a Jira issue under tickets, not
+	// among the docs.
+	if _, _, _, ok := doclinks.PullRequest(raw); ok {
+		return s.LinkPR(id, raw)
+	}
+	if key, ok := doclinks.JiraKey(raw); ok {
+		return s.LinkTicket(id, key)
 	}
 	kind := strings.TrimSpace(req.Kind)
 	switch kind {
@@ -100,5 +117,53 @@ func (s *Server) deleteLinkHandler(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	wk, err := s.DeleteLink(r.PathValue("id"), n)
+	reply(w, http.StatusOK, wk, err)
+}
+
+// LinkPR adds an existing pull request to a work by its address. Its
+// state, checks and review come with the next refresh, started now.
+func (s *Server) LinkPR(id, raw string) (api.Work, error) {
+	repo, number, u, ok := doclinks.PullRequest(raw)
+	if !ok {
+		return api.Work{}, errors.New("not a GitHub pull request address: " + raw)
+	}
+	if _, err := s.Store.Get(id); err != nil {
+		return api.Work{}, err
+	}
+	if _, err := s.Store.LinkPR(id, api.PR{Repo: repo, Number: number, URL: u}); err != nil {
+		return api.Work{}, err
+	}
+	w, err := s.publishWork(id)
+	s.Refresh()
+	return w, err
+}
+
+// UnlinkPR removes a linked pull request from a work. The PR itself is
+// untouched.
+func (s *Server) UnlinkPR(id, raw string) (api.Work, error) {
+	u := raw
+	if _, _, canonical, ok := doclinks.PullRequest(raw); ok {
+		u = canonical
+	}
+	if err := s.Store.UnlinkPR(id, u); err != nil {
+		return api.Work{}, err
+	}
+	return s.publishWork(id)
+}
+
+func (s *Server) linkPRHandler(w http.ResponseWriter, r *http.Request) {
+	var req struct {
+		URL string `json:"url"`
+	}
+	if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
+		http.Error(w, err.Error(), http.StatusBadRequest)
+		return
+	}
+	wk, err := s.LinkPR(r.PathValue("id"), req.URL)
+	reply(w, http.StatusOK, wk, err)
+}
+
+func (s *Server) unlinkPRHandler(w http.ResponseWriter, r *http.Request) {
+	wk, err := s.UnlinkPR(r.PathValue("id"), r.URL.Query().Get("url"))
 	reply(w, http.StatusOK, wk, err)
 }

@@ -10,21 +10,40 @@ const (
 	StatusNeedsInput = "needs_input" // Claude asked for permission or input
 	StatusEnded      = "ended"       // the agent or its session is gone
 	StatusRunning    = "running"     // not an agent Lasagna can hear from
+	// StatusCompleted is a finished work's record: its agent stopped, its
+	// worktrees and folder removed, its summary, tickets, PRs and docs kept.
+	StatusCompleted = "completed"
+	// StatusQueued is a work made but not started: no agent and no session
+	// yet. Starting it (Enter on its card) gives it both.
+	StatusQueued = "queued"
 )
 
 // Work is one piece of work on a node: a summary, the tickets and repos it
 // is linked to, and one lead agent running in its folder.
 type Work struct {
-	ID      string     `json:"id"`
-	Summary string     `json:"summary"`
-	Folder  string     `json:"folder"`
-	Session string     `json:"session"`
-	Status  string     `json:"status"`
-	Created int64      `json:"created"`
-	Tickets []Ticket   `json:"tickets"`
-	Repos   []WorkRepo `json:"repos"`
+	ID      string `json:"id"`
+	Summary string `json:"summary"`
+	Folder  string `json:"folder"`
+	Session string `json:"session"`
+	Status  string `json:"status"`
+	// StatusDetail says what a work needing input is waiting on ("asks
+	// permission: Bash", "has a question for you"). Empty otherwise.
+	StatusDetail string `json:"status_detail,omitempty"`
+	Created      int64  `json:"created"`
+	// ParentID is the work this one was spun off from, or "".
+	ParentID string `json:"parent_id,omitempty"`
+	// Handoff is what the parent work's agent passed on when it spun this
+	// work off.
+	Handoff string `json:"handoff,omitempty"`
+	// Completed is when the work was completed (unix seconds), or 0.
+	Completed int64      `json:"completed,omitempty"`
+	Tickets   []Ticket   `json:"tickets"`
+	Repos     []WorkRepo `json:"repos"`
 	// Attachments are images added to the work, oldest first.
 	Attachments []Attachment `json:"attachments"`
+	// LinkedPRs are existing pull requests linked to the work by their
+	// address (any repo), beside the ones found from its branches.
+	LinkedPRs []PR `json:"linked_prs,omitempty"`
 	// Links are the docs the work produced or uses: Claude artifacts, wiki
 	// pages, Google docs and other links, oldest first.
 	Links []Link `json:"links"`
@@ -48,6 +67,8 @@ type Approval struct {
 	Work    string `json:"work"`
 	Kind    string `json:"kind"`
 	Summary string `json:"summary"` // what will happen, in a line
+	// Detail is what the rail says the work waits on while this is held.
+	Detail  string `json:"detail,omitempty"`
 	Created int64  `json:"created"`
 }
 
@@ -97,6 +118,9 @@ type WorkRepo struct {
 
 // PR is a pull request from a work's branch.
 type PR struct {
+	// Repo is owner/name, set on a PR linked to the work by its address
+	// rather than found from one of the work's branches.
+	Repo   string `json:"repo,omitempty"`
 	Number int    `json:"number"`
 	Title  string `json:"title"`
 	State  string `json:"state"` // OPEN, MERGED, CLOSED
@@ -160,6 +184,15 @@ type CreateWork struct {
 	// uploaded first and named in its first prompt. POST /works/{id}/start
 	// starts it.
 	Hold bool `json:"hold,omitempty"`
+	// ParentID and Handoff spin the work off from another one.
+	ParentID string `json:"parent_id,omitempty"`
+	Handoff  string `json:"handoff,omitempty"`
+	// Queue makes the work without starting it: it waits on the rail as
+	// queued until the user starts it.
+	Queue bool `json:"queue,omitempty"`
+	// CopyAttachments names images of the parent work to copy into this
+	// one.
+	CopyAttachments []string `json:"copy_attachments,omitempty"`
 }
 
 // Patch is the body of PATCH /works/{id}.
@@ -184,6 +217,7 @@ type Event struct {
 	Work   *Work  `json:"work,omitempty"`
 	ID     string `json:"id,omitempty"`
 	Status string `json:"status,omitempty"`
+	Detail string `json:"detail,omitempty"`
 }
 
 // Resize is the text message a client sends on an attach stream.
@@ -225,4 +259,23 @@ type Guard struct {
 type GuardDecision struct {
 	Decision string `json:"decision,omitempty"` // "deny" or ""
 	Reason   string `json:"reason,omitempty"`
+}
+
+// Unsaved is work in a repo's worktree that completing would lose:
+// uncommitted changes, or commits no remote and no other branch has.
+type Unsaved struct {
+	Repo   string `json:"repo"`
+	Branch string `json:"branch"`
+	Reason string `json:"reason"`
+}
+
+// Complete is the body of POST /works/{id}/complete. Discard says to throw
+// away unsaved work rather than refuse.
+type Complete struct {
+	Discard bool `json:"discard,omitempty"`
+}
+
+// CompleteRefused is the 409 answer when a work holds unsaved work.
+type CompleteRefused struct {
+	Unsaved []Unsaved `json:"unsaved"`
 }

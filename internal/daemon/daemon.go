@@ -12,7 +12,6 @@ import (
 	"io"
 	"net/http"
 	"os"
-	"os/exec"
 	"path/filepath"
 	"strings"
 	"sync"
@@ -28,6 +27,7 @@ import (
 	"github.com/vaibhavkaul/lasagna/internal/setup"
 	"github.com/vaibhavkaul/lasagna/internal/store"
 	"github.com/vaibhavkaul/lasagna/internal/tmux"
+	"github.com/vaibhavkaul/lasagna/internal/update"
 	"github.com/vaibhavkaul/lasagna/internal/work"
 	"github.com/vaibhavkaul/lasagna/internal/worktree"
 )
@@ -49,6 +49,9 @@ type Server struct {
 	// pane (tests, remote-only nodes).
 	RailCommand     string
 	WorkpaneCommand string
+	// Version is the daemon's own version, compared with the latest
+	// release for the rail's update hint.
+	Version string
 	// WelcomeCommand is the shell command beside the rail in the home
 	// session, the screen a UI shows when there is no work. Empty means a
 	// plain shell.
@@ -95,13 +98,16 @@ func (s *Server) LocalHandler() http.Handler {
 func (s *Server) routes(guard func(http.HandlerFunc) http.HandlerFunc) http.Handler {
 	mux := http.NewServeMux()
 	mux.HandleFunc("GET /health", func(w http.ResponseWriter, _ *http.Request) {
-		writeJSON(w, http.StatusOK, map[string]any{"ok": true, "socket": s.Tmux.Socket})
+		writeJSON(w, http.StatusOK, map[string]any{"ok": true, "socket": s.Tmux.Socket,
+			"version": s.Version, "latest_version": s.LatestVersion()})
 	})
 	mux.HandleFunc("GET /works", guard(s.listHandler))
 	mux.HandleFunc("POST /works", guard(s.createHandler))
 	mux.HandleFunc("GET /works/{id}", guard(s.getHandler))
 	mux.HandleFunc("PATCH /works/{id}", guard(s.patchHandler))
 	mux.HandleFunc("DELETE /works/{id}", guard(s.deleteHandler))
+	mux.HandleFunc("POST /works/{id}/complete", guard(s.completeHandler))
+	mux.HandleFunc("GET /works/{id}/unsaved", guard(s.unsavedHandler))
 	mux.HandleFunc("POST /works/{id}/repos", guard(s.addRepoHandler))
 	mux.HandleFunc("POST /works/{id}/tickets", guard(s.linkTicketHandler))
 	mux.HandleFunc("POST /works/{id}/tickets/new", guard(s.newTicketHandler))
@@ -114,6 +120,8 @@ func (s *Server) routes(guard func(http.HandlerFunc) http.HandlerFunc) http.Hand
 	mux.HandleFunc("POST /works/{id}/attachments", guard(s.attachmentHandler))
 	mux.HandleFunc("GET /works/{id}/attachments/{n}", guard(s.attachmentFileHandler))
 	mux.HandleFunc("POST /works/{id}/links", guard(s.addLinkHandler))
+	mux.HandleFunc("POST /works/{id}/linked-prs", guard(s.linkPRHandler))
+	mux.HandleFunc("DELETE /works/{id}/linked-prs", guard(s.unlinkPRHandler))
 	mux.HandleFunc("DELETE /works/{id}/links/{n}", guard(s.deleteLinkHandler))
 	mux.HandleFunc("POST /hooks", guard(s.hookHandler))
 	mux.HandleFunc("GET /events", guard(s.eventsHandler))
@@ -145,6 +153,9 @@ func (s *Server) auth(next http.HandlerFunc) http.HandlerFunc {
 
 // Watch marks works whose tmux session has gone as ended, and runs until
 // ctx ends.
+// Reap marks works whose session is gone as ended, once.
+func (s *Server) Reap() { s.reap() }
+
 func (s *Server) Watch(ctx context.Context) {
 	t := time.NewTicker(2 * time.Second)
 	defer t.Stop()
@@ -189,6 +200,11 @@ func (s *Server) Create(req api.CreateWork) (api.Work, error) {
 	summary := strings.TrimSpace(req.Summary)
 	if summary == "" {
 		return api.Work{}, errors.New("a work needs a summary")
+	}
+	if req.ParentID != "" {
+		if _, err := s.Store.Get(req.ParentID); err != nil {
+			return api.Work{}, fmt.Errorf("parent work %s: %w", req.ParentID, err)
+		}
 	}
 	cfg := s.config()
 
@@ -240,7 +256,11 @@ func (s *Server) Create(req api.CreateWork) (api.Work, error) {
 	if isClaude(command) && s.HookSocket != "" {
 		status = api.StatusStarting
 	}
-	w, err := s.Store.Insert(api.Work{ID: id, Summary: summary, Folder: folder, Session: id, Status: status})
+	if req.Queue {
+		status = api.StatusQueued
+	}
+	w, err := s.Store.Insert(api.Work{ID: id, Summary: summary, Folder: folder, Session: id, Status: status,
+		ParentID: req.ParentID, Handoff: strings.TrimSpace(req.Handoff)})
 	if err != nil {
 		return api.Work{}, err
 	}
@@ -258,16 +278,21 @@ func (s *Server) Create(req api.CreateWork) (api.Work, error) {
 	if err := work.WriteClaudeMD(w); err != nil {
 		return api.Work{}, err
 	}
-	if req.Hold {
+	switch {
+	case req.Queue:
+		// Started later, from its card.
+	case req.Hold:
 		s.mu.Lock()
 		if s.held == nil {
 			s.held = map[string]string{}
 		}
 		s.held[id] = command
 		s.mu.Unlock()
-	} else if err := s.start(w, command, work.FirstPrompt(w)); err != nil {
-		s.abandon(w)
-		return api.Work{}, err
+	default:
+		if err := s.start(w, command, s.firstPrompt(w)); err != nil {
+			s.abandon(w)
+			return api.Work{}, err
+		}
 	}
 	s.publish("created", w)
 	s.Refresh()
@@ -295,14 +320,92 @@ func (s *Server) Start(id string) (api.Work, error) {
 	delete(s.held, id)
 	s.mu.Unlock()
 	w, err := s.Store.Get(id)
-	if err != nil || !ok {
+	if err != nil {
 		return w, err
 	}
-	if err := s.start(w, command, work.FirstPrompt(w)); err != nil {
+	queued := w.Status == api.StatusQueued
+	if !ok && !queued {
+		return w, nil
+	}
+	if queued {
+		// A queued work waits through daemon restarts, so its agent is
+		// always Claude.
+		command = "claude"
+		status := api.StatusRunning
+		if s.HookSocket != "" {
+			status = api.StatusStarting
+		}
+		if err := s.setStatus(id, status, ""); err != nil {
+			return w, err
+		}
+	}
+	if err := s.start(w, command, s.firstPrompt(w)); err != nil {
+		if queued {
+			// Keep it queued, so it can be started again.
+			_ = s.setStatus(id, api.StatusQueued, "")
+			return api.Work{}, err
+		}
 		s.abandon(w)
 		return api.Work{}, err
 	}
-	return w, nil
+	w, err = s.Store.Get(id)
+	if err == nil {
+		s.publish("updated", w)
+	}
+	return w, err
+}
+
+// firstPrompt is what a work's agent is first asked: its summary, and for
+// a work spun off from another, that work and its handoff.
+func (s *Server) firstPrompt(w api.Work) string {
+	parent := ""
+	if w.ParentID != "" {
+		if p, err := s.Store.Get(w.ParentID); err == nil {
+			parent = p.Summary
+		}
+	}
+	return work.FirstPromptFrom(w, parent)
+}
+
+// CreateWork makes a work and, when it is spun off from another, copies
+// the parent's images it names. A work that copies images and isn't queued
+// is started only once they are in, so its first prompt names them.
+func (s *Server) CreateWork(req api.CreateWork) (api.Work, error) {
+	start := false
+	if len(req.CopyAttachments) > 0 && !req.Queue && !req.Hold {
+		req.Hold, start = true, true
+	}
+	w, err := s.Create(req)
+	if err != nil || len(req.CopyAttachments) == 0 {
+		return w, err
+	}
+	parent, err := s.Store.Get(req.ParentID)
+	if err != nil {
+		return w, err
+	}
+	for _, name := range req.CopyAttachments {
+		found := false
+		for _, a := range parent.Attachments {
+			if a.Name != name && filepath.Base(a.Path) != name {
+				continue
+			}
+			found = true
+			data, err := os.ReadFile(filepath.Join(parent.Folder, a.Path))
+			if err != nil {
+				return w, err
+			}
+			if _, err := s.AddAttachment(w.ID, a.Name, data); err != nil {
+				return w, err
+			}
+		}
+		if !found {
+			return w, fmt.Errorf("work %s has no attachment %q", parent.ID, name)
+		}
+	}
+	if start {
+		return s.Start(w.ID)
+	}
+	return s.Store.Get(w.ID)
 }
 
 // AddAttachment saves an image in the work's folder and lists it in its
@@ -341,6 +444,7 @@ func (s *Server) AddAttachment(id, name string, data []byte) (api.Attachment, er
 	}
 	s.mu.Lock()
 	_, held := s.held[id]
+	held = held || w.Status == api.StatusQueued
 	s.mu.Unlock()
 	if !held {
 		s.tell(id, work.AttachedMessage(a))
@@ -478,6 +582,7 @@ func (s *Server) start(w api.Work, command, prompt string) error {
 		if err != nil {
 			return err
 		}
+		s.markPane(pane, update.RoleWorkpane)
 		fixed = append(fixed, "resize-pane -t "+pane+" -x 46")
 		// Back to the agent, so the rail splits off its left side.
 		if _, err := s.Tmux.Run("select-pane", "-t", "="+w.Session+":.0"); err != nil {
@@ -489,6 +594,7 @@ func (s *Server) start(w api.Work, command, prompt string) error {
 		if err != nil {
 			return err
 		}
+		s.markPane(pane, update.RoleRail)
 		fixed = append(fixed, "resize-pane -t "+pane+" -x 34")
 		if _, err := s.Tmux.Run("select-pane", "-t", pane); err != nil {
 			return err
@@ -628,17 +734,55 @@ func StatusFor(event string) string {
 	return ""
 }
 
+// StatusOf is what a hook event says about its work: a status, and for a
+// work that needs the user, what it waits on. An empty status means the
+// event says nothing about status.
+func StatusOf(h api.Hook) (status, detail string) {
+	status = StatusFor(h.Event)
+	switch h.Event {
+	case "Notification":
+		msg, _ := h.Payload["message"].(string)
+		return status, NotificationDetail(msg)
+	case "PreToolUse":
+		// Claude asking the user something is a tool call like any other,
+		// and the only sign of it before the user answers.
+		if tool, _ := h.Payload["tool_name"].(string); tool == "AskUserQuestion" {
+			return api.StatusNeedsInput, "has a question for you"
+		}
+	}
+	return status, ""
+}
+
+// NotificationDetail turns Claude Code's notification text into what the
+// rail says the work waits on.
+func NotificationDetail(msg string) string {
+	msg = strings.TrimSpace(msg)
+	const permission = "Claude needs your permission to use "
+	switch {
+	case strings.HasPrefix(msg, permission):
+		return "asks permission: " + strings.TrimSpace(strings.TrimPrefix(msg, permission))
+	case strings.Contains(strings.ToLower(msg), "waiting for your input"):
+		return "waiting for your reply"
+	}
+	return msg
+}
+
 // Hook applies one hook event. An agent that has become idle is given what
 // was queued for it.
 func (s *Server) Hook(h api.Hook) error {
 	if h.Event == "PostToolUse" {
 		s.captureLinks(h)
 	}
-	status := StatusFor(h.Event)
+	status, detail := StatusOf(h)
 	if status == "" {
 		return nil
 	}
-	if err := s.setStatus(h.Work, status); err != nil {
+	// While Lasagna holds an approval, the work waits on that, whatever the
+	// agent's other hooks say.
+	if pending := s.pendingFor(h.Work); len(pending) > 0 && status != api.StatusEnded {
+		status, detail = api.StatusNeedsInput, pending[0].Detail
+	}
+	if err := s.setStatus(h.Work, status, detail); err != nil {
 		return err
 	}
 	if status == api.StatusIdle {
@@ -647,13 +791,13 @@ func (s *Server) Hook(h api.Hook) error {
 	return nil
 }
 
-func (s *Server) setStatus(id, status string) error {
-	changed, err := s.Store.SetStatus(id, status)
+func (s *Server) setStatus(id, status, detail string) error {
+	changed, err := s.Store.SetStatus(id, status, detail)
 	if err != nil || !changed {
 		return err
 	}
 	s.mu.Lock()
-	s.broadcast(api.Event{Type: "status", ID: id, Status: status})
+	s.broadcast(api.Event{Type: "status", ID: id, Status: status, Detail: detail})
 	s.mu.Unlock()
 	return nil
 }
@@ -668,6 +812,12 @@ func (s *Server) serverOptions() {
 	_, _ = s.Tmux.Run("set-option", "-g", "detach-on-destroy", "off")
 }
 
+// markPane records what one of Lasagna's own panes is, so `lasagna update`
+// can restart it on a new binary and never the agent's pane.
+func (s *Server) markPane(pane, role string) {
+	_, _ = s.Tmux.Run("set-option", "-p", "-t", strings.TrimSpace(pane), update.RoleOption, role)
+}
+
 // HomeSession is the session a UI shows when there is no work to show: the
 // rail beside a short welcome, with no agent and no work behind it.
 const HomeSession = "home"
@@ -679,15 +829,19 @@ func (s *Server) EnsureHome() error {
 	if _, err := s.Tmux.Run("has-session", "-t", "="+HomeSession); err == nil {
 		return nil
 	}
-	args := []string{"new-session", "-d", "-s", HomeSession, "-x", "220", "-y", "60"}
+	args := []string{"new-session", "-d", "-s", HomeSession, "-x", "220", "-y", "60", "-P", "-F", "#{pane_id}"}
 	for _, kv := range s.PaneEnv {
 		args = append(args, "-e", kv)
 	}
 	if s.WelcomeCommand != "" {
 		args = append(args, s.WelcomeCommand)
 	}
-	if _, err := s.Tmux.Run(args...); err != nil {
+	welcome, err := s.Tmux.Run(args...)
+	if err != nil {
 		return err
+	}
+	if s.WelcomeCommand != "" {
+		s.markPane(welcome, update.RoleWelcome)
 	}
 	s.setup.Do(s.serverOptions)
 	if s.RailCommand == "" {
@@ -702,6 +856,7 @@ func (s *Server) EnsureHome() error {
 		return err
 	}
 	rail = strings.TrimSpace(rail)
+	s.markPane(rail, update.RoleRail)
 	if _, err := s.Tmux.Run("select-pane", "-t", rail); err != nil {
 		return err
 	}
@@ -712,6 +867,11 @@ func (s *Server) EnsureHome() error {
 // Delete ends a work's session and forgets it. Its folder and worktrees
 // stay unless remove, which also deletes each branch git calls merged.
 func (s *Server) Delete(id string, remove bool) error {
+	if remove {
+		// Removing a work's worktrees and folder is completing it.
+		_, _, err := s.Complete(id, false)
+		return err
+	}
 	s.changing.Lock()
 	defer s.changing.Unlock()
 	w, err := s.Store.Get(id)
@@ -720,22 +880,6 @@ func (s *Server) Delete(id string, remove bool) error {
 	}
 	if _, err := s.Tmux.Run("kill-session", "-t", "="+w.Session); err != nil && !strings.Contains(err.Error(), "can't find") && !tmux.NoServer(err) {
 		return err
-	}
-	if remove {
-		for _, r := range w.Repos {
-			repo, err := worktree.Open(r.Path)
-			if err != nil {
-				continue
-			}
-			if err := repo.Remove(r.Worktree); err != nil {
-				return err
-			}
-			// -d, not -D: a branch with commits nowhere else is kept.
-			_ = exec.Command("git", "-C", repo.Root, "branch", "-d", r.Branch).Run()
-		}
-		if err := os.RemoveAll(w.Folder); err != nil {
-			return err
-		}
 	}
 	if err := s.Store.Delete(id); err != nil {
 		return err
@@ -763,14 +907,17 @@ func (s *Server) reap() {
 		alive[n] = true
 	}
 	for _, w := range works {
-		if !alive[w.Session] && w.Status != api.StatusEnded {
-			_ = s.setStatus(w.ID, api.StatusEnded)
+		if !alive[w.Session] && w.Status != api.StatusEnded && w.Status != api.StatusQueued {
+			_ = s.setStatus(w.ID, api.StatusEnded, "")
 		}
 	}
 }
 
-func (s *Server) listHandler(w http.ResponseWriter, _ *http.Request) {
+func (s *Server) listHandler(w http.ResponseWriter, r *http.Request) {
 	works, err := s.Works()
+	if r.URL.Query().Get("status") == api.StatusCompleted {
+		works, err = s.Store.Completed()
+	}
 	if err != nil {
 		http.Error(w, err.Error(), http.StatusInternalServerError)
 		return
@@ -789,7 +936,7 @@ func (s *Server) createHandler(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, err.Error(), http.StatusBadRequest)
 		return
 	}
-	wk, err := s.Create(req)
+	wk, err := s.CreateWork(req)
 	reply(w, http.StatusCreated, wk, err)
 }
 
@@ -858,7 +1005,21 @@ func (s *Server) attachmentFileHandler(w http.ResponseWriter, r *http.Request) {
 }
 
 func (s *Server) deleteHandler(w http.ResponseWriter, r *http.Request) {
-	err := s.Delete(r.PathValue("id"), r.URL.Query().Get("remove") == "1")
+	if r.URL.Query().Get("remove") == "1" {
+		// The old way to complete a work, kept for scripts.
+		_, unsaved, err := s.Complete(r.PathValue("id"), false)
+		if errors.Is(err, ErrUnsaved) {
+			writeJSON(w, http.StatusConflict, api.CompleteRefused{Unsaved: unsaved})
+			return
+		}
+		if err != nil {
+			reply(w, 0, nil, err)
+			return
+		}
+		w.WriteHeader(http.StatusNoContent)
+		return
+	}
+	err := s.Delete(r.PathValue("id"), false)
 	if err != nil {
 		reply(w, 0, nil, err)
 		return

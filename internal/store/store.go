@@ -11,6 +11,7 @@ import (
 	_ "modernc.org/sqlite" // pure Go, so the binary stays static
 
 	"github.com/vaibhavkaul/lasagna/internal/api"
+	"github.com/vaibhavkaul/lasagna/internal/doclinks"
 )
 
 // ErrNotFound means no work has that id.
@@ -29,6 +30,8 @@ CREATE TABLE IF NOT EXISTS works (
 	folder     TEXT NOT NULL,
 	session    TEXT NOT NULL,
 	status     TEXT NOT NULL DEFAULT 'starting',
+	status_detail TEXT NOT NULL DEFAULT '',
+	completed_at INTEGER NOT NULL DEFAULT 0,
 	error      TEXT NOT NULL DEFAULT '',
 	created_at INTEGER NOT NULL
 );
@@ -72,6 +75,19 @@ CREATE TABLE IF NOT EXISTS work_links (
 	updated_at INTEGER NOT NULL,
 	PRIMARY KEY (work_id, n),
 	UNIQUE (work_id, norm)
+);
+CREATE TABLE IF NOT EXISTS work_prs (
+	work_id TEXT NOT NULL REFERENCES works(id) ON DELETE CASCADE,
+	url     TEXT NOT NULL,
+	repo    TEXT NOT NULL,
+	number  INTEGER NOT NULL,
+	title   TEXT NOT NULL DEFAULT '',
+	state   TEXT NOT NULL DEFAULT '',
+	draft   INTEGER NOT NULL DEFAULT 0,
+	ci      TEXT NOT NULL DEFAULT '',
+	review  TEXT NOT NULL DEFAULT '',
+	seq     INTEGER NOT NULL,
+	PRIMARY KEY (work_id, url)
 );`
 
 // Open opens (and if needed creates) the database at path.
@@ -86,7 +102,131 @@ func Open(path string) (*Store, error) {
 		db.Close()
 		return nil, fmt.Errorf("creating schema: %w", err)
 	}
-	return &Store{db: db}, nil
+	for _, c := range []struct{ name, decl string }{
+		{"status_detail", "TEXT NOT NULL DEFAULT ''"},
+		{"completed_at", "INTEGER NOT NULL DEFAULT 0"},
+		{"parent_id", "TEXT NOT NULL DEFAULT ''"},
+		{"handoff", "TEXT NOT NULL DEFAULT ''"},
+	} {
+		if err := addColumn(db, "works", c.name, c.decl); err != nil {
+			db.Close()
+			return nil, fmt.Errorf("adding works.%s: %w", c.name, err)
+		}
+	}
+	st := &Store{db: db}
+	if err := st.moveLinks(); err != nil {
+		db.Close()
+		return nil, fmt.Errorf("moving PR and ticket links: %w", err)
+	}
+	return st, nil
+}
+
+// moveLinks turns docs that are really pull requests or Jira issues into
+// the work's linked PRs and tickets. Earlier builds kept every link as a
+// doc.
+func (s *Store) moveLinks() error {
+	rows, err := s.db.Query(`SELECT work_id, n, url FROM work_links`)
+	if err != nil {
+		return err
+	}
+	type row struct {
+		work, url string
+		n         int
+	}
+	var all []row
+	for rows.Next() {
+		var r row
+		if err := rows.Scan(&r.work, &r.n, &r.url); err != nil {
+			rows.Close()
+			return err
+		}
+		all = append(all, r)
+	}
+	rows.Close()
+	for _, r := range all {
+		if repo, number, url, ok := doclinks.PullRequest(r.url); ok {
+			if _, err := s.LinkPR(r.work, api.PR{Repo: repo, Number: number, URL: url}); err != nil {
+				return err
+			}
+		} else if key, ok := doclinks.JiraKey(r.url); ok {
+			if err := s.AddTicket(r.work, api.Ticket{Key: key, How: api.TicketLinked}); err != nil {
+				return err
+			}
+		} else {
+			continue
+		}
+		if err := s.DeleteLink(r.work, r.n); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+// LinkPR adds an existing pull request to a work and reports whether it
+// was new to it.
+func (s *Store) LinkPR(id string, p api.PR) (bool, error) {
+	res, err := s.db.Exec(`INSERT OR IGNORE INTO work_prs (work_id, url, repo, number, title, state, draft, ci, review, seq)
+		VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, (SELECT COALESCE(MAX(seq), 0) + 1 FROM work_prs WHERE work_id = ?))`,
+		id, p.URL, p.Repo, p.Number, p.Title, p.State, p.Draft, p.CI, p.Review, id)
+	if err != nil {
+		return false, err
+	}
+	n, _ := res.RowsAffected()
+	return n > 0, nil
+}
+
+// UnlinkPR removes a linked pull request from a work.
+func (s *Store) UnlinkPR(id, url string) error {
+	return s.exec(`DELETE FROM work_prs WHERE work_id = ? AND url = ?`, id, url)
+}
+
+// UpdateLinkedPR records what GitHub says about a linked pull request, in
+// every work that links it, and returns the ids of the works that changed.
+func (s *Store) UpdateLinkedPR(p api.PR) ([]string, error) {
+	rows, err := s.db.Query(`SELECT work_id FROM work_prs WHERE url = ? AND
+		(title != ? OR state != ? OR draft != ? OR ci != ? OR review != ?)`, p.URL, p.Title, p.State, p.Draft, p.CI, p.Review)
+	if err != nil {
+		return nil, err
+	}
+	var ids []string
+	for rows.Next() {
+		var id string
+		if err := rows.Scan(&id); err != nil {
+			rows.Close()
+			return nil, err
+		}
+		ids = append(ids, id)
+	}
+	rows.Close()
+	if len(ids) == 0 {
+		return nil, nil
+	}
+	_, err = s.db.Exec(`UPDATE work_prs SET title = ?, state = ?, draft = ?, ci = ?, review = ? WHERE url = ?`,
+		p.Title, p.State, p.Draft, p.CI, p.Review, p.URL)
+	return ids, err
+}
+
+// addColumn adds a column a database made by an earlier build lacks.
+func addColumn(db *sql.DB, table, column, decl string) error {
+	rows, err := db.Query(`SELECT name FROM pragma_table_info(?)`, table)
+	if err != nil {
+		return err
+	}
+	defer rows.Close()
+	for rows.Next() {
+		var name string
+		if err := rows.Scan(&name); err != nil {
+			return err
+		}
+		if name == column {
+			return nil
+		}
+	}
+	if err := rows.Err(); err != nil {
+		return err
+	}
+	_, err = db.Exec(`ALTER TABLE ` + table + ` ADD COLUMN ` + column + ` ` + decl)
+	return err
 }
 
 // Close closes the database.
@@ -100,8 +240,8 @@ func (s *Store) Insert(w api.Work) (api.Work, error) {
 	if w.Status == "" {
 		w.Status = api.StatusStarting
 	}
-	_, err := s.db.Exec(`INSERT INTO works (id, summary, folder, session, status, created_at) VALUES (?, ?, ?, ?, ?, ?)`,
-		w.ID, w.Summary, w.Folder, w.Session, w.Status, w.Created)
+	_, err := s.db.Exec(`INSERT INTO works (id, summary, folder, session, status, created_at, parent_id, handoff) VALUES (?, ?, ?, ?, ?, ?, ?, ?)`,
+		w.ID, w.Summary, w.Folder, w.Session, w.Status, w.Created, w.ParentID, w.Handoff)
 	if err != nil {
 		return api.Work{}, err
 	}
@@ -111,8 +251,8 @@ func (s *Store) Insert(w api.Work) (api.Work, error) {
 // Get returns one work with its tickets and repos.
 func (s *Store) Get(id string) (api.Work, error) {
 	var w api.Work
-	err := s.db.QueryRow(`SELECT id, summary, folder, session, status, error, created_at FROM works WHERE id = ?`, id).
-		Scan(&w.ID, &w.Summary, &w.Folder, &w.Session, &w.Status, &w.Error, &w.Created)
+	err := s.db.QueryRow(`SELECT id, summary, folder, session, status, status_detail, error, created_at, completed_at, parent_id, handoff FROM works WHERE id = ?`, id).
+		Scan(&w.ID, &w.Summary, &w.Folder, &w.Session, &w.Status, &w.StatusDetail, &w.Error, &w.Created, &w.Completed, &w.ParentID, &w.Handoff)
 	if errors.Is(err, sql.ErrNoRows) {
 		return api.Work{}, ErrNotFound
 	}
@@ -123,7 +263,20 @@ func (s *Store) Get(id string) (api.Work, error) {
 }
 
 func (s *Store) fill(w *api.Work) error {
-	w.Tickets, w.Repos, w.Attachments, w.Links = []api.Ticket{}, []api.WorkRepo{}, []api.Attachment{}, []api.Link{}
+	w.Tickets, w.Repos, w.Attachments, w.Links, w.LinkedPRs = []api.Ticket{}, []api.WorkRepo{}, []api.Attachment{}, []api.Link{}, []api.PR{}
+	prs, err := s.db.Query(`SELECT url, repo, number, title, state, draft, ci, review FROM work_prs WHERE work_id = ? ORDER BY seq`, w.ID)
+	if err != nil {
+		return err
+	}
+	for prs.Next() {
+		var p api.PR
+		if err := prs.Scan(&p.URL, &p.Repo, &p.Number, &p.Title, &p.State, &p.Draft, &p.CI, &p.Review); err != nil {
+			prs.Close()
+			return err
+		}
+		w.LinkedPRs = append(w.LinkedPRs, p)
+	}
+	prs.Close()
 	rows, err := s.db.Query(`SELECT key, how, title, status, url FROM work_tickets WHERE work_id = ? ORDER BY seq`, w.ID)
 	if err != nil {
 		return err
@@ -225,7 +378,31 @@ func (s *Store) AddAttachment(id string, a api.Attachment) error {
 
 // List returns every work, oldest first.
 func (s *Store) List() ([]api.Work, error) {
-	rows, err := s.db.Query(`SELECT id FROM works ORDER BY created_at, id`)
+	return s.query(`SELECT id FROM works WHERE status != ? ORDER BY created_at, id`, api.StatusCompleted)
+}
+
+// Completed returns the record of every completed work, most recent first.
+func (s *Store) Completed() ([]api.Work, error) {
+	return s.query(`SELECT id FROM works WHERE status = ? ORDER BY completed_at DESC, id`, api.StatusCompleted)
+}
+
+// MarkCompleted turns a work into its record: completed at at, with no
+// folder, worktrees or attachments left. Its summary, tickets, repos'
+// branches and PRs, and docs stay.
+func (s *Store) MarkCompleted(id string, at int64) error {
+	if _, err := s.db.Exec(`UPDATE work_repos SET worktree = '' WHERE work_id = ?`, id); err != nil {
+		return err
+	}
+	if _, err := s.db.Exec(`DELETE FROM work_attachments WHERE work_id = ?`, id); err != nil {
+		return err
+	}
+	return s.exec(`UPDATE works SET status = ?, status_detail = '', completed_at = ?, folder = '' WHERE id = ?`,
+		api.StatusCompleted, at, id)
+}
+
+// query returns the works whose ids q selects, in its order.
+func (s *Store) query(q string, args ...any) ([]api.Work, error) {
+	rows, err := s.db.Query(q, args...)
 	if err != nil {
 		return nil, err
 	}
@@ -261,9 +438,11 @@ func (s *Store) exec(q string, args ...any) error {
 	return nil
 }
 
-// SetStatus changes a work's status and reports whether it changed.
-func (s *Store) SetStatus(id, status string) (bool, error) {
-	res, err := s.db.Exec(`UPDATE works SET status = ? WHERE id = ? AND status != ?`, status, id, status)
+// SetStatus changes a work's status and what it is waiting on, and reports
+// whether either changed.
+func (s *Store) SetStatus(id, status, detail string) (bool, error) {
+	res, err := s.db.Exec(`UPDATE works SET status = ?, status_detail = ? WHERE id = ? AND (status != ? OR status_detail != ?)`,
+		status, detail, id, status, detail)
 	if err != nil {
 		return false, err
 	}
@@ -351,6 +530,9 @@ func (s *Store) Delete(id string) error {
 		return err
 	}
 	if _, err := s.db.Exec(`DELETE FROM work_links WHERE work_id = ?`, id); err != nil {
+		return err
+	}
+	if _, err := s.db.Exec(`DELETE FROM work_prs WHERE work_id = ?`, id); err != nil {
 		return err
 	}
 	return s.exec(`DELETE FROM works WHERE id = ?`, id)

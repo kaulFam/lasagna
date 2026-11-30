@@ -6,6 +6,8 @@ import (
 	"testing"
 
 	tea "github.com/charmbracelet/bubbletea"
+	"github.com/charmbracelet/lipgloss"
+	"github.com/charmbracelet/x/ansi"
 
 	"github.com/vaibhavkaul/lasagna/internal/api"
 )
@@ -93,5 +95,72 @@ func TestApprovalsAnsweredWithYAndN(t *testing.T) {
 	m, _ = m.Update(tea.KeyMsg{Type: tea.KeyRunes, Runes: []rune("n")})
 	if got := strings.Join(answers, " "); got != "a-1=true a-2=false" {
 		t.Fatalf("answers = %s", got)
+	}
+}
+
+// Long items wrap to at most two lines under their text, the second cut
+// with …; no line is wider than the pane; j still moves one item.
+func TestItemsWrapToTwoLines(t *testing.T) {
+	long := "[PLAT-5882] Deny Parameter Store reads for the platform role in every account except the shared services one, and log the denials"
+	w := api.Work{ID: "w-1", Summary: "Lock down Parameter Store", Status: api.StatusIdle,
+		Repos: []api.WorkRepo{{Name: "terraform", Branch: "PLAT-5882",
+			PRs: []api.PR{{Number: 6948, State: "OPEN", Title: long, URL: "https://g/6948"}}}},
+		Links: []api.Link{{N: 1, Kind: api.LinkWiki, Title: long, URL: "https://w/1"}}}
+	var m tea.Model = Model{id: "w-1", width: 46}
+	m, _ = m.Update(eventMsg(api.Event{Type: "snapshot", Works: []api.Work{w}}))
+	view := m.View()
+	for _, line := range strings.Split(view, "\n") {
+		if lw := lipgloss.Width(line); lw > 46 {
+			t.Fatalf("line is %d cells wide, pane is 46:\n%s", lw, ansi.Strip(line))
+		}
+	}
+	plain := ansi.Strip(view)
+	for _, start := range []string{"terraform #6948", "≡ [PLAT-5882]"} {
+		i := strings.Index(plain, start)
+		if i < 0 {
+			t.Fatalf("%q missing:\n%s", start, plain)
+		}
+		rest := strings.SplitN(plain[i:], "\n", 4)
+		if !strings.HasSuffix(strings.TrimSpace(rest[1]), "…") || !strings.HasPrefix(rest[1], "    ") {
+			t.Fatalf("item starting %q isn't two indented lines ending with …:\n%s", start, strings.Join(rest[:3], "\n"))
+		}
+	}
+	m, _ = m.Update(tea.KeyMsg{Type: tea.KeyRunes, Runes: []rune("j")})
+	if got := m.(Model).cursor; got != 1 {
+		t.Fatalf("cursor after j = %d, want 1 (the doc)", got)
+	}
+}
+
+// A spun-off work shows its handoff; Related lists its parent and children,
+// and Enter on a queued child asks before starting and showing it.
+func TestRelatedWorks(t *testing.T) {
+	parent := api.Work{ID: "w-1", Summary: "Lock down Parameter Store", Status: api.StatusIdle}
+	child := api.Work{ID: "w-2", Summary: "Audit the other roles", Status: api.StatusQueued, ParentID: "w-1", Handoff: "Start with infra/iam.tf"}
+	var started []string
+	var m tea.Model = Model{id: "w-1", width: 46, switchTo: func(id string, start bool) error {
+		if start {
+			started = append(started, id)
+		}
+		return nil
+	}}
+	m, _ = m.Update(eventMsg(api.Event{Type: "snapshot", Works: []api.Work{parent, child}}))
+	plain := ansi.Strip(m.View())
+	if !strings.Contains(plain, "Related") || !strings.Contains(plain, "↳ Audit the other roles ▷ queued") {
+		t.Fatalf("no related child:\n%s", plain)
+	}
+	m, _ = m.Update(tea.KeyMsg{Type: tea.KeyEnter})
+	if !strings.Contains(ansi.Strip(m.View()), "start this work and show it? y/n") || len(started) != 0 {
+		t.Fatalf("Enter didn't ask first (started %v)", started)
+	}
+	m, _ = m.Update(tea.KeyMsg{Type: tea.KeyRunes, Runes: []rune("y")})
+	if len(started) != 1 || started[0] != "w-2" {
+		t.Fatalf("started = %v, want w-2", started)
+	}
+
+	var c tea.Model = Model{id: "w-2", width: 46}
+	c, _ = c.Update(eventMsg(api.Event{Type: "snapshot", Works: []api.Work{parent, child}}))
+	plain = ansi.Strip(c.View())
+	if !strings.Contains(plain, "handoff: Start with infra/iam.tf") || !strings.Contains(plain, "from Lock down Parameter Store") {
+		t.Fatalf("child pane lacks its handoff or parent:\n%s", plain)
 	}
 }

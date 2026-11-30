@@ -52,6 +52,9 @@ func TestTicketCreateWaitsForTheUser(t *testing.T) {
 		!strings.Contains(got.Approvals[0].Summary, `in B2B: "Tidy the logs"`) {
 		t.Fatalf("waiting work = %+v", got)
 	}
+	if got.StatusDetail != "needs your OK: create ticket in B2B" {
+		t.Fatalf("status detail = %q", got.StatusDetail)
+	}
 	if strings.Contains(calls(t, c), "workitem create") {
 		t.Fatal("ticket created before the user said yes")
 	}
@@ -63,6 +66,9 @@ func TestTicketCreateWaitsForTheUser(t *testing.T) {
 	}
 	if !strings.Contains(calls(t, c), "workitem create") {
 		t.Fatal("approved, but no ticket was created")
+	}
+	if got, _ := c.Get(w.ID); got.Status != api.StatusWorking || got.StatusDetail != "" {
+		t.Fatalf("after the answer: status %q, detail %q; want working with no detail", got.Status, got.StatusDetail)
 	}
 
 	before := strings.Count(calls(t, c), "workitem create")

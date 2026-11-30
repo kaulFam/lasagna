@@ -152,45 +152,73 @@ func Repo(checkout string) (string, error) {
 	return m[1], nil
 }
 
+// prJSON is what gh says about a pull request.
+type prJSON struct {
+	Number         int    `json:"number"`
+	Title          string `json:"title"`
+	State          string `json:"state"`
+	IsDraft        bool   `json:"isDraft"`
+	URL            string `json:"url"`
+	ReviewDecision string `json:"reviewDecision"`
+	Checks         []struct {
+		Status     string `json:"status"`
+		Conclusion string `json:"conclusion"`
+		State      string `json:"state"`
+	} `json:"statusCheckRollup"`
+}
+
+const prFields = "number,title,state,isDraft,url,reviewDecision,statusCheckRollup"
+
+// pr turns gh's answer into a PR, its checks summed up as passing,
+// failing or pending.
+func (it prJSON) pr() api.PR {
+	ci := ""
+	for _, c := range it.Checks {
+		result := strings.ToUpper(c.Conclusion + c.State)
+		switch {
+		case strings.Contains(result, "FAIL") || strings.Contains(result, "ERROR") || result == "CANCELLED" || result == "TIMED_OUT":
+			ci = "failing"
+		case ci != "failing" && (c.Status != "" && c.Status != "COMPLETED" || result == "PENDING" || result == "EXPECTED"):
+			ci = "pending"
+		case ci == "":
+			ci = "passing"
+		}
+	}
+	return api.PR{Number: it.Number, Title: it.Title, State: it.State, Draft: it.IsDraft,
+		URL: it.URL, CI: ci, Review: it.ReviewDecision}
+}
+
 // PRs lists the pull requests from branch in repo (owner/name).
 func PRs(repo, branch string) ([]api.PR, error) {
 	b, err := run("", "gh", "pr", "list", "--repo", repo, "--head", branch, "--state", "all",
-		"--json", "number,title,state,isDraft,url,reviewDecision,statusCheckRollup", "--limit", "5")
+		"--json", prFields, "--limit", "5")
 	if err != nil {
 		return nil, err
 	}
-	var items []struct {
-		Number         int    `json:"number"`
-		Title          string `json:"title"`
-		State          string `json:"state"`
-		IsDraft        bool   `json:"isDraft"`
-		URL            string `json:"url"`
-		ReviewDecision string `json:"reviewDecision"`
-		Checks         []struct {
-			Status     string `json:"status"`
-			Conclusion string `json:"conclusion"`
-			State      string `json:"state"`
-		} `json:"statusCheckRollup"`
-	}
+	var items []prJSON
 	if err := json.Unmarshal(b, &items); err != nil {
 		return nil, fmt.Errorf("reading gh's answer: %w", err)
 	}
 	prs := []api.PR{}
 	for _, it := range items {
-		ci := ""
-		for _, c := range it.Checks {
-			result := strings.ToUpper(c.Conclusion + c.State)
-			switch {
-			case strings.Contains(result, "FAIL") || strings.Contains(result, "ERROR") || result == "CANCELLED" || result == "TIMED_OUT":
-				ci = "failing"
-			case ci != "failing" && (c.Status != "" && c.Status != "COMPLETED" || result == "PENDING" || result == "EXPECTED"):
-				ci = "pending"
-			case ci == "":
-				ci = "passing"
-			}
-		}
-		prs = append(prs, api.PR{Number: it.Number, Title: it.Title, State: it.State, Draft: it.IsDraft,
-			URL: it.URL, CI: ci, Review: it.ReviewDecision})
+		prs = append(prs, it.pr())
 	}
 	return prs, nil
+}
+
+// PR looks up one pull request by its address.
+func PR(url string) (api.PR, error) {
+	b, err := run("", "gh", "pr", "view", url, "--json", prFields)
+	if err != nil {
+		return api.PR{}, err
+	}
+	var it prJSON
+	if err := json.Unmarshal(b, &it); err != nil {
+		return api.PR{}, fmt.Errorf("reading gh's answer: %w", err)
+	}
+	p := it.pr()
+	if p.URL == "" {
+		p.URL = url
+	}
+	return p, nil
 }

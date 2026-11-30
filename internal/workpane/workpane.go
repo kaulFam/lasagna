@@ -43,10 +43,20 @@ type Model struct {
 	err    string
 	exe    string
 	// confirm is the number of the doc waiting for y/n before it is
-	// removed; 0 means none.
-	confirm int
+	// removed; 0 means none. confirmPR is the linked PR waiting to be
+	// unlinked, or "".
+	confirm   int
+	confirmPR string
+	// confirmStart is the queued related work waiting for y/n before it is
+	// started and shown, or "".
+	confirmStart string
 	// remove forgets a doc; nil means the daemon's API.
 	remove func(id string, n int) error
+	// unlink forgets a linked PR; nil means the daemon's API.
+	unlink func(id, url string) error
+	// switchTo shows a related work (starting it first when start); nil
+	// means the daemon's API and tmux.
+	switchTo func(id string, start bool) error
 	// decide answers an approval; nil means the daemon's API.
 	decide func(approvalID string, approve bool) error
 }
@@ -59,6 +69,55 @@ type link struct {
 	url      string
 	doc      int
 	approval string
+	linkedPR bool
+	// work is a related work's id: Enter or o shows it.
+	work   string
+	queued bool
+}
+
+// related lists the work this one was spun off from, then the works spun
+// off from it.
+func (m Model) related(w api.Work) (parent *api.Work, children []api.Work) {
+	for i := range m.works {
+		o := m.works[i]
+		switch {
+		case o.ID == w.ParentID:
+			parent = &m.works[i]
+		case o.ParentID == w.ID:
+			children = append(children, o)
+		}
+	}
+	return parent, children
+}
+
+// allLinks is links, then the related works, in the order they're drawn.
+func (m Model) allLinks(w api.Work) []link {
+	out := links(w)
+	parent, children := m.related(w)
+	if parent != nil {
+		out = append(out, link{label: parent.Summary, work: parent.ID, queued: parent.Status == api.StatusQueued})
+	}
+	for _, c := range children {
+		out = append(out, link{label: c.Summary, work: c.ID, queued: c.Status == api.StatusQueued})
+	}
+	return out
+}
+
+// linkedPRs are a work's linked PRs that its branches didn't already find.
+func linkedPRs(w api.Work) []api.PR {
+	seen := map[string]bool{}
+	for _, r := range w.Repos {
+		for _, p := range r.PRs {
+			seen[p.URL] = true
+		}
+	}
+	var out []api.PR
+	for _, p := range w.LinkedPRs {
+		if !seen[p.URL] {
+			out = append(out, p)
+		}
+	}
+	return out
 }
 
 func (m Model) work() (api.Work, bool) {
@@ -86,6 +145,9 @@ func links(w api.Work) []link {
 			out = append(out, link{label: fmt.Sprintf("%s#%d", r.Name, p.Number), url: p.URL})
 		}
 	}
+	for _, p := range linkedPRs(w) {
+		out = append(out, link{label: fmt.Sprintf("%s#%d", p.Repo, p.Number), url: p.URL, linkedPR: true})
+	}
 	for _, l := range w.Links {
 		out = append(out, link{label: l.Title, url: l.URL, doc: l.N})
 	}
@@ -111,7 +173,17 @@ func (m Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		if !ok {
 			return m, nil
 		}
-		ls := links(w)
+		ls := m.allLinks(w)
+		if m.confirmStart != "" {
+			id := m.confirmStart
+			m.confirmStart = ""
+			if msg.String() == "y" {
+				if err := m.show(id, true); err != nil {
+					m.err = err.Error()
+				}
+			}
+			return m, nil
+		}
 		if m.confirm != 0 {
 			if msg.String() == "y" {
 				if err := m.forget(w.ID, m.confirm); err != nil {
@@ -119,6 +191,15 @@ func (m Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 				}
 			}
 			m.confirm = 0
+			return m, nil
+		}
+		if m.confirmPR != "" {
+			if msg.String() == "y" {
+				if err := m.unlinkPR(w.ID, m.confirmPR); err != nil {
+					m.err = err.Error()
+				}
+			}
+			m.confirmPR = ""
 			return m, nil
 		}
 		switch msg.String() {
@@ -144,18 +225,31 @@ func (m Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 				m.cursor--
 			}
 		case "o", "enter":
+			if m.cursor < len(ls) && ls[m.cursor].work != "" {
+				if ls[m.cursor].queued {
+					m.confirmStart = ls[m.cursor].work
+				} else if err := m.show(ls[m.cursor].work, false); err != nil {
+					m.err = err.Error()
+				}
+				return m, nil
+			}
 			if m.cursor < len(ls) && ls[m.cursor].url != "" {
 				open(ls[m.cursor].url)
 			}
 		case "e":
-			rail.Popup(m.exe, 9, "dialog", "edit", w.ID)
+			rail.Popup(m.exe, 14, "dialog", "edit", w.ID)
 		case "a":
-			rail.Popup(m.exe, 11, "dialog", "attach", w.ID)
+			rail.Popup(m.exe, 13, "dialog", "attach", w.ID)
 		case "l":
-			rail.Popup(m.exe, 11, "dialog", "link", w.ID)
+			rail.Popup(m.exe, 14, "dialog", "link", w.ID)
+		case "x":
+			rail.Popup(m.exe, 20, "dialog", "complete", w.ID)
 		case "d":
 			if m.cursor < len(ls) && ls[m.cursor].doc != 0 {
 				m.confirm = ls[m.cursor].doc
+			}
+			if m.cursor < len(ls) && ls[m.cursor].linkedPR {
+				m.confirmPR = ls[m.cursor].url
 			}
 		}
 	}
@@ -182,6 +276,40 @@ func (m Model) forget(id string, n int) error {
 		return err
 	}
 	_, err = c.DeleteLink(id, n)
+	return err
+}
+
+// show switches this client to a related work, starting it first when
+// start (it was queued).
+func (m Model) show(id string, start bool) error {
+	if m.switchTo != nil {
+		return m.switchTo(id, start)
+	}
+	c, err := client.Local()
+	if err != nil {
+		return err
+	}
+	if start {
+		if _, err := c.Start(id); err != nil {
+			return err
+		}
+	}
+	w, err := c.Get(id)
+	if err != nil {
+		return err
+	}
+	return rail.SwitchTo(w.Session)
+}
+
+func (m Model) unlinkPR(id, url string) error {
+	if m.unlink != nil {
+		return m.unlink(id, url)
+	}
+	c, err := client.Local()
+	if err != nil {
+		return err
+	}
+	_, err = c.UnlinkPR(id, url)
 	return err
 }
 
@@ -239,26 +367,43 @@ func (m Model) View() string {
 		return dimStyle.Render("waiting for the daemon…")
 	}
 	var b strings.Builder
-	b.WriteString(headStyle.Render("Work "+w.ID) + " " + rail.Glyph(w.Status) + "\n")
+	b.WriteString(headStyle.Render("Work "+w.ID) + "\n")
 	b.WriteString(wrap(w.Summary, width) + "\n")
+	// The same colour and words as the work's card in the rail.
+	b.WriteString(rail.StatusLine(w, width) + "\n")
+	if w.Handoff != "" {
+		lines := strings.Split(wrap("handoff: "+w.Handoff, width), "\n")
+		if len(lines) > 4 {
+			lines = append(lines[:3], rail.Truncate(lines[3], width-1)+"…")
+		}
+		b.WriteString(dimStyle.Render(strings.Join(lines, "\n")) + "\n")
+	}
 
 	n := 0 // index into links, to draw the cursor
-	mark := func(s string) string {
-		if n == m.cursor {
-			s = cursorStyle.Render(s)
-		}
+	// item draws one selectable item: lead (indent and glyph), then text
+	// wrapped to two lines under itself, highlighted when selected.
+	item := func(lead, text string) string {
+		selected := n == m.cursor
 		n++
-		return s
+		var out strings.Builder
+		indent := strings.Repeat(" ", lipgloss.Width(lead))
+		for i, line := range itemLines(text, width-lipgloss.Width(lead)) {
+			if selected {
+				line = cursorStyle.Render(line)
+			}
+			if i == 0 {
+				out.WriteString(lead + line + "\n")
+			} else {
+				out.WriteString(indent + line + "\n")
+			}
+		}
+		return out.String()
 	}
 
 	if len(w.Approvals) > 0 {
 		b.WriteString("\n" + askStyle.Render(" Needs your OK ") + "\n")
 		for _, a := range w.Approvals {
-			lines := strings.Split(wrap(a.Summary, width-2), "\n")
-			b.WriteString("  " + mark(lines[0]) + "\n")
-			for _, l := range lines[1:] {
-				b.WriteString("  " + l + "\n")
-			}
+			b.WriteString(item("  ", a.Summary))
 		}
 		b.WriteString(waitStyle.Render("  y approve · n decline") + "\n")
 	}
@@ -272,10 +417,11 @@ func (m Model) View() string {
 		if status == "" {
 			status = "?"
 		}
-		b.WriteString("  " + mark(t.Key) + " " + status + "\n")
+		text := t.Key + " " + status
 		if t.Title != "" {
-			b.WriteString(dimStyle.Render(wrap("  "+t.Title, width)) + "\n")
+			text += " · " + t.Title
 		}
+		b.WriteString(item("  ", text))
 	}
 
 	b.WriteString("\n" + sectStyle.Render("Repos") + "\n")
@@ -291,20 +437,18 @@ func (m Model) View() string {
 	for _, r := range w.Repos {
 		for _, p := range r.PRs {
 			any = true
-			state := strings.ToLower(p.State)
-			if p.Draft {
-				state = "draft"
-			}
-			review := ""
-			switch p.Review {
-			case "APPROVED":
-				review = goodStyle.Render(" approved")
-			case "CHANGES_REQUESTED":
-				review = badStyle.Render(" changes")
-			case "REVIEW_REQUIRED":
-				review = dimStyle.Render(" review")
-			}
-			b.WriteString(fmt.Sprintf("  %s %s %s%s\n", mark(fmt.Sprintf("%s #%d", r.Name, p.Number)), ciGlyph(p.CI), state, review))
+			b.WriteString(item("  "+ciGlyph(p.CI)+" ", prText(r.Name, p)))
+		}
+	}
+	for _, p := range linkedPRs(w) {
+		any = true
+		name := p.Repo
+		if i := strings.LastIndex(name, "/"); i >= 0 {
+			name = name[i+1:]
+		}
+		b.WriteString(item("  "+ciGlyph(p.CI)+" ", prText(name, p)))
+		if p.URL == m.confirmPR {
+			b.WriteString(waitStyle.Render("    unlink this PR? y/n (the PR itself stays)") + "\n")
 		}
 	}
 	if !any {
@@ -313,7 +457,7 @@ func (m Model) View() string {
 	if len(w.Links) > 0 {
 		b.WriteString("\n" + sectStyle.Render("Docs") + "\n")
 		for _, l := range w.Links {
-			b.WriteString("  " + kindGlyph(l.Kind) + " " + mark(rail.Truncate(l.Title, width-4)) + "\n")
+			b.WriteString(item("  "+kindGlyph(l.Kind)+" ", l.Title))
 			if l.N == m.confirm {
 				b.WriteString(waitStyle.Render("    remove this doc? y/n") + "\n")
 			}
@@ -322,7 +466,22 @@ func (m Model) View() string {
 	if len(w.Attachments) > 0 {
 		b.WriteString("\n" + sectStyle.Render("Attachments") + "\n")
 		for _, a := range w.Attachments {
-			b.WriteString("  " + mark(rail.Truncate(filepath.Base(a.Path), width-2)) + "\n")
+			b.WriteString(item("  ", filepath.Base(a.Path)))
+		}
+	}
+	if parent, children := m.related(w); parent != nil || len(children) > 0 {
+		b.WriteString("\n" + sectStyle.Render("Related") + "\n")
+		draw := func(lead string, o api.Work) {
+			b.WriteString(item(lead, o.Summary+" "+rail.Label(o)))
+			if o.ID == m.confirmStart {
+				b.WriteString(waitStyle.Render("    start this work and show it? y/n") + "\n")
+			}
+		}
+		if parent != nil {
+			draw("  from ", *parent)
+		}
+		for _, c := range children {
+			draw("  ↳ ", c)
 		}
 	}
 	if w.Error != "" {
@@ -331,7 +490,7 @@ func (m Model) View() string {
 	if m.err != "" {
 		b.WriteString("\n" + errStyle.Render(m.err) + "\n")
 	}
-	b.WriteString("\n" + dimStyle.Render("j/k select · o open · e edit summary\na attach image · l add link · d remove doc"))
+	b.WriteString("\n" + dimStyle.Render(wrap("j/k select · o open · e edit summary · a attach image · l add link · d remove doc or unlink PR · x complete", width)))
 	return b.String()
 }
 
@@ -347,4 +506,47 @@ func Run() error {
 	go rail.Follow(p, func(ev api.Event) tea.Msg { return eventMsg(ev) }, func(s string) tea.Msg { return errMsg(s) })
 	_, err = p.Run()
 	return err
+}
+
+// itemLines wraps an item's text to at most two lines of width cells; a
+// second line that had to be cut ends with ….
+func itemLines(text string, width int) []string {
+	width = max(width, 8)
+	lines := strings.Split(lipgloss.NewStyle().Width(width).Render(text), "\n")
+	for i := range lines {
+		lines[i] = strings.TrimRight(lines[i], " ")
+	}
+	if len(lines) > 2 {
+		last := []rune(lines[1])
+		if len(last) >= width {
+			last = last[:width-1]
+		}
+		lines = []string{lines[0], strings.TrimRight(string(last), " ") + "…"}
+	}
+	return lines
+}
+
+// prText is a PR's line: repo, number, state, review and title.
+func prText(repo string, p api.PR) string {
+	state := strings.ToLower(p.State)
+	if state == "" {
+		state = "…"
+	}
+	if p.Draft {
+		state = "draft"
+	}
+	review := ""
+	switch p.Review {
+	case "APPROVED":
+		review = " approved"
+	case "CHANGES_REQUESTED":
+		review = " changes requested"
+	case "REVIEW_REQUIRED":
+		review = " needs review"
+	}
+	text := fmt.Sprintf("%s #%d %s%s", repo, p.Number, state, review)
+	if p.Title != "" {
+		text += " · " + p.Title
+	}
+	return text
 }

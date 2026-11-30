@@ -47,11 +47,14 @@ const usage = `lasagna
   lasagna uninstall [--yes] [--keep-works] [--force]
                                            remove Lasagna from this machine; refuses while a work
                                            holds changes found nowhere else
+  lasagna history [--json]                 completed works, most recent first
+  lasagna update [--force]                 install the latest release and restart Lasagna's own
+                                           daemon and panes on it; agents keep running
   lasagna bench [--cols 273 --rows 123 --reps 5]
                                            compare repaint cost with the old nested design
 
 for scripts and agents (the UI does all of this for you):
-  lasagna work new "<summary>" [--jira SPACE] [--command CMD]
+  lasagna work new "<summary>" [--jira SPACE] [--command CMD] [--queue] [--handoff-file F] [--parent ID]
                                            start a piece of work; keys in the summary are linked,
                                            else --jira creates a ticket in that Jira space
   lasagna work list                        list the works
@@ -62,7 +65,10 @@ for scripts and agents (the UI does all of this for you):
   lasagna work attach <image>... [--work ID]
                                            add screenshots to a work; its agent is told once idle
                                            (work new takes --attach <image>, more than once)
-  lasagna work end [ID] [--remove]         stop the agent; --remove also deletes the folder and worktrees
+  lasagna work complete [ID] [--discard]   stop the agent, remove its worktrees, local branches and
+                                           folder, and keep a record; refuses while it holds unsaved
+                                           work unless --discard
+  lasagna work end [ID] [--remove]         stop the agent; --remove is work complete
                                            (--work and ID default to $LASAGNA_WORK)
 
 internal: rail, workpane, dialog new|edit <id>|attach <id>, mockrail, hook, mcp
@@ -118,6 +124,10 @@ func main() {
 	case "hook":
 		hook.Run(os.Args[2:])
 		return
+	case "history":
+		err = runHistory(os.Args[2:])
+	case "update":
+		err = runUpdate(os.Args[2:])
 	case "mcp":
 		err = mcpserver.Run(context.Background())
 	default:
@@ -132,7 +142,7 @@ func main() {
 
 func runDaemon(args []string) error {
 	fs := flag.NewFlagSet("daemon", flag.ExitOnError)
-	addr := fs.String("addr", config.DefaultAddr, "address to listen on")
+	addr := fs.String("addr", config.Addr(), "address to listen on ($LASAGNA_ADDR)")
 	_ = fs.Parse(args)
 
 	home := config.Home()
@@ -175,6 +185,7 @@ func runDaemon(args []string) error {
 		RailCommand:     tmux.Quote(exe) + " rail",
 		WorkpaneCommand: tmux.Quote(exe) + " workpane",
 		WelcomeCommand:  tmux.Quote(exe) + " welcome",
+		Version:         version,
 		// The agent runs `lasagna work ...`, so this binary goes first on PATH.
 		PaneEnv: []string{"LASAGNA_HOME=" + home, "LASAGNA_SOCKET=" + config.Socket(),
 			"PATH=" + filepath.Dir(exe) + string(os.PathListSeparator) + os.Getenv("PATH")},
@@ -183,6 +194,7 @@ func runDaemon(args []string) error {
 		ClaudeConfig: os.Getenv("LASAGNA_CLAUDE_CONFIG"),
 	}
 	go srv.Watch(context.Background())
+	go srv.CheckUpdates(context.Background())
 	go srv.Poll(context.Background())
 	go func() { _ = http.Serve(local, srv.LocalHandler()) }()
 	fmt.Printf("lasagna daemon on http://%s (socket %s, token in %s)\n", ln.Addr(), config.Socket(), filepath.Join(home, "token"))
