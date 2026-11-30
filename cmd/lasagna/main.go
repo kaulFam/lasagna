@@ -12,6 +12,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"strings"
 	"syscall"
 	"time"
 
@@ -29,6 +30,7 @@ import (
 	"github.com/vaibhavkaul/lasagna/internal/setup"
 	"github.com/vaibhavkaul/lasagna/internal/store"
 	"github.com/vaibhavkaul/lasagna/internal/tmux"
+	"github.com/vaibhavkaul/lasagna/internal/uninstall"
 	"github.com/vaibhavkaul/lasagna/internal/workpane"
 	"golang.org/x/term"
 )
@@ -42,6 +44,9 @@ const usage = `lasagna
   lasagna setup [workdir] [--depth 2]      find the repos in a work dir, check this machine, write the config
   lasagna ui                               open the UI (starts the daemon if needed)
   lasagna daemon [--addr 127.0.0.1:7433]   run this machine's daemon
+  lasagna uninstall [--yes] [--keep-works] [--force]
+                                           remove Lasagna from this machine; refuses while a work
+                                           holds changes found nowhere else
   lasagna bench [--cols 273 --rows 123 --reps 5]
                                            compare repaint cost with the old nested design
 
@@ -108,6 +113,8 @@ func main() {
 	case "welcome":
 		runWelcome()
 		return
+	case "uninstall":
+		err = runUninstall(os.Args[2:])
 	case "hook":
 		hook.Run(os.Args[2:])
 		return
@@ -156,6 +163,8 @@ func runDaemon(args []string) error {
 		return err
 	}
 	_ = os.Chmod(sock, 0o600)
+	// For `lasagna uninstall`, which stops exactly this process.
+	_ = os.WriteFile(config.PIDPath(home), []byte(fmt.Sprintln(os.Getpid())), 0o600)
 	srv := &daemon.Server{
 		Tmux:            tmux.Tmux{Socket: config.Socket()},
 		Token:           token,
@@ -307,4 +316,33 @@ func migrateOnce() error {
 	}
 	_, err := migrate.Run(migrate.Options{}, os.Stdout)
 	return err
+}
+
+func runUninstall(args []string) error {
+	fs := flag.NewFlagSet("uninstall", flag.ExitOnError)
+	yes := fs.Bool("yes", false, "don't ask before removing")
+	keep := fs.Bool("keep-works", false, "leave the work folders, their worktrees and branches")
+	force := fs.Bool("force", false, "remove works even when they hold changes found nowhere else")
+	_ = fs.Parse(args)
+	plan, err := uninstall.Prepare(uninstall.Options{KeepWorks: *keep, Force: *force})
+	if err != nil {
+		return err
+	}
+	plan.Describe(os.Stdout)
+	if len(plan.Unsafe) > 0 && !*force {
+		return uninstall.Run(plan, os.Stdout) // refuses, naming them
+	}
+	if !*yes {
+		if !term.IsTerminal(int(os.Stdin.Fd())) {
+			return errors.New("not at a terminal: run with --yes to confirm")
+		}
+		fmt.Print("Remove all of this? [y/N] ")
+		var answer string
+		_, _ = fmt.Scanln(&answer)
+		if !strings.HasPrefix(strings.ToLower(answer), "y") {
+			fmt.Println("Nothing removed.")
+			return nil
+		}
+	}
+	return uninstall.Run(plan, os.Stdout)
 }

@@ -60,6 +60,21 @@ A bare `lasagna` on a machine with no config runs setup first, in the current fo
 
 **For scripts and other agents.** `lasagna work new|list|show|summary|link-ticket|attach|end` drive the same API from the command line. You don't need them in the UI.
 
+## Uninstall
+
+```sh
+lasagna uninstall
+```
+
+It lists what it will remove, asks, then:
+
+- stops the daemon and ends every session on Lasagna's tmux socket
+- removes the folders Lasagna pre-trusted from `~/.claude.json`, and only those (everything under `~/.lasagna`)
+- removes each work's worktrees with `git worktree remove`, and their branches when git calls them merged (`git branch -d`); a branch that isn't merged is kept and named
+- deletes `~/.lasagna`, and the binary when it is install.sh's `~/.local/bin/lasagna`
+
+It refuses while a work holds uncommitted changes or commits that are on no remote and no other branch, and names them. `--keep-works` leaves the works' folders, worktrees and branches and removes everything else; `--force` removes them anyway; `--yes` skips the question (needed without a terminal). Your main checkouts, your Claude settings and your conversations are never touched.
+
 ## Later
 
 These are deliberately not in this stage:

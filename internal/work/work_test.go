@@ -138,3 +138,64 @@ func TestPreTrustSymlinkedFolder(t *testing.T) {
 		}
 	}
 }
+
+// Uninstall removes only the entries under Lasagna's state dir, wherever
+// they sit among the others, and leaves every other byte alone.
+func TestUnTrustUnderRemovesOnlyLasagnasEntries(t *testing.T) {
+	dir := t.TempDir()
+	path := filepath.Join(dir, "claude.json")
+	home := "/u/.lasagna"
+	in := `{
+  "numStartups": 3,
+  "projects": {
+    "/u/.lasagna/work/w-1": {
+      "hasTrustDialogAccepted": true
+    },
+    "/u/code/app": {
+      "allowedTools": ["Bash"],
+      "hasTrustDialogAccepted": true
+    },
+    "/u/.lasagna": {
+      "hasTrustDialogAccepted": true
+    },
+    "/u/.lasagnaother": {
+      "hasTrustDialogAccepted": false
+    },
+    "/u/.lasagna/work/w-2": {
+      "hasTrustDialogAccepted": true
+    }
+  },
+  "theme": "dark"
+}
+`
+	if err := os.WriteFile(path, []byte(in), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	removed, err := UnTrustUnder(path, home)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(removed) != 3 {
+		t.Fatalf("removed = %v, want the three entries under %s", removed, home)
+	}
+	b, _ := os.ReadFile(path)
+	var got map[string]any
+	if err := json.Unmarshal(b, &got); err != nil {
+		t.Fatalf("result is not JSON: %v\n%s", err, b)
+	}
+	projects := got["projects"].(map[string]any)
+	if len(projects) != 2 || projects["/u/code/app"] == nil || projects["/u/.lasagnaother"] == nil {
+		t.Fatalf("projects left = %v, want /u/code/app and /u/.lasagnaother", projects)
+	}
+	// The kept entry's own bytes are untouched.
+	if !strings.Contains(string(b), `"/u/code/app": {
+      "allowedTools": ["Bash"],
+      "hasTrustDialogAccepted": true
+    }`) || !strings.Contains(string(b), `"theme": "dark"`) {
+		t.Fatalf("other bytes changed:\n%s", b)
+	}
+	// Nothing left to remove: the file is not written again.
+	if removed, err := UnTrustUnder(path, home); err != nil || len(removed) != 0 {
+		t.Fatalf("second run: removed %v, err %v", removed, err)
+	}
+}
