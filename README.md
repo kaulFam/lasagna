@@ -1,28 +1,8 @@
 # Lasagna
 
-Run many coding agents across many repos and many machines, from one place.
+One place to run many Claude Code agents across the repos in your work dir. Each piece of work gets its own agent, its own git worktrees and branches, and keeps track of its tickets, PRs, docs and screenshots, so you can run several at once and see at a glance which ones need you.
 
-Status: early. One machine works end to end; several machines and the Mac app are next.
-
-## What it will be
-
-- **A piece of work is the unit.** A work has a one-line summary you can edit, any number of tickets and repos, and one lead agent running in its folder. Each repo it touches is a git worktree in that folder, with its own branch and its own PR.
-- **A daemon on every machine.** Each `lasagna` daemon owns its works: their folders, the agent in each, and that agent's status. Your laptop is one node; remote boxes are more nodes.
-- **One UI over all of them.** The terminal UI first, a Mac app later. A UI connects to any number of daemons, shows their works in one list, and can send work to whichever machine should run it.
-- **One tmux layer.** Agents run in plain tmux sessions on their node. A local UI attaches to them directly, and a remote UI gets the session as a stream. Nothing is nested.
-- **Three panes per work.** The rail lists your works, the middle pane is the lead agent, and the right pane shows the work's summary, tickets (with Jira status), repos and branches, PRs (with CI and review state), docs (the artifacts and wiki pages it published) and screenshots.
-- **Other agents can drive it** through the same API the UIs use.
-
-## Using it
-
-Run `lasagna` in your work dir. In the UI:
-
-- `n` starts a piece of work: type what you want done (put a ticket key in it to link that ticket, or pick a Jira space to create one) and paste screenshots with Ctrl+V.
-- `e` edits the summary, `a` adds screenshots, Enter switches works, and in the right pane `o` opens a ticket, PR or image.
-
-The lead agent can read every repo in your work dir. It knows it is in a Lasagna work and has Lasagna's tools: it sees the work's tickets, repos, PRs and screenshots, keeps the summary current, links or creates tickets, and opens PRs with `gh`. Creating a ticket or opening a PR asks you first. Its edits never touch your main checkouts: the first edit to a repo makes this work's worktree and branch, which then show up in the right pane.
-
-For scripts and other agents, `lasagna work ...` does the same from the command line (`lasagna --help`).
+It's a terminal UI on top of tmux, with a small daemon behind it. It runs on one machine today; several machines in one UI, remote boxes and a Mac app are next.
 
 ## Install
 
@@ -30,11 +10,160 @@ From the folder that holds your repos:
 
 ```sh
 cd ~/code/my-work-dir
-curl -fsSL https://raw.githubusercontent.com/vaibhavkaul/lasagna/main/install.sh | sh   # installs, then offers to run setup here
+curl -fsSL https://raw.githubusercontent.com/vaibhavkaul/lasagna/main/install.sh | sh
+```
+
+This downloads one binary to `~/.local/bin/lasagna` and offers to run `lasagna setup`. Setup finds the repos in the folder, checks your machine, offers to fix what it can, and writes `~/.lasagna/config.yaml`. It checks:
+
+- tmux 3.4 or newer, and git
+- Claude Code installed and logged in
+- `gh` logged in
+- each repo's mise config is trusted, and a repo that uses git-crypt has its main checkout unlocked
+
+Lasagna creates Jira tickets with `acli`. Setup doesn't check that yet, so run `acli jira auth login` once if you haven't.
+
+Nothing is installed into Claude Code: no plugin, and no edits to `~/.claude/settings.json`. Everything the agents need is passed to each agent's own process when Lasagna starts it.
+
+| To | Run |
+| --- | --- |
+| Update | `lasagna update`, or `U` when the rail says a new version is available. Agents keep running. |
+| Remove everything | `lasagna uninstall`. It lists what it removes, and refuses while a work has changes that exist nowhere else. |
+
+Details: [docs/install-and-onboarding.md](docs/install-and-onboarding.md).
+
+## Quick start
+
+```sh
+cd ~/code/my-work-dir
 lasagna
 ```
 
-See [docs/install-and-onboarding.md](docs/install-and-onboarding.md). There's no release yet, so for now build it: `go build -o bin/lasagna ./cmd/lasagna`.
+Press `n`, describe the work, and press Enter. Lasagna starts a Claude for it and shows it to you.
+
+## The screen
+
+```
+┌ rail ──────────────┬ agent ─────────────────────────┬ work ──────────────────────┐
+│ ┏━━━━━━━━━━━━━━━━┓ │ Claude Code, working on the    │ Work w-c136                │
+│ ┃▸ Speed up login┃ │ selected piece of work         │ Speed up login             │
+│ ┃● done          ┃ │                                │ ● done                     │
+│ ┗━━━━━━━━━━━━━━━━┛ │                                │ Tickets                    │
+│ ╭────────────────╮ │                                │   B2B-3720 In Progress     │
+│ │Fix the alert   │ │                                │ Repos                      │
+│ │? asks permissi…│ │                                │   tts-business             │
+│ ╰────────────────╯ │                                │ PRs  1 open                │
+│                    │                                │   tts-business             │
+│                    │                                │     ✓ #4702 · approved · … │
+└────────────────────┴────────────────────────────────┴────────────────────────────┘
+```
+
+- **Rail (left):** one card per work. The work on screen is a filled card with a heavy border. While you move the cursor with `j`/`k`, the card it's on has a white double border.
+- **Agent (middle):** the work's Claude. Click it or move to it to type.
+- **Work pane (right):** what the work has: tickets, repos, PRs, docs, screenshots and related works.
+
+### What a card says
+
+The border's colour and the last line say what each work is doing:
+
+| Card | Meaning |
+| --- | --- |
+| `✻ working` (orange) | Claude is working. |
+| `● done` (green) | Claude finished its turn. |
+| `? asked you something` (blue) | Claude finished, and its last message asks you a question or offers choices. |
+| `? asks permission: Bash` (blue) | Claude is waiting on a permission prompt. |
+| `? has a question for you` (blue) | Claude asked with its question tool. |
+| `? needs your OK: create ticket in B2B` (blue) | Lasagna wants your y/n before a ticket or PR is created (see below). |
+| `▷ queued · enter starts it` | A work waiting to be started, e.g. one Claude spun off. |
+| `✓ ready to complete` (green) | All of the work's PRs are merged or closed. |
+| `… starting`, `✕ ended`, `· running` (grey) | Starting up, agent gone, or an agent Lasagna can't hear from. |
+
+## Working with works
+
+A **work** is one piece of work: a summary you can edit, a folder with one Claude in it, and any number of tickets, repos and PRs.
+
+**Starting one.** `n` opens a box for a summary and an optional Jira space.
+
+- A ticket key in the summary (`B2B-3720 speed up login`) links that ticket.
+- With no key, a Jira space creates a ticket titled with the summary.
+- With neither, the work has no ticket.
+- Ctrl+V pastes a screenshot from the clipboard, and dragging an image file onto the terminal attaches it. Claude is told to look at the images first.
+
+**The work pane** lists, top to bottom:
+
+| Section | What's in it |
+| --- | --- |
+| Needs your OK | Tickets or PRs waiting for your y/n. |
+| Tickets | Linked tickets with their Jira status. |
+| Repos | Each repo the work touched, with its branch. |
+| PRs | Grouped by repo, the most urgent first. Open PRs show CI (`✓` `✗` `●`) and review state; merged (`◆ merged`) and closed (`✕ closed`) ones are dimmed. |
+| Docs | Claude artifacts (`◆`), wiki pages (`≡`), Google docs (`▤`) and other links (`↗`) published for the work. Lasagna records them automatically when Claude publishes them. |
+| Attachments | Screenshots you pasted. |
+| Related | The work this one was spun off from, and works spun off from it. |
+
+**Changing a work.** `e` edits the summary, `a` attaches more screenshots, and `l` adds a link: a GitHub PR link goes under PRs, a Jira link under Tickets, anything else under Docs. In the work pane, `d` removes a doc or unlinks a PR after a y/n.
+
+**Completing a work.** `x` shows what will happen, then on Enter:
+
+- stops the work's Claude
+- removes each repo's worktree, and the local branch when it's pushed or merged (the remote branch and the PR stay)
+- removes the work's folder and screenshots, and takes it off the rail
+
+If a worktree has uncommitted changes, or commits that exist nowhere else, it lists them and doesn't complete. Push them first, or press `D` to discard them on purpose. A completed work keeps a record of its summary, tickets, PRs and docs: `h` on the rail, or `lasagna history`, shows them.
+
+## What the agent knows and can do
+
+Each work's Claude starts in its own folder, with:
+
+- **Your whole work dir to read,** including the work dir's own `CLAUDE.md`. Each repo's own `CLAUDE.md` loads when Claude works in it.
+- **Edits kept out of your main checkouts.** The first time Claude edits a file in a repo, Lasagna makes this work's worktree and branch for that repo and points Claude at it. Git commands that change a main checkout (`commit`, `push`, `checkout -b`, ...) are refused the same way. Shell commands that write files outside git can't be caught, so Claude is also told to work in its worktrees.
+- **Lasagna's tools:**
+
+  | Tool | Does |
+  | --- | --- |
+  | `work_get` | Reads the work: summary, tickets, repos, PRs, docs, screenshots. |
+  | `work_set_summary` | Rewrites the summary as the work becomes clearer. |
+  | `ticket_link`, `ticket_create` | Links a ticket, or creates one in a Jira space. |
+  | `pr_create`, `pr_link` | Pushes a work branch and opens a PR, or links an existing PR. |
+  | `link_add` | Adds a doc the automatic capture didn't catch. |
+  | `attachments_list` | Lists your screenshots. |
+  | `work_create` | Spins off a separate piece of work, queued, with a handoff note. |
+
+**You approve tickets and PRs.** When Claude wants to create a ticket or open a PR, the work pane shows what will happen under **Needs your OK** and the card turns blue. `y` goes ahead and `n` declines. This check is Lasagna's own, so it works whatever permission mode Claude runs in, auto mode included. A plain `gh pr create` from Claude is refused with a pointer to `pr_create`.
+
+**Spinning off work.** Tell Claude "make a new lasagna work for X". It creates a queued work with a summary and a handoff note: what it knows, files and links. The new card appears on the rail. Select it and press Enter to start it, and its Claude starts from the handoff.
+
+## Keys and mouse
+
+| Where | Key | Does |
+| --- | --- | --- |
+| Rail | `j` `k` / arrows | Move between works. |
+| Rail | Enter | Show the work (starts it if it's queued). |
+| Rail | `n` | New work. |
+| Rail | `e` / `a` / `l` | Edit the summary / attach a screenshot / add a link. |
+| Rail | `x` | Complete the work. |
+| Rail | `h` | Completed works. |
+| Rail | `U` | Update, when a new version is available. |
+| Rail | `q` | Leave the UI. Works and their agents keep running; `lasagna` brings you back. |
+| Work pane | `j` `k` / arrows | Move between items. |
+| Work pane | `o` / Enter | Open the ticket, PR, doc or screenshot, or show the related work. |
+| Work pane | `y` / `n` | Approve / decline a ticket or PR. |
+| Work pane | `d` | Remove a doc, or unlink a PR. |
+| Work pane | `e` `a` `l` `x` | As on the rail. |
+
+**Mouse.** Click a card to show that work. In the work pane, click an item to select it and click it again to open it. The wheel moves through cards and items, and in the agent pane scrolls back through Claude's output. Hold Option while dragging to select text. To leave the mouse to your terminal instead, put `mouse: false` in `~/.lasagna/config.yaml`.
+
+**Leaving and stopping.** Your tmux prefix then `d` (`Ctrl-b d` by default) leaves from any pane, the same as `q`. To stop everything, agents included: `tmux -L lasagna kill-server; pkill -f 'lasagna daemon'`. Your works stay and can be started again.
+
+## How it works
+
+- **One daemon per machine** owns the works. Each work is a folder with git worktrees in it and a tmux session running its Claude. State is in a SQLite file in `~/.lasagna`.
+- **One tmux layer.** Each work's session has three real panes: the rail, the agent and the work pane. Switching works switches the tmux client, so nothing is nested and nothing is redrawn more than it has to be. Dialogs are tmux popups.
+- **An API** (HTTP, plus a WebSocket for live events and for streaming a work's terminal) is what the UI and the CLI use, and what remote UIs and other agents will use.
+- **Claude Code hooks** report each agent's status to the daemon, and **`lasagna mcp`** serves the tools above. Both are passed per agent with `--settings` and `--mcp-config`.
+
+Next: one UI over several machines, works on remote boxes, and a Mac app on the same API.
+
+For scripts and other agents, `lasagna work new|list|show|summary|link-ticket|attach|complete` drive the same API (`lasagna --help`).
 
 ## History
 
