@@ -119,3 +119,25 @@ func TestOpenMovesPRAndTicketLinks(t *testing.T) {
 		t.Fatalf("docs left = %+v", w.Links)
 	}
 }
+
+// An agent stopped by completing can still report a status on its way out;
+// that must not bring the work back.
+func TestCompletedWorkKeepsItsStatus(t *testing.T) {
+	s, err := Open(filepath.Join(t.TempDir(), "l.db"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer s.Close()
+	if _, err := s.Insert(api.Work{ID: "w-1", Summary: "Sweep", Folder: "/f", Session: "w-1"}); err != nil {
+		t.Fatal(err)
+	}
+	if err := s.MarkCompleted("w-1", 1); err != nil {
+		t.Fatal(err)
+	}
+	if changed, err := s.SetStatus("w-1", api.StatusWorking, ""); err != nil || changed {
+		t.Fatalf("SetStatus on a completed work: changed %v, err %v", changed, err)
+	}
+	if w, _ := s.Get("w-1"); w.Status != api.StatusCompleted {
+		t.Fatalf("status = %q, want completed", w.Status)
+	}
+}

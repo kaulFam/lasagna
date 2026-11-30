@@ -454,8 +454,10 @@ func (s *Store) exec(q string, args ...any) error {
 // SetStatus changes a work's status and what it is waiting on, and reports
 // whether either changed.
 func (s *Store) SetStatus(id, status, detail string) (bool, error) {
-	res, err := s.db.Exec(`UPDATE works SET status = ?, status_detail = ? WHERE id = ? AND (status != ? OR status_detail != ?)`,
-		status, detail, id, status, detail)
+	// A completed work stays completed: an agent stopped by completing
+	// still sends a status or two on its way out.
+	res, err := s.db.Exec(`UPDATE works SET status = ?, status_detail = ? WHERE id = ? AND status != ? AND (status != ? OR status_detail != ?)`,
+		status, detail, id, api.StatusCompleted, status, detail)
 	if err != nil {
 		return false, err
 	}
