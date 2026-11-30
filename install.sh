@@ -69,6 +69,24 @@ case ":$PATH:" in
         ;;
 esac
 
+state="${LASAGNA_HOME:-$HOME/.lasagna}"
+# Installing over a running Lasagna restarts its daemon and its own panes on
+# the new binary. Agents keep running.
+if [ -f "$state/daemon.pid" ] && kill -0 "$(cat "$state/daemon.pid" 2>/dev/null)" 2>/dev/null; then
+    echo
+    echo "Restarting Lasagna's daemon and panes on the new binary (agents keep running)..."
+    if ! "$bin_dir/lasagna" update --restart-only; then
+        echo "lasagna: the restart didn't finish; run: lasagna update --restart-only" >&2
+    fi
+fi
+
+# Already set up: nothing to ask.
+if [ -f "$state/config.yaml" ]; then
+    echo
+    echo "Already set up ($state/config.yaml). Start Lasagna with: lasagna"
+    exit 0
+fi
+
 # Offer setup when a person is at a terminal. Under `curl | sh` the script
 # itself is stdin, so the answer (and setup's own questions) come from
 # /dev/tty.

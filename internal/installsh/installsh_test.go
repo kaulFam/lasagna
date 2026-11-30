@@ -21,7 +21,7 @@ setup) IFS= read -r line || true; echo "setup in $(pwd) read:$line" >> "$MARK" ;
 esac
 `
 
-func install(t *testing.T, answer *string) (string, string) {
+func install(t *testing.T, answer *string, prepare ...func(home string)) (string, string) {
 	t.Helper()
 	arch := map[string]string{"arm64": "arm64", "amd64": "amd64"}[runtime.GOARCH]
 	asset := "/latest/download/lasagna-" + runtime.GOOS + "-" + arch
@@ -35,6 +35,9 @@ func install(t *testing.T, answer *string) (string, string) {
 	t.Cleanup(srv.Close)
 
 	dir := t.TempDir()
+	for _, p := range prepare {
+		p(dir)
+	}
 	mark := filepath.Join(dir, "mark")
 	work := filepath.Join(dir, "workdir")
 	if err := os.MkdirAll(work, 0o755); err != nil {
@@ -116,5 +119,22 @@ func TestInstallSaysWhenThereIsNoRelease(t *testing.T) {
 	}
 	if _, err := os.Stat(filepath.Join(dir, "bin", "lasagna")); !os.IsNotExist(err) {
 		t.Fatal("a binary was left behind")
+	}
+}
+
+// A machine that is already set up isn't asked again.
+func TestInstallSkipsSetupWhenAlreadySetUp(t *testing.T) {
+	yes := "\nfirst-setup-answer\n"
+	out, mark := install(t, &yes, func(home string) {
+		state := filepath.Join(home, ".lasagna")
+		if err := os.MkdirAll(state, 0o700); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(filepath.Join(state, "config.yaml"), []byte("workdir: /w\n"), 0o600); err != nil {
+			t.Fatal(err)
+		}
+	})
+	if mark != "" || strings.Contains(out, "Run lasagna setup now") || !strings.Contains(out, "Already set up") {
+		t.Fatalf("setup offered on a set-up machine (mark %q):\n%s", mark, out)
 	}
 }

@@ -136,7 +136,7 @@ func Run(p Plan, w io.Writer) error {
 			strings.Join(p.Unsafe, "\n  "))
 	}
 	var errs []error
-	if stopped, err := stopDaemon(p.Home); err != nil {
+	if stopped, err := StopDaemon(p.Home); err != nil {
 		errs = append(errs, err)
 	} else if stopped {
 		fmt.Fprintln(w, "Stopped the daemon.")
@@ -173,9 +173,9 @@ func Run(p Plan, w io.Writer) error {
 	return errors.Join(errs...)
 }
 
-// stopDaemon stops the daemon whose pid file is in home, when that process
+// StopDaemon stops the daemon whose pid file is in home, when that process
 // is still a lasagna daemon.
-func stopDaemon(home string) (bool, error) {
+func StopDaemon(home string) (bool, error) {
 	b, err := os.ReadFile(config.PIDPath(home))
 	if err != nil {
 		return false, nil

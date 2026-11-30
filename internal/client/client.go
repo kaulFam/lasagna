@@ -100,6 +100,18 @@ func (c *Client) do(method, path string, body any, out any) error {
 	return nil
 }
 
+// Info is what GET /health says about the daemon.
+type Info struct {
+	Version       string `json:"version"`
+	LatestVersion string `json:"latest_version"`
+}
+
+// Info returns the daemon's version and the newer release it knows of.
+func (c *Client) Info() (Info, error) {
+	var i Info
+	return i, c.do("GET", "/health", nil, &i)
+}
+
 // Health checks the daemon answers.
 func (c *Client) Health() error { return c.do("GET", "/health", nil, nil) }
 

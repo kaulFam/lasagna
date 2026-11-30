@@ -14,6 +14,14 @@ import (
 // DefaultAddr is where the daemon listens unless told otherwise.
 const DefaultAddr = "127.0.0.1:7433"
 
+// Addr is where the daemon listens: $LASAGNA_ADDR, else DefaultAddr.
+func Addr() string {
+	if a := os.Getenv("LASAGNA_ADDR"); a != "" {
+		return a
+	}
+	return DefaultAddr
+}
+
 // Home is the state directory: $LASAGNA_HOME, else ~/.lasagna.
 func Home() string {
 	if h := os.Getenv("LASAGNA_HOME"); h != "" {

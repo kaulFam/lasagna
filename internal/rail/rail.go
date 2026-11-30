@@ -34,6 +34,8 @@ type model struct {
 	exe     string
 	width   int
 	height  int
+	// latest is a newer release the daemon knows of, or "".
+	latest string
 }
 
 // tmuxHere talks to the server the rail's pane belongs to. TMUX stays set,
@@ -71,6 +73,10 @@ func (m model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 	case tea.WindowSizeMsg:
 		m.width, m.height = msg.Width, msg.Height
 	case eventMsg:
+		if api.Event(msg).Type == "update" {
+			m.latest = api.Event(msg).Status
+			return m, nil
+		}
 		m.works = Apply(m.works, api.Event(msg))
 		if api.Event(msg).Type == "snapshot" {
 			for i, w := range m.works {
@@ -119,6 +125,10 @@ func (m model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 			}
 		case "h":
 			Popup(m.exe, 24, "dialog", "history")
+		case "U":
+			if m.latest != "" {
+				Popup(m.exe, 30, "update", "--popup")
+			}
 		case "q":
 			_ = tmuxHere("detach-client").Run()
 		}
@@ -193,6 +203,9 @@ func (m model) View() string {
 		width = 34
 	}
 	head := headStyle.Render("🍝 lasagna") + "\n"
+	if m.latest != "" {
+		head += dimStyle.Render(Truncate(m.latest+" available · U to update", width)) + "\n"
+	}
 	help := dimStyle.Render(strings.Join(wrapLines(railHelp, width), "\n"))
 	var cards []string
 	for i, w := range m.works {
@@ -425,6 +438,14 @@ func Run() error {
 		return err
 	}
 	p := tea.NewProgram(model{current: os.Getenv("LASAGNA_WORK"), exe: exe}, tea.WithAltScreen())
+	// The daemon checks for a newer release once a day; ask what it knows.
+	go func() {
+		if c, err := client.Local(); err == nil {
+			if info, err := c.Info(); err == nil && info.LatestVersion != "" {
+				p.Send(eventMsg(api.Event{Type: "update", Status: info.LatestVersion}))
+			}
+		}
+	}()
 	go Follow(p, func(ev api.Event) tea.Msg { return eventMsg(ev) }, func(s string) tea.Msg { return errMsg(s) })
 	_, err = p.Run()
 	return err

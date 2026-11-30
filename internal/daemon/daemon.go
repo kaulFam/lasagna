@@ -27,6 +27,7 @@ import (
 	"github.com/vaibhavkaul/lasagna/internal/setup"
 	"github.com/vaibhavkaul/lasagna/internal/store"
 	"github.com/vaibhavkaul/lasagna/internal/tmux"
+	"github.com/vaibhavkaul/lasagna/internal/update"
 	"github.com/vaibhavkaul/lasagna/internal/work"
 	"github.com/vaibhavkaul/lasagna/internal/worktree"
 )
@@ -48,6 +49,9 @@ type Server struct {
 	// pane (tests, remote-only nodes).
 	RailCommand     string
 	WorkpaneCommand string
+	// Version is the daemon's own version, compared with the latest
+	// release for the rail's update hint.
+	Version string
 	// WelcomeCommand is the shell command beside the rail in the home
 	// session, the screen a UI shows when there is no work. Empty means a
 	// plain shell.
@@ -94,7 +98,8 @@ func (s *Server) LocalHandler() http.Handler {
 func (s *Server) routes(guard func(http.HandlerFunc) http.HandlerFunc) http.Handler {
 	mux := http.NewServeMux()
 	mux.HandleFunc("GET /health", func(w http.ResponseWriter, _ *http.Request) {
-		writeJSON(w, http.StatusOK, map[string]any{"ok": true, "socket": s.Tmux.Socket})
+		writeJSON(w, http.StatusOK, map[string]any{"ok": true, "socket": s.Tmux.Socket,
+			"version": s.Version, "latest_version": s.LatestVersion()})
 	})
 	mux.HandleFunc("GET /works", guard(s.listHandler))
 	mux.HandleFunc("POST /works", guard(s.createHandler))
@@ -481,6 +486,7 @@ func (s *Server) start(w api.Work, command, prompt string) error {
 		if err != nil {
 			return err
 		}
+		s.markPane(pane, update.RoleWorkpane)
 		fixed = append(fixed, "resize-pane -t "+pane+" -x 46")
 		// Back to the agent, so the rail splits off its left side.
 		if _, err := s.Tmux.Run("select-pane", "-t", "="+w.Session+":.0"); err != nil {
@@ -492,6 +498,7 @@ func (s *Server) start(w api.Work, command, prompt string) error {
 		if err != nil {
 			return err
 		}
+		s.markPane(pane, update.RoleRail)
 		fixed = append(fixed, "resize-pane -t "+pane+" -x 34")
 		if _, err := s.Tmux.Run("select-pane", "-t", pane); err != nil {
 			return err
@@ -709,6 +716,12 @@ func (s *Server) serverOptions() {
 	_, _ = s.Tmux.Run("set-option", "-g", "detach-on-destroy", "off")
 }
 
+// markPane records what one of Lasagna's own panes is, so `lasagna update`
+// can restart it on a new binary and never the agent's pane.
+func (s *Server) markPane(pane, role string) {
+	_, _ = s.Tmux.Run("set-option", "-p", "-t", strings.TrimSpace(pane), update.RoleOption, role)
+}
+
 // HomeSession is the session a UI shows when there is no work to show: the
 // rail beside a short welcome, with no agent and no work behind it.
 const HomeSession = "home"
@@ -720,15 +733,19 @@ func (s *Server) EnsureHome() error {
 	if _, err := s.Tmux.Run("has-session", "-t", "="+HomeSession); err == nil {
 		return nil
 	}
-	args := []string{"new-session", "-d", "-s", HomeSession, "-x", "220", "-y", "60"}
+	args := []string{"new-session", "-d", "-s", HomeSession, "-x", "220", "-y", "60", "-P", "-F", "#{pane_id}"}
 	for _, kv := range s.PaneEnv {
 		args = append(args, "-e", kv)
 	}
 	if s.WelcomeCommand != "" {
 		args = append(args, s.WelcomeCommand)
 	}
-	if _, err := s.Tmux.Run(args...); err != nil {
+	welcome, err := s.Tmux.Run(args...)
+	if err != nil {
 		return err
+	}
+	if s.WelcomeCommand != "" {
+		s.markPane(welcome, update.RoleWelcome)
 	}
 	s.setup.Do(s.serverOptions)
 	if s.RailCommand == "" {
@@ -743,6 +760,7 @@ func (s *Server) EnsureHome() error {
 		return err
 	}
 	rail = strings.TrimSpace(rail)
+	s.markPane(rail, update.RoleRail)
 	if _, err := s.Tmux.Run("select-pane", "-t", rail); err != nil {
 		return err
 	}
