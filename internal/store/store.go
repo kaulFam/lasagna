@@ -105,6 +105,8 @@ func Open(path string) (*Store, error) {
 	for _, c := range []struct{ name, decl string }{
 		{"status_detail", "TEXT NOT NULL DEFAULT ''"},
 		{"completed_at", "INTEGER NOT NULL DEFAULT 0"},
+		{"parent_id", "TEXT NOT NULL DEFAULT ''"},
+		{"handoff", "TEXT NOT NULL DEFAULT ''"},
 	} {
 		if err := addColumn(db, "works", c.name, c.decl); err != nil {
 			db.Close()
@@ -238,8 +240,8 @@ func (s *Store) Insert(w api.Work) (api.Work, error) {
 	if w.Status == "" {
 		w.Status = api.StatusStarting
 	}
-	_, err := s.db.Exec(`INSERT INTO works (id, summary, folder, session, status, created_at) VALUES (?, ?, ?, ?, ?, ?)`,
-		w.ID, w.Summary, w.Folder, w.Session, w.Status, w.Created)
+	_, err := s.db.Exec(`INSERT INTO works (id, summary, folder, session, status, created_at, parent_id, handoff) VALUES (?, ?, ?, ?, ?, ?, ?, ?)`,
+		w.ID, w.Summary, w.Folder, w.Session, w.Status, w.Created, w.ParentID, w.Handoff)
 	if err != nil {
 		return api.Work{}, err
 	}
@@ -249,8 +251,8 @@ func (s *Store) Insert(w api.Work) (api.Work, error) {
 // Get returns one work with its tickets and repos.
 func (s *Store) Get(id string) (api.Work, error) {
 	var w api.Work
-	err := s.db.QueryRow(`SELECT id, summary, folder, session, status, status_detail, error, created_at, completed_at FROM works WHERE id = ?`, id).
-		Scan(&w.ID, &w.Summary, &w.Folder, &w.Session, &w.Status, &w.StatusDetail, &w.Error, &w.Created, &w.Completed)
+	err := s.db.QueryRow(`SELECT id, summary, folder, session, status, status_detail, error, created_at, completed_at, parent_id, handoff FROM works WHERE id = ?`, id).
+		Scan(&w.ID, &w.Summary, &w.Folder, &w.Session, &w.Status, &w.StatusDetail, &w.Error, &w.Created, &w.Completed, &w.ParentID, &w.Handoff)
 	if errors.Is(err, sql.ErrNoRows) {
 		return api.Work{}, ErrNotFound
 	}

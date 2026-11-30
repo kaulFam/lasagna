@@ -87,7 +87,7 @@ func runWork(args []string) error {
 		return err
 	}
 	sub, rest := args[0], args[1:]
-	pos, flags, err := workArgs(rest, "jira", "command", "work", "attach")
+	pos, flags, err := workArgs(rest, "jira", "command", "work", "attach", "handoff-file", "parent")
 	if err != nil {
 		return err
 	}
@@ -100,7 +100,27 @@ func runWork(args []string) error {
 		if err != nil {
 			return err
 		}
-		w, err := dialog.CreateWithImages(c, api.CreateWork{Summary: strings.Join(pos, " "), JiraSpace: flags["jira"], Command: flags["command"]}, images)
+		req := api.CreateWork{Summary: strings.Join(pos, " "), JiraSpace: flags["jira"], Command: flags["command"]}
+		// Queued, or spun off from another work (the one this runs in, by
+		// default, when there's a handoff or --queue).
+		_, req.Queue = flags["queue"]
+		if p := flags["handoff-file"]; p != "" {
+			b, err := os.ReadFile(p)
+			if err != nil {
+				return err
+			}
+			req.Handoff = string(b)
+		}
+		req.ParentID = flags["parent"]
+		if req.ParentID == "" && (req.Queue || req.Handoff != "") {
+			req.ParentID = os.Getenv("LASAGNA_WORK")
+		}
+		var w api.Work
+		if req.Queue {
+			w, err = c.Create(req)
+		} else {
+			w, err = dialog.CreateWithImages(c, req, images)
+		}
 		if err != nil {
 			return err
 		}

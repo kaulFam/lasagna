@@ -54,7 +54,7 @@ const usage = `lasagna
                                            compare repaint cost with the old nested design
 
 for scripts and agents (the UI does all of this for you):
-  lasagna work new "<summary>" [--jira SPACE] [--command CMD]
+  lasagna work new "<summary>" [--jira SPACE] [--command CMD] [--queue] [--handoff-file F] [--parent ID]
                                            start a piece of work; keys in the summary are linked,
                                            else --jira creates a ticket in that Jira space
   lasagna work list                        list the works

@@ -130,3 +130,37 @@ func TestItemsWrapToTwoLines(t *testing.T) {
 		t.Fatalf("cursor after j = %d, want 1 (the doc)", got)
 	}
 }
+
+// A spun-off work shows its handoff; Related lists its parent and children,
+// and Enter on a queued child asks before starting and showing it.
+func TestRelatedWorks(t *testing.T) {
+	parent := api.Work{ID: "w-1", Summary: "Lock down Parameter Store", Status: api.StatusIdle}
+	child := api.Work{ID: "w-2", Summary: "Audit the other roles", Status: api.StatusQueued, ParentID: "w-1", Handoff: "Start with infra/iam.tf"}
+	var started []string
+	var m tea.Model = Model{id: "w-1", width: 46, switchTo: func(id string, start bool) error {
+		if start {
+			started = append(started, id)
+		}
+		return nil
+	}}
+	m, _ = m.Update(eventMsg(api.Event{Type: "snapshot", Works: []api.Work{parent, child}}))
+	plain := ansi.Strip(m.View())
+	if !strings.Contains(plain, "Related") || !strings.Contains(plain, "↳ Audit the other roles ▷ queued") {
+		t.Fatalf("no related child:\n%s", plain)
+	}
+	m, _ = m.Update(tea.KeyMsg{Type: tea.KeyEnter})
+	if !strings.Contains(ansi.Strip(m.View()), "start this work and show it? y/n") || len(started) != 0 {
+		t.Fatalf("Enter didn't ask first (started %v)", started)
+	}
+	m, _ = m.Update(tea.KeyMsg{Type: tea.KeyRunes, Runes: []rune("y")})
+	if len(started) != 1 || started[0] != "w-2" {
+		t.Fatalf("started = %v, want w-2", started)
+	}
+
+	var c tea.Model = Model{id: "w-2", width: 46}
+	c, _ = c.Update(eventMsg(api.Event{Type: "snapshot", Works: []api.Work{parent, child}}))
+	plain = ansi.Strip(c.View())
+	if !strings.Contains(plain, "handoff: Start with infra/iam.tf") || !strings.Contains(plain, "from Lock down Parameter Store") {
+		t.Fatalf("child pane lacks its handoff or parent:\n%s", plain)
+	}
+}

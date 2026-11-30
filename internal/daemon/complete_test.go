@@ -7,6 +7,7 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/vaibhavkaul/lasagna/internal/api"
 	"github.com/vaibhavkaul/lasagna/internal/client"
@@ -128,5 +129,57 @@ func TestCompleteWork(t *testing.T) {
 	}
 	if history, _ = c.History(); len(history) != 3 {
 		t.Fatalf("history has %d works, want 3", len(history))
+	}
+}
+
+// A work spun off from another waits queued, with no session, through the
+// reaper; starting it gives its agent the parent and the handoff in its
+// first prompt. One made with start runs at once.
+func TestSpunOffWork(t *testing.T) {
+	c, _, srv := startServer(t)
+	dir := stateDir[c.Base]
+	parent, err := c.Create(api.CreateWork{Summary: "Lock down Parameter Store", Command: "sh"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	child, err := c.Create(api.CreateWork{Summary: "Audit the other roles", ParentID: parent.ID,
+		Handoff: "Start with infra/iam.tf; PLAT-5882 has the list.", Queue: true})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if child.Status != api.StatusQueued || child.ParentID != parent.ID {
+		t.Fatalf("child = %+v", child)
+	}
+	if _, err := srv.Tmux.Run("has-session", "-t", "="+child.Session); err == nil {
+		t.Fatal("a queued work has a session")
+	}
+	srv.Reap()
+	if got, _ := c.Get(child.ID); got.Status != api.StatusQueued {
+		t.Fatalf("after the reaper: status %q", got.Status)
+	}
+
+	if _, err := c.Start(child.ID); err != nil {
+		t.Fatal(err)
+	}
+	var prompt string
+	for i := 0; i < 100 && !strings.Contains(prompt, "Spun off"); i++ {
+		b, _ := os.ReadFile(filepath.Join(dir, "claude-args"))
+		prompt = string(b)
+		time.Sleep(20 * time.Millisecond)
+	}
+	want := `Spun off from work ` + parent.ID + ` ("Lock down Parameter Store"). Handoff from that work's agent:` + "\nStart with infra/iam.tf; PLAT-5882 has the list."
+	if !strings.Contains(prompt, "Audit the other roles\n\n"+want) {
+		t.Fatalf("first prompt:\n%s", prompt)
+	}
+	if got, _ := c.Get(child.ID); got.Status == api.StatusQueued {
+		t.Fatal("still queued after start")
+	}
+
+	now, err := c.Create(api.CreateWork{Summary: "Fix the alarms", ParentID: parent.ID, Command: "sh"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := srv.Tmux.Run("has-session", "-t", "="+now.Session); err != nil {
+		t.Fatalf("a work made with start has no session: %v", err)
 	}
 }

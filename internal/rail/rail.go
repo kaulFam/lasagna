@@ -44,6 +44,11 @@ func tmuxHere(args ...string) *exec.Cmd {
 	return exec.Command("tmux", append([]string{"-L", config.Socket()}, args...)...)
 }
 
+// SwitchTo shows a work's session in the client looking at this pane.
+func SwitchTo(session string) error {
+	return tmuxHere("switch-client", "-t", "="+session).Run()
+}
+
 // Popup opens a lasagna dialog floating over the panes: nothing under it is
 // resized or hidden, so closing it repaints only what it covered.
 func Popup(exe string, height int, args ...string) {
@@ -102,6 +107,17 @@ func (m model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 			}
 		case "enter":
 			if w, ok := m.selected(); ok {
+				if w.Status == api.StatusQueued {
+					// Start it first: a queued work has no session yet.
+					c, err := client.Local()
+					if err == nil {
+						_, err = c.Start(w.ID)
+					}
+					if err != nil {
+						m.err = "starting " + w.ID + ": " + err.Error()
+						return m, nil
+					}
+				}
 				_ = tmuxHere("switch-client", "-t", "="+w.Session).Run()
 			}
 		case "n":
@@ -208,8 +224,12 @@ func (m model) View() string {
 	}
 	help := dimStyle.Render(strings.Join(wrapLines(railHelp, width), "\n"))
 	var cards []string
+	summaries := map[string]string{}
+	for _, w := range m.works {
+		summaries[w.ID] = w.Summary
+	}
 	for i, w := range m.works {
-		cards = append(cards, Card(w, width, i == m.cursor, w.ID == m.current))
+		cards = append(cards, Card(w, width, i == m.cursor, w.ID == m.current, summaries[w.ParentID]))
 	}
 	if len(cards) == 0 {
 		cards = append(cards, dimStyle.Render(strings.Join(wrapLines("no work yet: n starts one", width), "\n")))
@@ -326,6 +346,8 @@ func Label(w api.Work) string {
 		return "… starting"
 	case api.StatusEnded:
 		return "✕ ended"
+	case api.StatusQueued:
+		return "▷ queued · enter starts it"
 	}
 	return "· running"
 }
@@ -353,8 +375,9 @@ func StatusLine(w api.Work, width int) string {
 
 // Card is one work in the rail, width cells wide: up to five lines of its
 // summary, then its status. A work that needs the user gets a heavy border;
-// the selected card a double one; ▸ marks the work this session shows.
-func Card(w api.Work, width int, selected, current bool) string {
+// the selected card a double one; ▸ marks the work this session shows. A
+// work spun off from another names that one (parent, its summary).
+func Card(w api.Work, width int, selected, current bool, parent string) string {
 	inner := max(width-4, 4) // border and padding, two cells each side
 	gutter := ""
 	if current {
@@ -381,6 +404,9 @@ func Card(w api.Work, width int, selected, current bool) string {
 			pad = currentStyle.Render(gutter)
 		}
 		b.WriteString(pad + text.Render(line) + "\n")
+	}
+	if w.ParentID != "" && parent != "" {
+		b.WriteString(dimStyle.Render(Truncate("from: "+parent, inner)) + "\n")
 	}
 	line := StatusLine(w, inner)
 	if len(w.Tickets) > 0 && !strings.Contains(w.Summary, w.Tickets[0].Key) {

@@ -96,6 +96,7 @@ func ClaudeMD(w api.Work) string {
 	b.WriteString("- PRs: commit in the repo's worktree, then open one PR per repo with the `pr_create` tool (it pushes the work's branch), with the ticket key at the start of the title. `gh pr create` is blocked. Lasagna finds PRs by branch, so there is nothing to link.\n")
 	b.WriteString("- Docs: artifacts and wiki pages you publish for this work are recorded automatically; use `link_add` for anything else (a doc made some other way, or one the work relies on).\n")
 	b.WriteString("- Existing PRs: link one this work relies on or continues with `pr_link`; it shows with its state and checks. PRs from this work's branches are found without it.\n")
+	b.WriteString("- Separate work: when the user asks to split off, queue or hand off something, call `work_create` with a clear summary and a self-contained handoff (what's known, files, links, open questions). It waits on their rail; don't start it unless they ask.\n")
 	b.WriteString("- `ticket_create` and `pr_create` wait while Lasagna asks the user in its work pane. That is expected; if the user declines, don't look for a way around it.\n")
 	return b.String()
 }
@@ -107,8 +108,19 @@ func WriteClaudeMD(w api.Work) error {
 
 // FirstPrompt is what the lead agent is asked first: the summary, and the
 // images it should look at before anything else.
-func FirstPrompt(w api.Work) string {
+func FirstPrompt(w api.Work) string { return FirstPromptFrom(w, "") }
+
+// FirstPromptFrom is FirstPrompt for a work spun off from another, whose
+// summary is parentSummary: the parent and its agent's handoff follow the
+// summary.
+func FirstPromptFrom(w api.Work, parentSummary string) string {
 	p := w.Summary
+	if w.ParentID != "" {
+		p += fmt.Sprintf("\n\nSpun off from work %s (%q).", w.ParentID, parentSummary)
+		if w.Handoff != "" {
+			p += " Handoff from that work's agent:\n" + w.Handoff
+		}
+	}
 	if len(w.Attachments) > 0 {
 		paths := make([]string, 0, len(w.Attachments))
 		for _, a := range w.Attachments {

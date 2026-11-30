@@ -153,6 +153,9 @@ func (s *Server) auth(next http.HandlerFunc) http.HandlerFunc {
 
 // Watch marks works whose tmux session has gone as ended, and runs until
 // ctx ends.
+// Reap marks works whose session is gone as ended, once.
+func (s *Server) Reap() { s.reap() }
+
 func (s *Server) Watch(ctx context.Context) {
 	t := time.NewTicker(2 * time.Second)
 	defer t.Stop()
@@ -197,6 +200,11 @@ func (s *Server) Create(req api.CreateWork) (api.Work, error) {
 	summary := strings.TrimSpace(req.Summary)
 	if summary == "" {
 		return api.Work{}, errors.New("a work needs a summary")
+	}
+	if req.ParentID != "" {
+		if _, err := s.Store.Get(req.ParentID); err != nil {
+			return api.Work{}, fmt.Errorf("parent work %s: %w", req.ParentID, err)
+		}
 	}
 	cfg := s.config()
 
@@ -248,7 +256,11 @@ func (s *Server) Create(req api.CreateWork) (api.Work, error) {
 	if isClaude(command) && s.HookSocket != "" {
 		status = api.StatusStarting
 	}
-	w, err := s.Store.Insert(api.Work{ID: id, Summary: summary, Folder: folder, Session: id, Status: status})
+	if req.Queue {
+		status = api.StatusQueued
+	}
+	w, err := s.Store.Insert(api.Work{ID: id, Summary: summary, Folder: folder, Session: id, Status: status,
+		ParentID: req.ParentID, Handoff: strings.TrimSpace(req.Handoff)})
 	if err != nil {
 		return api.Work{}, err
 	}
@@ -266,16 +278,21 @@ func (s *Server) Create(req api.CreateWork) (api.Work, error) {
 	if err := work.WriteClaudeMD(w); err != nil {
 		return api.Work{}, err
 	}
-	if req.Hold {
+	switch {
+	case req.Queue:
+		// Started later, from its card.
+	case req.Hold:
 		s.mu.Lock()
 		if s.held == nil {
 			s.held = map[string]string{}
 		}
 		s.held[id] = command
 		s.mu.Unlock()
-	} else if err := s.start(w, command, work.FirstPrompt(w)); err != nil {
-		s.abandon(w)
-		return api.Work{}, err
+	default:
+		if err := s.start(w, command, s.firstPrompt(w)); err != nil {
+			s.abandon(w)
+			return api.Work{}, err
+		}
 	}
 	s.publish("created", w)
 	s.Refresh()
@@ -303,14 +320,92 @@ func (s *Server) Start(id string) (api.Work, error) {
 	delete(s.held, id)
 	s.mu.Unlock()
 	w, err := s.Store.Get(id)
-	if err != nil || !ok {
+	if err != nil {
 		return w, err
 	}
-	if err := s.start(w, command, work.FirstPrompt(w)); err != nil {
+	queued := w.Status == api.StatusQueued
+	if !ok && !queued {
+		return w, nil
+	}
+	if queued {
+		// A queued work waits through daemon restarts, so its agent is
+		// always Claude.
+		command = "claude"
+		status := api.StatusRunning
+		if s.HookSocket != "" {
+			status = api.StatusStarting
+		}
+		if err := s.setStatus(id, status, ""); err != nil {
+			return w, err
+		}
+	}
+	if err := s.start(w, command, s.firstPrompt(w)); err != nil {
+		if queued {
+			// Keep it queued, so it can be started again.
+			_ = s.setStatus(id, api.StatusQueued, "")
+			return api.Work{}, err
+		}
 		s.abandon(w)
 		return api.Work{}, err
 	}
-	return w, nil
+	w, err = s.Store.Get(id)
+	if err == nil {
+		s.publish("updated", w)
+	}
+	return w, err
+}
+
+// firstPrompt is what a work's agent is first asked: its summary, and for
+// a work spun off from another, that work and its handoff.
+func (s *Server) firstPrompt(w api.Work) string {
+	parent := ""
+	if w.ParentID != "" {
+		if p, err := s.Store.Get(w.ParentID); err == nil {
+			parent = p.Summary
+		}
+	}
+	return work.FirstPromptFrom(w, parent)
+}
+
+// CreateWork makes a work and, when it is spun off from another, copies
+// the parent's images it names. A work that copies images and isn't queued
+// is started only once they are in, so its first prompt names them.
+func (s *Server) CreateWork(req api.CreateWork) (api.Work, error) {
+	start := false
+	if len(req.CopyAttachments) > 0 && !req.Queue && !req.Hold {
+		req.Hold, start = true, true
+	}
+	w, err := s.Create(req)
+	if err != nil || len(req.CopyAttachments) == 0 {
+		return w, err
+	}
+	parent, err := s.Store.Get(req.ParentID)
+	if err != nil {
+		return w, err
+	}
+	for _, name := range req.CopyAttachments {
+		found := false
+		for _, a := range parent.Attachments {
+			if a.Name != name && filepath.Base(a.Path) != name {
+				continue
+			}
+			found = true
+			data, err := os.ReadFile(filepath.Join(parent.Folder, a.Path))
+			if err != nil {
+				return w, err
+			}
+			if _, err := s.AddAttachment(w.ID, a.Name, data); err != nil {
+				return w, err
+			}
+		}
+		if !found {
+			return w, fmt.Errorf("work %s has no attachment %q", parent.ID, name)
+		}
+	}
+	if start {
+		return s.Start(w.ID)
+	}
+	return s.Store.Get(w.ID)
 }
 
 // AddAttachment saves an image in the work's folder and lists it in its
@@ -349,6 +444,7 @@ func (s *Server) AddAttachment(id, name string, data []byte) (api.Attachment, er
 	}
 	s.mu.Lock()
 	_, held := s.held[id]
+	held = held || w.Status == api.StatusQueued
 	s.mu.Unlock()
 	if !held {
 		s.tell(id, work.AttachedMessage(a))
@@ -811,7 +907,7 @@ func (s *Server) reap() {
 		alive[n] = true
 	}
 	for _, w := range works {
-		if !alive[w.Session] && w.Status != api.StatusEnded {
+		if !alive[w.Session] && w.Status != api.StatusEnded && w.Status != api.StatusQueued {
 			_ = s.setStatus(w.ID, api.StatusEnded, "")
 		}
 	}
@@ -840,7 +936,7 @@ func (s *Server) createHandler(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, err.Error(), http.StatusBadRequest)
 		return
 	}
-	wk, err := s.Create(req)
+	wk, err := s.CreateWork(req)
 	reply(w, http.StatusCreated, wk, err)
 }
 

@@ -50,7 +50,7 @@ func TestCards(t *testing.T) {
 			t.Fatalf("%q missing from the rail:\n%s", want, plain)
 		}
 	}
-	card := ansi.Strip(Card(m.works[0], 34, false, true))
+	card := ansi.Strip(Card(m.works[0], 34, false, true, ""))
 	if n := strings.Count(card, "\n") + 1; n != 2+summaryLines+1 {
 		t.Fatalf("long summary card is %d lines, want %d:\n%s", n, 2+summaryLines+1, card)
 	}
@@ -94,6 +94,20 @@ func TestReadyToComplete(t *testing.T) {
 	} {
 		if got := Label(tc.w); got != tc.want {
 			t.Errorf("Label(%+v) = %q, want %q", tc.w.Repos, got, tc.want)
+		}
+	}
+}
+
+// A queued work spun off from another says so, and where it came from.
+func TestQueuedCard(t *testing.T) {
+	m := model{width: 34, works: []api.Work{
+		{ID: "w-1", Summary: "Lock down Parameter Store", Status: api.StatusIdle},
+		{ID: "w-2", Summary: "Audit the other roles", Status: api.StatusQueued, ParentID: "w-1"},
+	}}
+	plain := ansi.Strip(m.View())
+	for _, want := range []string{"▷ queued", "from: Lock down Parameter"} {
+		if !strings.Contains(plain, want) {
+			t.Fatalf("%q missing:\n%s", want, plain)
 		}
 	}
 }

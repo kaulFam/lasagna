@@ -47,10 +47,16 @@ type Model struct {
 	// unlinked, or "".
 	confirm   int
 	confirmPR string
+	// confirmStart is the queued related work waiting for y/n before it is
+	// started and shown, or "".
+	confirmStart string
 	// remove forgets a doc; nil means the daemon's API.
 	remove func(id string, n int) error
 	// unlink forgets a linked PR; nil means the daemon's API.
 	unlink func(id, url string) error
+	// switchTo shows a related work (starting it first when start); nil
+	// means the daemon's API and tmux.
+	switchTo func(id string, start bool) error
 	// decide answers an approval; nil means the daemon's API.
 	decide func(approvalID string, approve bool) error
 }
@@ -64,6 +70,37 @@ type link struct {
 	doc      int
 	approval string
 	linkedPR bool
+	// work is a related work's id: Enter or o shows it.
+	work   string
+	queued bool
+}
+
+// related lists the work this one was spun off from, then the works spun
+// off from it.
+func (m Model) related(w api.Work) (parent *api.Work, children []api.Work) {
+	for i := range m.works {
+		o := m.works[i]
+		switch {
+		case o.ID == w.ParentID:
+			parent = &m.works[i]
+		case o.ParentID == w.ID:
+			children = append(children, o)
+		}
+	}
+	return parent, children
+}
+
+// allLinks is links, then the related works, in the order they're drawn.
+func (m Model) allLinks(w api.Work) []link {
+	out := links(w)
+	parent, children := m.related(w)
+	if parent != nil {
+		out = append(out, link{label: parent.Summary, work: parent.ID, queued: parent.Status == api.StatusQueued})
+	}
+	for _, c := range children {
+		out = append(out, link{label: c.Summary, work: c.ID, queued: c.Status == api.StatusQueued})
+	}
+	return out
 }
 
 // linkedPRs are a work's linked PRs that its branches didn't already find.
@@ -136,7 +173,17 @@ func (m Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		if !ok {
 			return m, nil
 		}
-		ls := links(w)
+		ls := m.allLinks(w)
+		if m.confirmStart != "" {
+			id := m.confirmStart
+			m.confirmStart = ""
+			if msg.String() == "y" {
+				if err := m.show(id, true); err != nil {
+					m.err = err.Error()
+				}
+			}
+			return m, nil
+		}
 		if m.confirm != 0 {
 			if msg.String() == "y" {
 				if err := m.forget(w.ID, m.confirm); err != nil {
@@ -178,6 +225,14 @@ func (m Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 				m.cursor--
 			}
 		case "o", "enter":
+			if m.cursor < len(ls) && ls[m.cursor].work != "" {
+				if ls[m.cursor].queued {
+					m.confirmStart = ls[m.cursor].work
+				} else if err := m.show(ls[m.cursor].work, false); err != nil {
+					m.err = err.Error()
+				}
+				return m, nil
+			}
 			if m.cursor < len(ls) && ls[m.cursor].url != "" {
 				open(ls[m.cursor].url)
 			}
@@ -222,6 +277,28 @@ func (m Model) forget(id string, n int) error {
 	}
 	_, err = c.DeleteLink(id, n)
 	return err
+}
+
+// show switches this client to a related work, starting it first when
+// start (it was queued).
+func (m Model) show(id string, start bool) error {
+	if m.switchTo != nil {
+		return m.switchTo(id, start)
+	}
+	c, err := client.Local()
+	if err != nil {
+		return err
+	}
+	if start {
+		if _, err := c.Start(id); err != nil {
+			return err
+		}
+	}
+	w, err := c.Get(id)
+	if err != nil {
+		return err
+	}
+	return rail.SwitchTo(w.Session)
 }
 
 func (m Model) unlinkPR(id, url string) error {
@@ -294,6 +371,13 @@ func (m Model) View() string {
 	b.WriteString(wrap(w.Summary, width) + "\n")
 	// The same colour and words as the work's card in the rail.
 	b.WriteString(rail.StatusLine(w, width) + "\n")
+	if w.Handoff != "" {
+		lines := strings.Split(wrap("handoff: "+w.Handoff, width), "\n")
+		if len(lines) > 4 {
+			lines = append(lines[:3], rail.Truncate(lines[3], width-1)+"…")
+		}
+		b.WriteString(dimStyle.Render(strings.Join(lines, "\n")) + "\n")
+	}
 
 	n := 0 // index into links, to draw the cursor
 	// item draws one selectable item: lead (indent and glyph), then text
@@ -383,6 +467,21 @@ func (m Model) View() string {
 		b.WriteString("\n" + sectStyle.Render("Attachments") + "\n")
 		for _, a := range w.Attachments {
 			b.WriteString(item("  ", filepath.Base(a.Path)))
+		}
+	}
+	if parent, children := m.related(w); parent != nil || len(children) > 0 {
+		b.WriteString("\n" + sectStyle.Render("Related") + "\n")
+		draw := func(lead string, o api.Work) {
+			b.WriteString(item(lead, o.Summary+" "+rail.Label(o)))
+			if o.ID == m.confirmStart {
+				b.WriteString(waitStyle.Render("    start this work and show it? y/n") + "\n")
+			}
+		}
+		if parent != nil {
+			draw("  from ", *parent)
+		}
+		for _, c := range children {
+			draw("  ↳ ", c)
 		}
 	}
 	if w.Error != "" {

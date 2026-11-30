@@ -29,6 +29,7 @@ var allowedTools = []string{
 	"mcp__lasagna__attachments_list",
 	"mcp__lasagna__link_add",
 	"mcp__lasagna__pr_link",
+	"mcp__lasagna__work_create",
 	"mcp__lasagna__ticket_create",
 	"mcp__lasagna__pr_create",
 }

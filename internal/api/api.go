@@ -13,6 +13,9 @@ const (
 	// StatusCompleted is a finished work's record: its agent stopped, its
 	// worktrees and folder removed, its summary, tickets, PRs and docs kept.
 	StatusCompleted = "completed"
+	// StatusQueued is a work made but not started: no agent and no session
+	// yet. Starting it (Enter on its card) gives it both.
+	StatusQueued = "queued"
 )
 
 // Work is one piece of work on a node: a summary, the tickets and repos it
@@ -27,6 +30,11 @@ type Work struct {
 	// permission: Bash", "has a question for you"). Empty otherwise.
 	StatusDetail string `json:"status_detail,omitempty"`
 	Created      int64  `json:"created"`
+	// ParentID is the work this one was spun off from, or "".
+	ParentID string `json:"parent_id,omitempty"`
+	// Handoff is what the parent work's agent passed on when it spun this
+	// work off.
+	Handoff string `json:"handoff,omitempty"`
 	// Completed is when the work was completed (unix seconds), or 0.
 	Completed int64      `json:"completed,omitempty"`
 	Tickets   []Ticket   `json:"tickets"`
@@ -176,6 +184,15 @@ type CreateWork struct {
 	// uploaded first and named in its first prompt. POST /works/{id}/start
 	// starts it.
 	Hold bool `json:"hold,omitempty"`
+	// ParentID and Handoff spin the work off from another one.
+	ParentID string `json:"parent_id,omitempty"`
+	Handoff  string `json:"handoff,omitempty"`
+	// Queue makes the work without starting it: it waits on the rail as
+	// queued until the user starts it.
+	Queue bool `json:"queue,omitempty"`
+	// CopyAttachments names images of the parent work to copy into this
+	// one.
+	CopyAttachments []string `json:"copy_attachments,omitempty"`
 }
 
 // Patch is the body of PATCH /works/{id}.
