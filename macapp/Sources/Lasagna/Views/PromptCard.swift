@@ -16,7 +16,7 @@ struct PromptCard: View {
     var options: [PromptOption] { prompt.options ?? [] }
 
     var body: some View {
-        VStack(alignment: .leading, spacing: Theme.small) {
+        VStack(alignment: .leading, spacing: 12) {
             header
             if prompt.kind == PromptKind.permission {
                 permission
@@ -24,9 +24,12 @@ struct PromptCard: View {
                 question
             }
         }
-        .card()
-        .padding(.horizontal, Theme.medium)
-        .padding(.top, Theme.small)
+        .padding(16)
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .surface(Palette.card, radius: 16)
+        .overlay(alignment: .leading) {
+            RoundedRectangle(cornerRadius: 2).fill(Palette.warning).frame(width: 3).padding(.vertical, 16)
+        }
         .disabled(work.isOffline)
         // Focused, so its number keys answer it; the composer is off.
         .focusable()
@@ -46,22 +49,29 @@ struct PromptCard: View {
     }
 
     @ViewBuilder private var header: some View {
-        HStack(spacing: 6) {
-            Image(systemName: prompt.kind == PromptKind.permission ? "hand.raised.fill" : "questionmark.bubble.fill")
-                .foregroundStyle(.orange)
-            if prompt.kind == PromptKind.permission {
-                Text(prompt.tool.map { $0.isEmpty ? "Permission" : $0 } ?? "Permission").font(.headline)
-            }
+        HStack(alignment: .firstTextBaseline, spacing: 8) {
+            Text(prompt.kind == PromptKind.permission ? "APPROVAL NEEDED" : "QUESTION")
+                .font(.system(size: 11, weight: .semibold))
+                .kerning(0.6)
+                .foregroundStyle(Palette.warning)
             if let s = prompt.subagent, !s.isEmpty {
-                Text("from the \(s) agent").font(.caption).foregroundStyle(.secondary)
+                Text("from the \(s) agent").font(Theme.meta).foregroundStyle(Palette.muted)
             }
             Spacer()
-            Button("Answer in the terminal") { store.showTerminal = true }
-                .buttonStyle(.borderless)
-                .font(.caption)
+            Button("Answer in terminal") { store.showTerminal = true }
+                .buttonStyle(.plain)
+                .font(.system(size: 12))
+                .foregroundStyle(Palette.muted)
         }
-        if let q = prompt.prompt, prompt.kind != PromptKind.permission {
-            Text(q).font(.headline).textSelection(.enabled)
+        if prompt.kind == PromptKind.permission {
+            Text(prompt.tool.map { $0.isEmpty ? "Permission" : $0 } ?? "Permission")
+                .font(.system(size: 15, weight: .semibold))
+                .foregroundStyle(Palette.text)
+        } else if let q = prompt.prompt {
+            Text(q)
+                .font(.system(size: 15, weight: .semibold))
+                .foregroundStyle(Palette.text)
+                .textSelection(.enabled)
         }
     }
 
@@ -69,57 +79,74 @@ struct PromptCard: View {
         if let input = prompt.input, !input.isEmpty {
             ScrollView {
                 Text(input)
-                    .font(.system(.callout, design: .monospaced))
+                    .font(.system(size: 12.5, design: .monospaced))
+                    .foregroundStyle(Palette.text2)
                     .textSelection(.enabled)
                     .frame(maxWidth: .infinity, alignment: .leading)
             }
-            .frame(maxHeight: 120)
-            .padding(8)
-            .background(.background, in: RoundedRectangle(cornerRadius: 6))
+            .frame(maxHeight: 96)
+            .fixedSize(horizontal: false, vertical: true)
+            .padding(.horizontal, 12)
+            .padding(.vertical, 10)
+            .background(Palette.raised, in: RoundedRectangle(cornerRadius: 10, style: .continuous))
         }
-        if let q = prompt.prompt { Text(q).foregroundStyle(.secondary) }
+        if let q = prompt.prompt { Text(q).font(.system(size: 13)).foregroundStyle(Palette.muted) }
         FlowButtons(options: options) { o in
             store.answer(work.id, choose: o.key)
         }
-        HStack {
-            TextField("Or tell Claude what to do instead", text: $reply)
-                .textFieldStyle(.roundedBorder)
+        HStack(spacing: 8) {
+            TextField("", text: $reply, prompt: Text("Or tell Claude what to do instead…").foregroundStyle(Palette.faint))
+                .textFieldStyle(.plain)
+                .font(.system(size: 13))
+                .padding(.horizontal, 10)
+                .frame(height: 32)
+                .surface(Palette.canvas, radius: 9, stroke: Palette.border)
                 .onSubmit(sendReply)
-            Button("Decline and say", action: sendReply)
+            Button("Send", action: sendReply)
+                .buttonStyle(LasagnaButton())
                 .disabled(reply.trimmingCharacters(in: .whitespaces).isEmpty)
         }
     }
 
     @ViewBuilder private var question: some View {
         if prompt.multi == true {
-            ForEach(options, id: \.key) { o in
-                Toggle(isOn: Binding(get: { ticked.contains(o.key) },
-                                     set: { if $0 { ticked.insert(o.key) } else { ticked.remove(o.key) } })) {
-                    OptionLabel(option: o)
+            VStack(alignment: .leading, spacing: 4) {
+                ForEach(options, id: \.key) { o in
+                    Button {
+                        if ticked.contains(o.key) { ticked.remove(o.key) } else { ticked.insert(o.key) }
+                    } label: {
+                        OptionRow(option: o, mark: ticked.contains(o.key) ? "checkmark.square.fill" : "square")
+                    }
+                    .buttonStyle(.plain)
                 }
-                .toggleStyle(.checkbox)
             }
             Button("Submit") {
                 store.answer(work.id, choose: options.map(\.key).filter(ticked.contains).joined(separator: ","))
             }
+            .buttonStyle(LasagnaButton(kind: .primary))
             .keyboardShortcut(.defaultAction)
             .disabled(ticked.isEmpty)
         } else {
             VStack(alignment: .leading, spacing: 4) {
                 ForEach(Array(options.enumerated()), id: \.element.key) { i, o in
                     Button { store.answer(work.id, choose: o.key) } label: {
-                        OptionLabel(option: o).frame(maxWidth: .infinity, alignment: .leading)
+                        OptionRow(option: o, mark: nil)
                     }
-                    .buttonStyle(.bordered)
+                    .buttonStyle(.plain)
                     .modifier(DefaultIf(on: i == 0))
                 }
             }
             if prompt.other != nil {
-                HStack {
-                    TextField("Other…", text: $other)
-                        .textFieldStyle(.roundedBorder)
+                HStack(spacing: 8) {
+                    TextField("", text: $other, prompt: Text("Something else…").foregroundStyle(Palette.faint))
+                        .textFieldStyle(.plain)
+                        .font(.system(size: 13))
+                        .padding(.horizontal, 10)
+                        .frame(height: 32)
+                        .surface(Palette.canvas, radius: 9, stroke: Palette.border)
                         .onSubmit(sendOther)
                     Button("Send", action: sendOther)
+                        .buttonStyle(LasagnaButton())
                         .disabled(other.trimmingCharacters(in: .whitespaces).isEmpty)
                 }
             }
@@ -145,31 +172,88 @@ struct OptionLabel: View {
     let option: PromptOption
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 1) {
-            Text("\(option.key). \(option.label)")
-            if let d = option.description, !d.isEmpty {
-                Text(d).font(.caption).foregroundStyle(.secondary).lineLimit(2)
-            }
-        }
+        OptionRow(option: option, mark: nil)
     }
 }
 
-/// A permission's options, the first marked as the default.
+/// A question's option: its number, label and description, as a row that
+/// highlights on hover.
+struct OptionRow: View {
+    let option: PromptOption
+    let mark: String?
+    @State private var hovering = false
+
+    var body: some View {
+        HStack(alignment: .top, spacing: 10) {
+            if let mark {
+                Image(systemName: mark)
+                    .font(.system(size: 14))
+                    .foregroundStyle(mark.hasSuffix("fill") ? Palette.primary : Palette.muted)
+            } else {
+                Text(option.key)
+                    .font(.system(size: 11, weight: .semibold, design: .rounded))
+                    .foregroundStyle(Palette.muted)
+                    .frame(width: 20, height: 20)
+                    .background(Palette.raised, in: RoundedRectangle(cornerRadius: 5))
+            }
+            VStack(alignment: .leading, spacing: 2) {
+                Text(option.label).font(.system(size: 13, weight: .medium)).foregroundStyle(Palette.text)
+                if let d = option.description, !d.isEmpty {
+                    Text(d).font(.system(size: 12)).foregroundStyle(Palette.muted).lineLimit(2)
+                }
+            }
+            Spacer()
+        }
+        .padding(.horizontal, 10)
+        .padding(.vertical, 8)
+        .background(hovering ? Palette.hover : .clear, in: RoundedRectangle(cornerRadius: 9, style: .continuous))
+        .overlay(RoundedRectangle(cornerRadius: 9, style: .continuous).strokeBorder(Palette.border))
+        .contentShape(Rectangle())
+        .onHover { hovering = $0 }
+    }
+}
+
+/// A permission's options in one row: the first is the blue default, a
+/// "No" is red, the rest are plain. Their number keys answer too.
 struct FlowButtons: View {
     let options: [PromptOption]
     let choose: (PromptOption) -> Void
 
+    static func kind(_ o: PromptOption, first: Bool) -> LasagnaButton.Kind {
+        if first { return .primary }
+        if o.label.lowercased().hasPrefix("no") { return .danger }
+        return .secondary
+    }
+
+    /// The label on the button: Claude's own words, trimmed of the "tell
+    /// Claude" tail a button can't do.
+    static func short(_ label: String) -> String {
+        if label.lowercased().hasPrefix("no,") || label.lowercased().hasPrefix("no ") { return "Decline" }
+        if label == "Yes" { return "Allow once" }
+        if label.lowercased().hasPrefix("yes, and don't ask again") { return "Always allow" + label.dropFirst("Yes, and don't ask again".count) }
+        return label
+    }
+
     var body: some View {
-        VStack(alignment: .leading, spacing: 4) {
-            ForEach(Array(options.enumerated()), id: \.element.key) { i, o in
-                Button { choose(o) } label: {
-                    Text("\(o.key). \(o.label)").frame(maxWidth: .infinity, alignment: .leading)
+        ViewThatFits(in: .horizontal) {
+            HStack(spacing: 8) { buttons(full: false) }
+            VStack(spacing: 6) { buttons(full: true) }
+        }
+    }
+
+    @ViewBuilder private func buttons(full: Bool) -> some View {
+        ForEach(Array(options.enumerated()), id: \.element.key) { i, o in
+            Button { choose(o) } label: {
+                HStack(spacing: 6) {
+                    Text(Self.short(o.label))
+                    Text(o.key)
+                        .font(.system(size: 10, weight: .semibold, design: .rounded))
+                        .opacity(0.6)
                 }
-                .buttonStyle(.bordered)
-                .tint(i == 0 ? .accentColor : nil)
-                .modifier(DefaultIf(on: i == 0))
-                .help("Press \(o.key)")
             }
+            .buttonStyle(LasagnaButton(kind: Self.kind(o, first: i == 0), full: full))
+            .modifier(DefaultIf(on: i == 0))
+            .help(o.label + " (press \(o.key))")
         }
     }
 }

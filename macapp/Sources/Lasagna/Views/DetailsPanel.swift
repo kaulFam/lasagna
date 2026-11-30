@@ -8,52 +8,65 @@ struct DetailsPanel: View {
 
     var body: some View {
         ScrollView {
-            VStack(alignment: .leading, spacing: Theme.large + 2) {
+            VStack(alignment: .leading, spacing: 18) {
+                if !(work.tickets ?? []).isEmpty {
                 section("Tickets") {
-                    if (work.tickets ?? []).isEmpty { none }
                     ForEach(work.tickets ?? [], id: \.key) { t in
                         Button { if let u = t.url { store.open(u) } } label: {
                             VStack(alignment: .leading, spacing: 1) {
                                 HStack {
-                                    Text(t.key).font(.callout.weight(.semibold))
+                                    Image(systemName: "ticket").font(.system(size: 11)).foregroundStyle(Palette.muted)
+                                    Text(t.key).font(.system(size: 13, weight: .semibold))
+                                    Spacer()
                                     if let s = t.status, !s.isEmpty {
-                                        Text(s).font(.caption2).padding(.horizontal, 5).padding(.vertical, 1)
-                                            .background(.quaternary, in: Capsule())
+                                        Text(s).font(.system(size: 11, weight: .medium)).foregroundStyle(Palette.muted)
+                                            .padding(.horizontal, 7).frame(height: 18)
+                                            .background(Palette.raised, in: Capsule())
                                     }
                                 }
                                 if let title = t.title, !title.isEmpty {
-                                    Text(title).font(.caption).foregroundStyle(.secondary).lineLimit(2)
+                                    Text(title).font(.system(size: 12)).foregroundStyle(Palette.muted).lineLimit(2)
+                                        .padding(.leading, 19)
                                 }
                             }
                         }
                         .buttonStyle(.plain)
-                        .disabled(t.url == nil)
                     }
+                }
                 }
                 section("Repos") {
                     if (work.repos ?? []).isEmpty { none }
                     ForEach(work.repos ?? [], id: \.name) { r in
-                        VStack(alignment: .leading, spacing: 1) {
-                            Text(r.name).font(.callout)
+                        VStack(alignment: .leading, spacing: 3) {
+                            HStack(spacing: 7) {
+                                RepoBadge(name: r.name)
+                                Text(r.name).font(.system(size: 13, weight: .medium))
+                            }
                             if let b = r.branch, !b.isEmpty {
-                                Text(b).font(.system(.caption, design: .monospaced)).foregroundStyle(.secondary)
-                                    .textSelection(.enabled)
+                                HStack(spacing: 5) {
+                                    Image(systemName: "arrow.triangle.branch").font(.system(size: 10))
+                                    Text(b).font(Theme.mono).textSelection(.enabled).lineLimit(1).truncationMode(.middle)
+                                }
+                                .foregroundStyle(Palette.muted)
+                                .padding(.leading, 23)
                             }
                         }
                     }
                 }
+                if !work.allPRs.isEmpty {
                 section("Pull requests") {
                     let prs = work.allPRs
-                    if prs.isEmpty { none }
                     ForEach(Self.byRepo(prs), id: \.repo) { group in
-                        Text(group.repo).font(.caption).foregroundStyle(.secondary)
+                        Text(group.repo).font(.system(size: 11, weight: .medium)).foregroundStyle(Palette.faint)
                         ForEach(group.prs, id: \.url) { p in
                             Button { store.open(p.url) } label: {
-                                HStack(alignment: .firstTextBaseline, spacing: 5) {
-                                    Text(Self.glyph(p)).foregroundStyle(Self.glyphColor(p))
-                                    Text("#\(p.number)").font(.callout.monospacedDigit())
-                                    Text(p.title ?? "").font(.callout).lineLimit(1)
+                                HStack(alignment: .firstTextBaseline, spacing: 7) {
+                                    Text(Self.glyph(p)).foregroundStyle(Self.glyphColor(p)).frame(width: 12)
+                                    Text("#\(p.number)").font(.system(size: 13, weight: .medium).monospacedDigit())
+                                    Text(p.title ?? "").foregroundStyle(Palette.text2).lineLimit(1)
+                                    Spacer(minLength: 0)
                                 }
+                                .contentShape(Rectangle())
                             }
                             .buttonStyle(.plain)
                             .contextMenu {
@@ -70,12 +83,17 @@ struct DetailsPanel: View {
                         }
                     }
                 }
+                }
                 section("Docs") {
                     if (work.links ?? []).isEmpty && (work.attachments ?? []).isEmpty { none }
                     ForEach(work.links ?? [], id: \.n) { l in
                         Button { store.open(l.url) } label: {
-                            Label(l.title?.isEmpty == false ? l.title! : l.url, systemImage: Self.linkIcon(l.kind))
-                                .lineLimit(1)
+                            HStack(spacing: 7) {
+                                Image(systemName: Self.linkIcon(l.kind)).font(.system(size: 11)).foregroundStyle(Palette.muted).frame(width: 12)
+                                Text(l.title?.isEmpty == false ? l.title! : l.url).lineLimit(1)
+                                Spacer(minLength: 0)
+                            }
+                            .contentShape(Rectangle())
                         }
                         .buttonStyle(.plain)
                         .help(l.url)
@@ -86,35 +104,63 @@ struct DetailsPanel: View {
                     }
                     ForEach(work.attachments ?? [], id: \.n) { a in
                         Button { openAttachment(a) } label: {
-                            Label(a.name, systemImage: "photo").lineLimit(1)
+                            HStack(spacing: 7) {
+                                Image(systemName: "photo").font(.system(size: 11)).foregroundStyle(Palette.muted).frame(width: 12)
+                                Text(a.name).lineLimit(1)
+                                Spacer(minLength: 0)
+                            }
+                            .contentShape(Rectangle())
                         }
                         .buttonStyle(.plain)
                     }
-                    Button("+ Link") { store.sheet = .addLink(work.id) }
-                        .buttonStyle(.borderless)
-                        .disabled(work.isOffline)
+                    Button { store.sheet = .addLink(work.id) } label: {
+                        HStack(spacing: 7) {
+                            Image(systemName: "plus").font(.system(size: 11, weight: .semibold)).frame(width: 12)
+                            Text("Add link")
+                        }
+                        .foregroundStyle(Palette.muted)
+                    }
+                    .buttonStyle(.plain)
+                    .disabled(work.isOffline)
                 }
                 section("Run on") {
-                    Text(work.isRemote ? (work.node ?? "") : "This Mac").font(.callout)
+                    HStack(spacing: 7) {
+                        Image(systemName: work.isRemote ? "desktopcomputer" : "laptopcomputer")
+                            .font(.system(size: 11)).foregroundStyle(work.isRemote ? Palette.node : Palette.muted).frame(width: 12)
+                        Text(work.isRemote ? (work.node ?? "") : "This Mac")
+                    }
                 }
                 if let e = work.error, !e.isEmpty {
-                    Text(e).font(.caption).foregroundStyle(.red).textSelection(.enabled)
+                    Text(e).font(.system(size: 12)).foregroundStyle(Palette.danger).textSelection(.enabled)
                 }
             }
-            .padding(Theme.large)
+            .padding(.horizontal, 14)
+            .padding(.top, 8)
+            .padding(.bottom, 16)
             .frame(maxWidth: .infinity, alignment: .leading)
         }
-        .background(.background.secondary)
+        .scrollIndicators(.never)
+        .padding(.top, Theme.topBar - 8)
+        .background(Palette.canvas)
+        .overlay(alignment: .leading) { Rectangle().fill(Palette.border).frame(width: 1) }
     }
 
     private var none: some View {
-        Text("None yet").font(Theme.meta).foregroundStyle(.tertiary)
+        Text("None yet").font(.system(size: 13)).foregroundStyle(Palette.faint)
     }
 
+    /// A titled group: its label, then its rows on one card.
     private func section(_ title: String, @ViewBuilder _ content: () -> some View) -> some View {
-        VStack(alignment: .leading, spacing: 6) {
-            Text(title.uppercased()).font(Theme.sectionTitle).foregroundStyle(.secondary)
-            content()
+        VStack(alignment: .leading, spacing: 7) {
+            SectionLabel(text: title).padding(.leading, 4)
+            VStack(alignment: .leading, spacing: 9) {
+                content()
+            }
+            .font(.system(size: 13))
+            .foregroundStyle(Palette.text)
+            .padding(12)
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .surface(Palette.card, radius: 12)
         }
     }
 
@@ -160,11 +206,11 @@ struct DetailsPanel: View {
 
     static func glyphColor(_ p: PR) -> Color {
         switch glyph(p) {
-        case "◆": return .purple
-        case "✕", "◌", "·": return .gray
-        case "✓": return .green
-        case "✗": return .red
-        default: return .orange
+        case "◆": return Palette.merged
+        case "✕", "◌", "·": return Palette.faint
+        case "✓": return Palette.success
+        case "✗": return Palette.danger
+        default: return Palette.warning
         }
     }
 

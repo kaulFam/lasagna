@@ -18,6 +18,7 @@ struct ChatItemView: View {
     }
 }
 
+/// What the user said: a soft bubble on the right.
 struct UserBubble: View {
     @Environment(AppStore.self) private var store
     let item: ChatItem
@@ -25,38 +26,44 @@ struct UserBubble: View {
 
     var body: some View {
         HStack {
-            Spacer(minLength: 80)
+            Spacer(minLength: 120)
             VStack(alignment: .trailing, spacing: 6) {
                 if let n = item.images, n > 0 {
-                    HStack(spacing: 4) {
+                    HStack(spacing: 6) {
                         ForEach(0..<n, id: \.self) { _ in
-                            RoundedRectangle(cornerRadius: 4)
-                                .fill(.quaternary)
-                                .frame(width: 44, height: 34)
-                                .overlay(Image(systemName: "photo").foregroundStyle(.secondary))
+                            RoundedRectangle(cornerRadius: 8, style: .continuous)
+                                .fill(Palette.raised)
+                                .frame(width: 64, height: 48)
+                                .overlay(Image(systemName: "photo").foregroundStyle(Palette.muted))
+                                .overlay(RoundedRectangle(cornerRadius: 8, style: .continuous).strokeBorder(Palette.border))
                         }
                     }
                 }
                 if let t = item.text, !t.isEmpty {
                     Text(t)
+                        .font(Theme.body)
+                        .foregroundStyle(Palette.text)
+                        .lineSpacing(3)
                         .textSelection(.enabled)
-                        .padding(.horizontal, 12)
-                        .padding(.vertical, 8)
-                        .background(Color.accentColor.opacity(0.15), in: RoundedRectangle(cornerRadius: 12))
+                        .padding(.horizontal, 14)
+                        .padding(.vertical, 10)
+                        .background(Palette.raised, in: RoundedRectangle(cornerRadius: 16, style: .continuous))
                 }
                 Truncated(item: item)
             }
         }
+        .padding(.top, 6)
     }
 }
 
+/// The agent's reply, as markdown on the canvas.
 struct AssistantMessage: View {
     let item: ChatItem
 
     var body: some View {
         VStack(alignment: .leading, spacing: 4) {
             Markdown(item.markdown ?? "")
-                .markdownTheme(.gitHub.text { BackgroundColor(nil) })
+                .markdownTheme(.lasagna)
                 .textSelection(.enabled)
             Truncated(item: item)
         }
@@ -64,11 +71,12 @@ struct AssistantMessage: View {
     }
 }
 
-/// A group of tool calls: one line, "Worked for 2m 14s ›", that opens to a
-/// line per call.
+/// A group of tool calls: one quiet line, "Worked for 2m 14s ›", over a
+/// hairline, that opens to a line per call.
 struct ToolGroup: View {
     let item: ChatItem
     @State private var open = false
+    @State private var hovering = false
 
     static func took(_ ms: Int64?) -> String {
         let s = Int((ms ?? 0) / 1000)
@@ -80,37 +88,53 @@ struct ToolGroup: View {
     var body: some View {
         let calls = item.calls ?? []
         let running = calls.contains { $0.running == true }
-        VStack(alignment: .leading, spacing: 4) {
+        VStack(alignment: .leading, spacing: 0) {
             Button {
-                open.toggle()
+                withAnimation(.easeOut(duration: 0.15)) { open.toggle() }
             } label: {
                 HStack(spacing: 6) {
-                    if running { ProgressView().controlSize(.mini) }
-                    Text(running ? "Working… \(calls.count) call\(calls.count == 1 ? "" : "s")"
-                        : "Worked for \(Self.took(item.tookMs))")
-                    Image(systemName: open ? "chevron.down" : "chevron.right").font(.caption2)
+                    if running {
+                        ProgressView().controlSize(.mini).scaleEffect(0.8)
+                        Text("Working · \(calls.count) \(calls.count == 1 ? "step" : "steps")")
+                    } else {
+                        Text("Worked for \(Self.took(item.tookMs))")
+                    }
+                    Image(systemName: "chevron.right")
+                        .font(.system(size: 9, weight: .semibold))
+                        .rotationEffect(.degrees(open ? 90 : 0))
+                    Spacer()
                 }
-                .foregroundStyle(.secondary)
+                .font(.system(size: 13))
+                .foregroundStyle(hovering ? Palette.text2 : Palette.muted)
+                .padding(.bottom, 8)
+                .contentShape(Rectangle())
             }
             .buttonStyle(.plain)
+            .onHover { hovering = $0 }
             if open {
-                ForEach(Array(calls.enumerated()), id: \.offset) { _, c in
-                    HStack(alignment: .firstTextBaseline, spacing: 6) {
-                        Image(systemName: c.running == true ? "circle.dotted" : c.ok ? "checkmark" : "xmark")
-                            .foregroundStyle(c.running == true ? Color.secondary : c.ok ? Color.green : Color.red)
-                            .font(.caption)
-                        Text(c.tool).font(.caption.weight(.semibold))
-                        Text(c.summary)
-                            .font(.system(.caption, design: .monospaced))
-                            .lineLimit(1)
-                            .truncationMode(.middle)
-                            .foregroundStyle(.secondary)
-                            .textSelection(.enabled)
+                VStack(alignment: .leading, spacing: 6) {
+                    ForEach(Array(calls.enumerated()), id: \.offset) { _, c in
+                        HStack(alignment: .firstTextBaseline, spacing: 8) {
+                            Image(systemName: c.running == true ? "circle.dotted" : c.ok ? "checkmark" : "xmark")
+                                .font(.system(size: 10, weight: .bold))
+                                .foregroundStyle(c.running == true ? Palette.muted : c.ok ? Palette.success : Palette.danger)
+                                .frame(width: 12)
+                            Text(c.tool)
+                                .font(.system(size: 12, weight: .medium))
+                                .foregroundStyle(Palette.text2)
+                            Text(c.summary)
+                                .font(Theme.mono)
+                                .lineLimit(1)
+                                .truncationMode(.middle)
+                                .foregroundStyle(Palette.muted)
+                                .textSelection(.enabled)
+                        }
                     }
-                    .padding(.leading, 12)
+                    Truncated(item: item)
                 }
-                Truncated(item: item)
+                .padding(.bottom, 10)
             }
+            Rectangle().fill(Palette.border).frame(height: 1)
         }
     }
 }
@@ -119,17 +143,21 @@ struct QuestionItem: View {
     let item: ChatItem
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 4) {
-            Label(item.prompt ?? "", systemImage: "questionmark.bubble")
-            Text((item.options ?? []).joined(separator: " · "))
-                .font(.caption)
-                .foregroundStyle(.secondary)
+        VStack(alignment: .leading, spacing: 6) {
+            HStack(spacing: 6) {
+                Image(systemName: "questionmark.circle").foregroundStyle(Palette.warning)
+                Text(item.prompt ?? "").font(.system(size: 14, weight: .medium)).foregroundStyle(Palette.text)
+            }
+            Text((item.options ?? []).joined(separator: "  ·  "))
+                .font(.system(size: 12))
+                .foregroundStyle(Palette.muted)
             Text(item.answered == true ? "Answered" : "Waiting for your answer")
-                .font(.caption2)
-                .foregroundStyle(item.answered == true ? Color.secondary : Color.orange)
+                .font(.system(size: 12, weight: .medium))
+                .foregroundStyle(item.answered == true ? Palette.faint : Palette.warning)
         }
-        .padding(10)
-        .background(.quaternary.opacity(0.5), in: RoundedRectangle(cornerRadius: 8))
+        .padding(14)
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .surface(Palette.card, radius: 12)
     }
 }
 
@@ -137,21 +165,27 @@ struct ApprovalItem: View {
     let item: ChatItem
 
     var body: some View {
-        Label("\(item.tool ?? "") \(item.input ?? "")", systemImage: "hand.raised")
-            .font(.callout)
-            .foregroundStyle(item.pending == true ? Color.orange : Color.secondary)
+        HStack(spacing: 8) {
+            Image(systemName: "checkmark.shield")
+            Text(item.tool ?? "").fontWeight(.medium)
+            Text(item.input ?? "").font(Theme.mono).lineLimit(1).truncationMode(.middle)
+        }
+        .font(.system(size: 13))
+        .foregroundStyle(item.pending == true ? Palette.warning : Palette.muted)
     }
 }
 
+/// A note between turns: "✱ Running scheduled task".
 struct NoteItem: View {
     let item: ChatItem
 
     var body: some View {
-        HStack {
-            VStack { Divider() }
-            Text(item.text ?? "").font(.caption).foregroundStyle(.tertiary)
-            VStack { Divider() }
+        HStack(spacing: 6) {
+            Image(systemName: "asterisk").font(.system(size: 9, weight: .bold))
+            Text(item.text ?? "")
         }
+        .font(.system(size: 12))
+        .foregroundStyle(Palette.faint)
     }
 }
 
@@ -161,8 +195,8 @@ struct Truncated: View {
     var body: some View {
         if item.truncated == true {
             Text("Cut short here; the terminal has the rest.")
-                .font(.caption2)
-                .foregroundStyle(.tertiary)
+                .font(.system(size: 11))
+                .foregroundStyle(Palette.faint)
         }
     }
 }

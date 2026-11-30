@@ -13,45 +13,39 @@ struct HistoryView: View {
     }
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 10) {
+        VStack(alignment: .leading, spacing: 12) {
             HStack {
-                Text("History").font(.title3.weight(.semibold))
+                Text("Completed").font(.system(size: 17, weight: .semibold)).foregroundStyle(Palette.text)
+                if let works { Text("\(works.count)").font(.system(size: 14)).foregroundStyle(Palette.faint) }
                 Spacer()
-                Button("Done") { dismiss() }.keyboardShortcut(.cancelAction)
+                Button("Done") { dismiss() }
+                    .buttonStyle(LasagnaButton())
+                    .keyboardShortcut(.cancelAction)
             }
             if let works {
                 if works.isEmpty {
-                    Text("No completed work yet.").foregroundStyle(.secondary)
-                }
-                List(works) { w in
-                    Button {
-                        if let l = Self.link(w) { store.open(l) }
-                    } label: {
-                        HStack {
-                            VStack(alignment: .leading, spacing: 2) {
-                                Text(w.summary).lineLimit(1)
-                                Text(([w.tickets?.first?.key] + w.allPRs.prefix(3).map { "#\($0.pr.number)" })
-                                    .compactMap { $0 }.joined(separator: " · "))
-                                    .font(.caption).foregroundStyle(.secondary)
-                            }
-                            Spacer()
-                            if let c = w.completed, c > 0 {
-                                Text(Date(timeIntervalSince1970: TimeInterval(c)), style: .date)
-                                    .font(.caption).foregroundStyle(.tertiary)
+                    EmptyNote(symbol: "checkmark.circle", title: "Nothing completed yet",
+                              detail: "Completed works show here with their tickets and PRs.")
+                        .frame(maxWidth: .infinity, maxHeight: .infinity)
+                } else {
+                    ScrollView {
+                        LazyVStack(spacing: 2) {
+                            ForEach(works) { w in
+                                HistoryRow(work: w) { if let l = Self.link(w) { store.open(l) } }
+                                    .disabled(Self.link(w) == nil)
                             }
                         }
                     }
-                    .buttonStyle(.plain)
-                    .disabled(Self.link(w) == nil)
                 }
             } else if let error {
-                Text(error).foregroundStyle(.red)
+                Text(error).foregroundStyle(Palette.danger).font(.system(size: 13))
             } else {
-                ProgressView()
+                ProgressView().frame(maxWidth: .infinity, maxHeight: .infinity)
             }
         }
-        .padding(20)
-        .frame(width: 560, height: 480)
+        .padding(22)
+        .frame(width: 600, height: 520)
+        .background(Palette.card)
         .task {
             do {
                 works = try await store.client.completed().sorted { ($0.completed ?? 0) > ($1.completed ?? 0) }
@@ -59,5 +53,36 @@ struct HistoryView: View {
                 self.error = error.localizedDescription
             }
         }
+    }
+}
+
+struct HistoryRow: View {
+    let work: Work
+    let open: () -> Void
+    @State private var hovering = false
+
+    var body: some View {
+        Button(action: open) {
+            HStack(spacing: 10) {
+                if let r = work.repos?.first { RepoBadge(name: r.name) }
+                VStack(alignment: .leading, spacing: 3) {
+                    Text(work.summary).font(.system(size: 13, weight: .medium)).foregroundStyle(Palette.text).lineLimit(1)
+                    Text(([work.tickets?.first?.key] + work.allPRs.prefix(3).map { "#\($0.pr.number)" })
+                        .compactMap { $0 }.joined(separator: "  ·  "))
+                        .font(.system(size: 12)).foregroundStyle(Palette.muted)
+                }
+                Spacer()
+                if let c = work.completed, c > 0 {
+                    Text(Date(timeIntervalSince1970: TimeInterval(c)), style: .date)
+                        .font(.system(size: 12)).foregroundStyle(Palette.faint)
+                }
+            }
+            .padding(.horizontal, 10)
+            .padding(.vertical, 9)
+            .background(hovering ? Palette.hover : .clear, in: RoundedRectangle(cornerRadius: 10, style: .continuous))
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .onHover { hovering = $0 }
     }
 }

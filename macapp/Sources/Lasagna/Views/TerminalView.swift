@@ -40,23 +40,37 @@ struct TerminalPane: View {
     var body: some View {
         ZStack(alignment: .top) {
             if work.isOffline {
-                ContentUnavailableView("\(work.node ?? "That machine") is offline", systemImage: "wifi.slash")
+                EmptyNote(symbol: "wifi.slash", title: "\(work.node ?? "That machine") is offline",
+                          detail: "Its terminal comes back when it reconnects.")
+                    .frame(maxWidth: .infinity, maxHeight: .infinity)
             } else {
                 TerminalRepresentable(client: store.client, workID: work.id, ended: $ended)
                     .id(work.id)
+                    .padding(10)
             }
             if let ended {
                 Text(ended)
-                    .font(.caption)
-                    .padding(6)
-                    .background(.regularMaterial, in: Capsule())
-                    .padding(8)
+                    .font(.system(size: 12))
+                    .foregroundStyle(Palette.text2)
+                    .padding(.horizontal, 10)
+                    .frame(height: 26)
+                    .surface(Palette.raised, radius: 13)
+                    .padding(10)
             }
         }
+        .surface(Palette.card, radius: 14)
     }
 }
 
 struct TerminalRepresentable: NSViewRepresentable {
+    /// The terminal sits on the same card as the rest of the app.
+    static let background = NSColor(name: nil) { a in
+        a.bestMatch(from: [.darkAqua, .aqua]) == .darkAqua ? NSColor(hex: 0x111113) : NSColor(hex: 0xffffff)
+    }
+    static let foreground = NSColor(name: nil) { a in
+        a.bestMatch(from: [.darkAqua, .aqua]) == .darkAqua ? NSColor(hex: 0xe4e4e7) : NSColor(hex: 0x18181b)
+    }
+
     let client: DaemonClient
     let workID: String
     @Binding var ended: String?
@@ -72,8 +86,8 @@ struct TerminalRepresentable: NSViewRepresentable {
         view.terminalDelegate = context.coordinator
         view.font = NSFont.monospacedSystemFont(ofSize: 12, weight: .regular)
         // The window's own colours, so it reads in light and dark mode.
-        view.nativeBackgroundColor = .textBackgroundColor
-        view.nativeForegroundColor = .textColor
+        view.nativeBackgroundColor = Self.background
+        view.nativeForegroundColor = Self.foreground
         context.coordinator.attach(view)
         return view
     }

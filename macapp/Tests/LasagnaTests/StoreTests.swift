@@ -114,7 +114,7 @@ final class ViewHelperTests: XCTestCase {
         XCTAssertEqual(WorkRow.age(w, last: Date(timeIntervalSince1970: 5000), now: Date(timeIntervalSince1970: 5300)), "5m")
         var remote = w
         remote.node = "mini"
-        XCTAssertEqual(WorkRow.secondLine(remote), "⇢ mini")
+        XCTAssertEqual(WorkRow.secondLine(remote), "on mini")
     }
 
     func testStatusPill() {

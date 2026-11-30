@@ -6,19 +6,30 @@ struct ApprovalCard: View {
     let approval: Approval
 
     var body: some View {
-        HStack(alignment: .top, spacing: 10) {
-            Image(systemName: "checkmark.shield").foregroundStyle(.orange)
-            VStack(alignment: .leading, spacing: 2) {
-                Text(approval.kind == "pr_create" ? "Open a pull request" : "Create a ticket").font(.headline)
-                Text(approval.summary).textSelection(.enabled)
+        VStack(alignment: .leading, spacing: 10) {
+            Text("APPROVAL NEEDED")
+                .font(.system(size: 11, weight: .semibold))
+                .kerning(0.6)
+                .foregroundStyle(Palette.warning)
+            Text(approval.kind == "pr_create" ? "Open a pull request" : "Create a ticket")
+                .font(.system(size: 15, weight: .semibold))
+                .foregroundStyle(Palette.text)
+            Text(approval.summary)
+                .font(.system(size: 13))
+                .foregroundStyle(Palette.text2)
+                .textSelection(.enabled)
+            HStack(spacing: 8) {
+                Button("Approve") { store.decide(approval, approve: true) }
+                    .buttonStyle(LasagnaButton(kind: .primary))
+                Button("Decline") { store.decide(approval, approve: false) }
+                    .buttonStyle(LasagnaButton(kind: .danger))
             }
-            Spacer()
-            Button("Decline") { store.decide(approval, approve: false) }
-            Button("Approve") { store.decide(approval, approve: true) }
-                .buttonStyle(.borderedProminent)
         }
-        .card()
-        .padding(.horizontal, Theme.medium)
-        .padding(.top, Theme.small)
+        .padding(16)
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .surface(Palette.card, radius: 16)
+        .overlay(alignment: .leading) {
+            RoundedRectangle(cornerRadius: 2).fill(Palette.warning).frame(width: 3).padding(.vertical, 16)
+        }
     }
 }

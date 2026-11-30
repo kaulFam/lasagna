@@ -29,61 +29,83 @@ struct NewWorkSheet: View {
 
     var body: some View {
         let keys = Self.keys(summary)
-        VStack(alignment: .leading, spacing: 12) {
-            Text("New work").font(.title3.weight(.semibold))
-            TextField("What's the work? Ticket keys are linked.", text: $summary, axis: .vertical)
-                .lineLimit(3...8)
-                .textFieldStyle(.roundedBorder)
-                .focused($summaryFocused)
-                .onKeyPress(characters: ["v"], phases: .down) { press in
-                    guard press.modifiers.contains(.command), let img = Composer.pastedImage() else { return .ignored }
-                    images.append(img)
-                    return .handled
+        VStack(alignment: .leading, spacing: 16) {
+            HStack(spacing: 8) {
+                LasagnaMark()
+                Text("New work").font(.system(size: 17, weight: .semibold)).foregroundStyle(Palette.text)
+            }
+            VStack(alignment: .leading, spacing: 8) {
+                TextField("", text: $summary, prompt: Text("What's the work? Ticket keys like B2B-123 are linked.").foregroundStyle(Palette.faint), axis: .vertical)
+                    .lineLimit(3...8)
+                    .lasagnaField()
+                    .focused($summaryFocused)
+                    .onKeyPress(characters: ["v"], phases: .down) { press in
+                        guard press.modifiers.contains(.command), let img = Composer.pastedImage() else { return .ignored }
+                        images.append(img)
+                        return .handled
+                    }
+                if !keys.isEmpty {
+                    HStack(spacing: 6) {
+                        Text("Links").font(.system(size: 12)).foregroundStyle(Palette.muted)
+                        ForEach(keys, id: \.self) { k in
+                            Label(k, systemImage: "ticket")
+                                .font(.system(size: 12, weight: .medium))
+                                .foregroundStyle(Palette.text2)
+                                .padding(.horizontal, 8).frame(height: 22)
+                                .background(Palette.raised, in: Capsule())
+                        }
+                    }
+                } else {
+                    TextField("", text: $space, prompt: Text("Jira space for a new ticket (optional)").foregroundStyle(Palette.faint))
+                        .lasagnaField()
                 }
-            if !keys.isEmpty {
-                HStack {
-                    Text("Links").foregroundStyle(.secondary)
-                    ForEach(keys, id: \.self) { k in
-                        Text(k).font(.caption.weight(.semibold)).padding(.horizontal, 6).padding(.vertical, 2)
-                            .background(.quaternary, in: Capsule())
+            }
+            if !store.nodes.isEmpty {
+                VStack(alignment: .leading, spacing: 6) {
+                    SectionLabel(text: "Run on")
+                    HStack(spacing: 6) {
+                        Chip(title: "This Mac", symbol: "laptopcomputer", on: node.isEmpty) { node = "" }
+                        ForEach(store.nodes) { n in
+                            Chip(title: n.connected ? n.name : "\(n.name) (offline)", symbol: "desktopcomputer",
+                                 on: node == n.name) { node = n.name }
+                                .disabled(!n.connected)
+                        }
                     }
                 }
-            } else {
-                TextField("Jira space for a new ticket (optional)", text: $space)
-                    .textFieldStyle(.roundedBorder)
             }
-            Picker("Run on", selection: $node) {
-                Text("This Mac").tag("")
-                ForEach(store.nodes) { n in
-                    Text(n.connected ? n.name : "\(n.name) (offline)")
-                        .tag(n.name)
-                        .selectionDisabled(!n.connected)
+            HStack(spacing: 8) {
+                Image(systemName: "photo.on.rectangle.angled").foregroundStyle(Palette.muted)
+                Text(images.isEmpty ? "Paste or drop screenshots" : "\(images.count) image\(images.count == 1 ? "" : "s") attached")
+                    .foregroundStyle(images.isEmpty ? Palette.muted : Palette.text2)
+                if !images.isEmpty {
+                    Button("Clear") { images = [] }.buttonStyle(.plain).foregroundStyle(Palette.primary)
                 }
             }
-            HStack {
-                Text(images.isEmpty ? "Paste or drop screenshots here" : "\(images.count) image\(images.count == 1 ? "" : "s")")
-                    .foregroundStyle(.secondary)
-                if !images.isEmpty { Button("Clear") { images = [] }.buttonStyle(.borderless) }
-            }
-            .frame(maxWidth: .infinity, minHeight: 44)
-            .background(RoundedRectangle(cornerRadius: 8).strokeBorder(style: StrokeStyle(lineWidth: 1, dash: [4])).foregroundStyle(.tertiary))
+            .font(.system(size: 13))
+            .frame(maxWidth: .infinity, minHeight: 52)
+            .background(RoundedRectangle(cornerRadius: 12, style: .continuous)
+                .strokeBorder(style: StrokeStyle(lineWidth: 1, dash: [4, 3])).foregroundStyle(Palette.input))
             .dropDestination(for: URL.self) { urls, _ in
                 for u in urls {
                     if let d = try? Data(contentsOf: u) { images.append((u.lastPathComponent, d)) }
                 }
                 return true
             }
-            if let error { Text(error).foregroundStyle(.red).font(.callout) }
-            HStack {
+            if let error { Text(error).foregroundStyle(Palette.danger).font(.system(size: 12)) }
+            HStack(spacing: 8) {
                 Spacer()
-                Button("Cancel") { dismiss() }.keyboardShortcut(.cancelAction)
-                Button("Create") { create() }
+                Button("Cancel") { dismiss() }
+                    .buttonStyle(LasagnaButton())
+                    .keyboardShortcut(.cancelAction)
+                Button(busy ? "Creating…" : "Create") { create() }
+                    .buttonStyle(LasagnaButton(kind: .primary))
                     .keyboardShortcut(.defaultAction)
                     .disabled(busy || summary.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
             }
         }
-        .padding(20)
-        .frame(width: 480)
+        .padding(22)
+        .frame(width: 520)
+        .background(Palette.card)
         .onAppear {
             space = store.client.config.lastJiraSpace
             summaryFocused = true
@@ -117,22 +139,62 @@ struct AddLinkSheet: View {
     @State private var title = ""
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 12) {
-            Text("Add a link").font(.title3.weight(.semibold))
-            TextField("https://…", text: $url).textFieldStyle(.roundedBorder)
-            TextField("Title (optional)", text: $title).textFieldStyle(.roundedBorder)
-            HStack {
+        VStack(alignment: .leading, spacing: 14) {
+            Text("Add a link").font(.system(size: 17, weight: .semibold)).foregroundStyle(Palette.text)
+            TextField("", text: $url, prompt: Text("https://…").foregroundStyle(Palette.faint)).lasagnaField()
+            TextField("", text: $title, prompt: Text("Title (optional)").foregroundStyle(Palette.faint)).lasagnaField()
+            HStack(spacing: 8) {
                 Spacer()
-                Button("Cancel") { dismiss() }.keyboardShortcut(.cancelAction)
+                Button("Cancel") { dismiss() }
+                    .buttonStyle(LasagnaButton())
+                    .keyboardShortcut(.cancelAction)
                 Button("Add") {
                     store.addLink(workID, url: url.trimmingCharacters(in: .whitespaces), title: title)
                     dismiss()
                 }
+                .buttonStyle(LasagnaButton(kind: .primary))
                 .keyboardShortcut(.defaultAction)
                 .disabled(URL(string: url.trimmingCharacters(in: .whitespaces))?.scheme == nil)
             }
         }
-        .padding(20)
-        .frame(width: 420)
+        .padding(22)
+        .frame(width: 440)
+        .background(Palette.card)
+    }
+}
+
+/// A choice in a row of choices: "This Mac", "mini".
+struct Chip: View {
+    let title: String
+    var symbol: String?
+    let on: Bool
+    let action: () -> Void
+
+    var body: some View {
+        Button(action: action) {
+            HStack(spacing: 6) {
+                if let symbol { Image(systemName: symbol).font(.system(size: 11)) }
+                Text(title)
+            }
+            .font(.system(size: 13, weight: .medium))
+            .foregroundStyle(on ? Palette.text : Palette.muted)
+            .padding(.horizontal, 12)
+            .frame(height: 30)
+            .background(on ? Palette.raised : .clear, in: RoundedRectangle(cornerRadius: 9, style: .continuous))
+            .overlay(RoundedRectangle(cornerRadius: 9, style: .continuous).strokeBorder(on ? Palette.input : Palette.border))
+        }
+        .buttonStyle(.plain)
+    }
+}
+
+extension View {
+    /// A text field in the app's style: plain, padded, on a hairline card.
+    func lasagnaField() -> some View {
+        textFieldStyle(.plain)
+            .font(.system(size: 14))
+            .foregroundStyle(Palette.text)
+            .padding(.horizontal, 12)
+            .padding(.vertical, 9)
+            .surface(Palette.canvas, radius: 10, stroke: Palette.input)
     }
 }

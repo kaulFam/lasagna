@@ -148,7 +148,11 @@ final class AppStore {
     var updating = false
 
     let settings = AppSettings()
-    @ObservationIgnored private(set) var client = DaemonClient()
+    @ObservationIgnored private(set) var client: DaemonClient
+
+    init(client: DaemonClient = DaemonClient()) {
+        self.client = client
+    }
     @ObservationIgnored private var events: EventStream?
     @ObservationIgnored private var notifier: Notifier?
     @ObservationIgnored private var hotKey: HotKey?

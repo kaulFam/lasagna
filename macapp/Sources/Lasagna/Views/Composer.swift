@@ -23,25 +23,26 @@ struct Composer: View {
         if work.isOffline { return "\(work.node ?? "That machine") is offline" }
         if work.status == Status.ended { return "The agent ended. Resume it from the ⋯ menu." }
         if work.status == Status.queued { return "Queued: start it from the TUI's rail" }
-        return "Message the agent"
+        return "Ask anything. Paste or drop a screenshot to attach it."
     }
 
     var body: some View {
-        HStack(alignment: .bottom, spacing: 8) {
+        VStack(alignment: .leading, spacing: 10) {
             ZStack(alignment: .topLeading) {
                 if text.isEmpty {
                     Text(placeholder)
-                        .foregroundStyle(.tertiary)
-                        .padding(.horizontal, 5)
-                        .padding(.vertical, 8)
+                        .font(Theme.body)
+                        .foregroundStyle(Palette.faint)
+                        .padding(.leading, 5)
+                        .padding(.top, 1)
                         .allowsHitTesting(false)
                 }
                 TextEditor(text: $text)
-                    .font(.body)
+                    .font(Theme.body)
+                    .foregroundStyle(Palette.text)
                     .scrollContentBackground(.hidden)
-                    .frame(minHeight: 22, maxHeight: 160)
+                    .frame(minHeight: 40, maxHeight: 180)
                     .fixedSize(horizontal: false, vertical: true)
-                    .padding(.vertical, 6)
                     .focused($focused)
                     .disabled(disabled)
                     .onKeyPress(.return, phases: .down) { press in
@@ -59,24 +60,47 @@ struct Composer: View {
                         return .handled
                     }
             }
-            .padding(.horizontal, 8)
-            .background(.background, in: RoundedRectangle(cornerRadius: Theme.corner))
-            .overlay(RoundedRectangle(cornerRadius: Theme.corner).strokeBorder(focused ? Color.accentColor.opacity(0.6) : Color.secondary.opacity(0.25)))
-            .dropDestination(for: URL.self) { urls, _ in
-                let files = urls.compactMap { u -> (String, Data)? in
-                    guard let d = try? Data(contentsOf: u) else { return nil }
-                    return (u.lastPathComponent, d)
+            HStack(spacing: 8) {
+                IconButton(symbol: "paperclip", help: "Attach an image (or paste or drop one)") { pickFiles() }
+                    .disabled(disabled)
+                if uploading {
+                    ProgressView().controlSize(.small)
+                    Text("Attaching…").font(Theme.meta).foregroundStyle(Palette.muted)
                 }
-                upload(files)
-                return !files.isEmpty
-            }
-            if uploading { ProgressView().controlSize(.small).padding(.bottom, 8) }
-            Button("Send", action: submit)
+                Spacer()
+                HStack(spacing: 5) {
+                    Circle().fill(agentColor).frame(width: 6, height: 6)
+                    Text(agentLine)
+                }
+                .font(.system(size: 12))
+                .foregroundStyle(Palette.muted)
+                Button(action: submit) {
+                    Image(systemName: "arrow.up")
+                        .font(.system(size: 13, weight: .bold))
+                        .foregroundStyle(canSend ? Palette.canvas : Palette.faint)
+                        .frame(width: 30, height: 30)
+                        .background(canSend ? Palette.text : Palette.raised, in: Circle())
+                }
+                .buttonStyle(.plain)
                 .keyboardShortcut(.return, modifiers: .command)
-                .disabled(disabled || text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
-                .padding(.bottom, 6)
+                .disabled(!canSend)
+                .help("Send (Return)")
+            }
         }
-        .padding(Theme.medium)
+        .padding(.horizontal, 14)
+        .padding(.top, 14)
+        .padding(.bottom, 10)
+        .surface(Palette.card, radius: 18, stroke: focused ? Palette.input : Palette.border)
+        .shadow(color: .black.opacity(0.06), radius: 1, y: 1)
+        .opacity(disabled ? 0.7 : 1)
+        .dropDestination(for: URL.self) { urls, _ in
+            let files = urls.compactMap { u -> (String, Data)? in
+                guard let d = try? Data(contentsOf: u) else { return nil }
+                return (u.lastPathComponent, d)
+            }
+            upload(files)
+            return !files.isEmpty
+        }
         .onAppear { focused = true }
         .confirmationDialog("Interrupt the agent?", isPresented: $askInterrupt) {
             Button("Interrupt") {
@@ -86,6 +110,40 @@ struct Composer: View {
         } message: {
             Text("Esc stops what the agent is doing, as Esc does in the terminal.")
         }
+    }
+
+    private var canSend: Bool {
+        !disabled && !text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+    }
+
+    /// What the agent is doing, beside the send button.
+    private var agentLine: String {
+        if work.isOffline { return "Offline" }
+        switch work.status {
+        case Status.working, Status.starting: return "Claude is working"
+        case Status.needsInput: return "Claude is waiting on you"
+        case Status.ended: return "Agent ended"
+        case Status.queued: return "Queued"
+        default: return "Claude is ready"
+        }
+    }
+
+    private var agentColor: Color {
+        if work.isOffline || work.status == Status.ended { return Palette.faint }
+        switch work.status {
+        case Status.working, Status.starting: return Palette.primary
+        case Status.needsInput: return Palette.warning
+        default: return Palette.success
+        }
+    }
+
+    /// Choose images to attach, as pasting or dropping would.
+    private func pickFiles() {
+        let panel = NSOpenPanel()
+        panel.allowsMultipleSelection = true
+        panel.allowedContentTypes = [.image, .pdf]
+        guard panel.runModal() == .OK else { return }
+        upload(panel.urls.compactMap { u in (try? Data(contentsOf: u)).map { (u.lastPathComponent, $0) } })
     }
 
     private func submit() {
