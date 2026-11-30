@@ -164,3 +164,35 @@ func TestRelatedWorks(t *testing.T) {
 		t.Fatalf("child pane lacks its handoff or parent:\n%s", plain)
 	}
 }
+
+// Merged and closed PRs read as done and sort last; the ones that need you
+// come first, the header counts them, and the cursor follows the drawn order.
+func TestPRsShowTheirState(t *testing.T) {
+	w := api.Work{ID: "w-1", Summary: "Lock down Parameter Store", Status: api.StatusIdle,
+		Repos: []api.WorkRepo{{Name: "terraform", PRs: []api.PR{
+			{Number: 1, Title: "Deny reads", State: "MERGED", CI: "passing", Review: "APPROVED", URL: "https://github.com/o/terraform/pull/1"},
+			{Number: 2, Title: "Pin the workflows", State: "OPEN", CI: "passing", Review: "REVIEW_REQUIRED", URL: "https://github.com/o/terraform/pull/2"},
+		}}},
+		LinkedPRs: []api.PR{
+			{Repo: "o/appian", Number: 3, Title: "Verify mise", State: "OPEN", CI: "failing", URL: "https://github.com/o/appian/pull/3"},
+			{Repo: "o/web", Number: 4, Title: "Old idea", State: "CLOSED", URL: "https://github.com/o/web/pull/4"},
+		}}
+	var m tea.Model = Model{id: "w-1", width: 60}
+	m, _ = m.Update(eventMsg(api.Event{Type: "snapshot", Works: []api.Work{w}}))
+	view := ansi.Strip(m.View())
+	if !strings.Contains(view, "PRs  2 open · 1 merged · 1 closed") {
+		t.Fatalf("no counts in the header:\n%s", view)
+	}
+	failing, open := strings.Index(view, "appian #3"), strings.Index(view, "terraform #2")
+	merged, closed := strings.Index(view, "merged terraform #1"), strings.Index(view, "closed web #4")
+	if failing < 0 || open < failing || merged < open || closed < merged {
+		t.Fatalf("PRs not ordered failing, open, merged, closed:\n%s", view)
+	}
+	if strings.Contains(view, "terraform #1 · approved") {
+		t.Fatalf("a merged PR still shows its review:\n%s", view)
+	}
+	ls := links(w)
+	if ls[0].url != "https://github.com/o/appian/pull/3" || !ls[0].linkedPR || ls[2].url != "https://github.com/o/terraform/pull/1" {
+		t.Fatalf("links not in drawn order: %+v", ls)
+	}
+}
