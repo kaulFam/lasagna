@@ -51,6 +51,11 @@ type model struct {
 	// popup opens a lasagna dialog over the panes; nil means Popup. Tests
 	// replace it.
 	popup func(height int, args ...string)
+	// fit gives this window back to this terminal's size; nil means
+	// fitWindow. Tests replace it.
+	fit func() error
+	// note is a one-line message that clears on the next key.
+	note string
 }
 
 func (m model) pop(height int, args ...string) {
@@ -152,7 +157,18 @@ func (m model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 			}
 		}
 	case tea.KeyMsg:
+		m.note = ""
 		switch msg.String() {
+		case "f":
+			fit := m.fit
+			if fit == nil {
+				fit = fitWindow
+			}
+			if err := fit(); err != nil {
+				m.err = err.Error()
+			} else {
+				m.err, m.note = "", "fitted to this screen"
+			}
 		case "j", "down":
 			if m.cursor < len(m.works)-1 {
 				m.cursor++
@@ -232,7 +248,13 @@ func (m model) show(w api.Work) model {
 			if err != nil {
 				return err
 			}
-			return tmuxHere("switch-client", "-t", "="+session).Run()
+			if err := tmuxHere("switch-client", "-t", "="+session).Run(); err != nil {
+				return err
+			}
+			// Unless a web viewer is fitting it, the window follows this
+			// terminal's size.
+			_ = c.FitWindow(session, false)
+			return nil
 		}
 	}
 	if err := open(w); err != nil {
@@ -298,7 +320,7 @@ func Truncate(s string, n int) string {
 // summaryLines is the most a card shows of a summary.
 const summaryLines = 5
 
-const railHelp = "↵ switch (resumes an ended agent) · n new · e edit · a image · l link · x complete · h history · w web · q leave · lasagna stop ends everything"
+const railHelp = "↵ switch (resumes an ended agent) · n new · e edit · a image · l link · x complete · h history · w web · f fit · q leave · lasagna stop ends everything"
 
 // frame is the rail as drawn: the header, the blocks under it (cards and
 // "more" markers), which work each block is (-1 for a marker), and the help.
@@ -380,9 +402,30 @@ func (m model) cardAt(y int) (int, bool) {
 
 func (m model) errLine(width int) string {
 	if m.err == "" {
+		if m.note != "" {
+			return "\n" + dimStyle.Render(strings.Join(wrapLines(m.note, width), "\n"))
+		}
 		return ""
 	}
 	return "\n" + strings.Join(wrapLines(m.err, width), "\n")
+}
+
+// fitWindow sizes the window this rail is in to the terminal looking at
+// it, taking it back from a web viewer that fitted it to a browser.
+func fitWindow() error {
+	args := []string{"display-message", "-p"}
+	if pane := os.Getenv("TMUX_PANE"); pane != "" {
+		args = append(args, "-t", pane)
+	}
+	out, err := tmuxHere(append(args, "#{session_name}")...).Output()
+	if err != nil {
+		return fmt.Errorf("which window: %w", err)
+	}
+	c, err := client.Local()
+	if err != nil {
+		return err
+	}
+	return c.FitWindow(strings.TrimSpace(string(out)), true)
 }
 
 // visible picks the cards that fit in room lines, always including the one

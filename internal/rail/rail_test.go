@@ -265,3 +265,17 @@ func TestRemoteCard(t *testing.T) {
 		t.Fatalf("message %q", m.err)
 	}
 }
+
+// f fits the window to this terminal and says so until the next key.
+func TestRailFit(t *testing.T) {
+	fits := 0
+	var m tea.Model = model{width: 34, height: 20, fit: func() error { fits++; return nil }}
+	m, _ = m.Update(tea.KeyMsg{Type: tea.KeyRunes, Runes: []rune("f")})
+	if fits != 1 || !strings.Contains(m.View(), "fitted to this screen") {
+		t.Fatalf("fits = %d, view:\n%s", fits, m.View())
+	}
+	m, _ = m.Update(tea.KeyMsg{Type: tea.KeyRunes, Runes: []rune("j")})
+	if strings.Contains(m.View(), "fitted to this screen") {
+		t.Fatal("the note stayed after the next key")
+	}
+}

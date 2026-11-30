@@ -492,3 +492,10 @@ type TermMsg struct {
 type Mirror struct {
 	Session string `json:"session"`
 }
+
+// FitWindow on POST /windows/fit gives a session's window back to the
+// terminal looking at it. Force also takes it from a web viewer fitting it.
+type FitWindow struct {
+	Session string `json:"session"`
+	Force   bool   `json:"force,omitempty"`
+}

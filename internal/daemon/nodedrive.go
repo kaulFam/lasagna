@@ -325,6 +325,7 @@ func (s *Server) remoteScreen(w http.ResponseWriter, r *http.Request) {
 	}
 	defer c.CloseNow()
 	c.SetReadLimit(1 << 20)
+	go keepAlive(ctx, cancel, c)
 
 	go func() {
 		defer cancel()
@@ -358,7 +359,10 @@ func (s *Server) remoteScreen(w http.ResponseWriter, r *http.Request) {
 				_ = c.Close(websocket.StatusNormalClosure, t.Reason)
 				return
 			}
-			if err := c.Write(ctx, websocket.MessageText, t.Frame); err != nil {
+			wctx, done := context.WithTimeout(ctx, writeTimeout)
+			err := c.Write(wctx, websocket.MessageText, t.Frame)
+			done()
+			if err != nil {
 				return
 			}
 		}
@@ -524,7 +528,8 @@ func (t *terms) open(m api.TermMsg) error {
 	if old := t.by[m.Stream]; old != nil {
 		old.cancel()
 	}
-	t.by[m.Stream] = &termStream{v: v, cancel: cancel}
+	st := &termStream{v: v, cancel: cancel}
+	t.by[m.Stream] = st
 	t.mu.Unlock()
 	go func() {
 		send := func(method string, msg api.TermMsg) error {
@@ -536,7 +541,7 @@ func (t *terms) open(m api.TermMsg) error {
 		if errors.Is(err, errPaneGone) {
 			_ = send("term.end", api.TermMsg{Reason: errPaneGone.Error()})
 		}
-		t.close(m.Stream)
+		t.closeStream(m.Stream, st)
 	}()
 	return nil
 }
@@ -551,6 +556,18 @@ func (t *terms) close(id string) {
 		st.cancel()
 		st.v.unfit()
 	}
+}
+
+// closeStream ends st, and forgets it only while it is still the stream
+// under id: a stream opened again under the same id replaces it.
+func (t *terms) closeStream(id string, st *termStream) {
+	t.mu.Lock()
+	if t.by[id] == st {
+		delete(t.by, id)
+	}
+	t.mu.Unlock()
+	st.cancel()
+	st.v.unfit()
 }
 
 // closeAll ends every stream, for a connection that dropped.

@@ -91,6 +91,10 @@ type Server struct {
 	wmu sync.Mutex
 	web webHost
 
+	// fits are the web viewers fitting each session's window, under fmu.
+	fmu  sync.Mutex
+	fits map[string]map[*paneView]struct{}
+
 	// approvals are the requests waiting for the user, by id.
 	amu       sync.Mutex
 	approvals map[string]*pendingApproval

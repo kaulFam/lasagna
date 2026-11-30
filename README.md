@@ -16,7 +16,7 @@ The link holds the daemon's token, so opening it signs the browser in (for 30 da
 
 Without Tailscale the web UI still works on the machine itself, at `http://127.0.0.1:7433`. The first time the daemon serves on the tailnet, macOS may ask whether `lasagna` may accept incoming connections: allow it.
 
-On a wide screen it shows the rail, the agent's terminal and the work pane side by side; on a tablet the rail is a drawer. On a phone it has three tabs: Works (with a count of works that need you), Agent and Details. The Agent tab has the terminal, a box to type a message into, and keys a phone keyboard lacks (Esc, Ctrl-C, arrows, Tab, Enter, 1/2/3, y/n). Fit resizes the agent's window to the phone while it is open there.
+On a wide screen it shows the rail, the agent's terminal and the work pane side by side; on a tablet the rail is a drawer. On a phone it has three tabs: Works (with a count of works that need you), Agent and Details. The Agent tab has the terminal, a box to type a message into, and keys a phone keyboard lacks (Esc, Ctrl-C, arrows, Tab, Enter, 1/2/3, y/n). Fit resizes the agent's window to the phone while it is open there; it goes back to your terminal's size when the last browser fitting it closes (or stops answering), and `f` on the rail takes it back at any time.
 
 ## Second machine
 
@@ -198,6 +198,7 @@ Each work's Claude starts in its own folder, with:
 | Rail | `x` | Complete the work. |
 | Rail | `h` | Completed works. |
 | Rail | `w` | Use on web: the web UI's link, start or stop it on the tailnet, open it in Chrome, copy it. |
+| Rail | `f` | Fit the window to this terminal, e.g. after the web UI sized it to a browser (the dotted filler round a too-small window goes). |
 | Rail | `U` | Update, when a new version is available. |
 | Rail | `q` | Leave the UI. Works and their agents keep running; `lasagna` brings you back. |
 | Work pane | `j` `k` / arrows | Move between items. |

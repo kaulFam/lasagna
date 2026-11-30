@@ -31,7 +31,9 @@ func TestClaudeStartsWithToolsSettingsAndWorkdir(t *testing.T) {
 	}
 	var args []string
 	for i := 0; i < 100; i++ {
-		if b, err := os.ReadFile(filepath.Join(dir, "claude-args")); err == nil {
+		// The stub may still be writing the file: wait for its last line.
+		if b, err := os.ReadFile(filepath.Join(dir, "claude-args")); err == nil &&
+			strings.HasSuffix(strings.TrimRight(string(b), "\n"), "link_add a doc you read or write for it.") {
 			args = strings.Split(strings.TrimRight(string(b), "\n"), "\n")
 			break
 		}
