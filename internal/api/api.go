@@ -740,3 +740,54 @@ type Command struct {
 	Source      string `json:"source"`
 	Interactive bool   `json:"interactive,omitempty"`
 }
+
+// Machine is one machine Lasagna can run works on, with how busy it is.
+// GET /machines lists this machine first, then each joined one.
+type Machine struct {
+	Name    string `json:"name"`
+	Version string `json:"version,omitempty"`
+	// This is the machine answering the request.
+	This   bool `json:"this,omitempty"`
+	Online bool `json:"online"`
+	// LastSeen is when a joined machine was last connected (Unix seconds).
+	LastSeen int64 `json:"last_seen,omitempty"`
+	// Stats is nil for a machine that is offline or too old to say.
+	Stats *MachineStats `json:"stats,omitempty"`
+}
+
+// MachineStats is GET /machine: how much a machine has and uses, and how
+// many more agents it has room for.
+type MachineStats struct {
+	Name    string  `json:"name"`
+	Version string  `json:"version"`
+	OS      string  `json:"os"`
+	Cores   int     `json:"cores"`
+	Load1   float64 `json:"load1"`
+	Load5   float64 `json:"load5"`
+	// Memory in bytes. Pressure is the OS's own reading where it has one:
+	// normal, warn or critical.
+	MemTotal    uint64 `json:"mem_total"`
+	MemUsed     uint64 `json:"mem_used"`
+	MemPressure string `json:"mem_pressure,omitempty"`
+	// Disk is the volume holding Lasagna's home.
+	DiskFree  uint64   `json:"disk_free"`
+	DiskTotal uint64   `json:"disk_total"`
+	Battery   *Battery `json:"battery,omitempty"`
+	// Works on this machine.
+	Works   int `json:"works"`
+	Working int `json:"working"`
+	Waiting int `json:"waiting"`
+	// The agents' footprint: claude processes and their total memory.
+	Agents   int    `json:"agents"`
+	AgentMem uint64 `json:"agent_mem"`
+	// Room is about how many more agents fit, and RoomReason what limits
+	// it when it is low.
+	Room       int    `json:"room"`
+	RoomReason string `json:"room_reason,omitempty"`
+}
+
+// Battery is a machine's battery, when it has one.
+type Battery struct {
+	OnBattery bool `json:"on_battery"`
+	Percent   int  `json:"percent"`
+}

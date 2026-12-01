@@ -28,6 +28,8 @@ final class SnapshotTests: XCTestCase {
             ("offline", AnyView(RootView().environment(down)), CGSize(width: 1100, height: 700)),
             ("new-work", AnyView(NewWorkSheet().environment(SampleData.store())), CGSize(width: 520, height: 420)),
             ("history-empty", AnyView(HistoryView().environment(SampleData.store())), CGSize(width: 600, height: 520)),
+            ("machines", AnyView(MachinesSheet(live: false).environment(SampleData.store())), CGSize(width: 560, height: 560)),
+            ("new-work-room", AnyView(NewWorkSheet().environment(SampleData.store())), CGSize(width: 520, height: 470)),
             ("slash-menu", AnyView(VStack {
                 Spacer()
                 Composer(work: SampleData.works[1], blocked: false, draft: "/re")

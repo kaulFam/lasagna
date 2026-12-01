@@ -35,6 +35,13 @@ enum SampleData {
              created: Int64(now - 3 * 3600),
              repos: [WorkRepo(name: "web", worktree: "/work/w-cac8/web", branch: "WEB-142-login"),
                      WorkRepo(name: "api", worktree: "/work/w-cac8/api", branch: "WEB-142-login")]),
+        // A work that never edited code: it only tracks PRs in two repos.
+        Work(id: "w-7e10", summary: "Merge the release PRs once they're green", status: Status.idle,
+             created: Int64(now - 4 * 3600),
+             linkedPrs: [PR(repo: "acme/billing-service", number: 822, title: "Release notes", state: "OPEN",
+                            url: "https://github.com/acme/billing-service/pull/822", ci: "passing"),
+                         PR(number: 4710, title: "Release banner", state: "OPEN",
+                            url: "https://github.com/acme/web/pull/4710", ci: "pending")]),
         Work(id: "mini:w-d426", summary: "Nightly cleanup job stopped running", status: Status.idle,
              created: Int64(now - 5 * 3600), node: "mini", offline: true),
     ]
@@ -140,7 +147,21 @@ enum SampleData {
                                            PromptOption(key: "2", label: "A new branch", description: "Stacked on main")],
                                  other: "3", seen: "s2")
 
-    static let nodes = [Node(id: "n1", name: "mini", connected: true, version: "v0.2.0")]
+    static let nodes = [Node(id: "n1", name: "mini", connected: true, version: "v0.3.0"),
+                        Node(id: "n2", name: "studio", connected: false, version: "v0.2.1")]
+
+    static let machines: [Machine] = [
+        Machine(name: "laptop", version: "v0.3.0", this: true, online: true, stats: MachineStats(
+            name: "laptop", version: "v0.3.0", os: "darwin/arm64", cores: 12, load1: 4.2, load5: 3.8,
+            memTotal: 36 << 30, memUsed: 29 << 30, memPressure: "normal", diskFree: 410 << 30, diskTotal: 994 << 30,
+            battery: Battery(onBattery: true, percent: 64), works: 5, working: 2, waiting: 1,
+            agents: 3, agentMem: 3 << 30, room: 2, roomReason: "memory 81% used")),
+        Machine(name: "mini", version: "v0.3.0", online: true, stats: MachineStats(
+            name: "mini", version: "v0.3.0", os: "darwin/arm64", cores: 14, load1: 1.1, load5: 1.4,
+            memTotal: 64 << 30, memUsed: 18 << 30, memPressure: "normal", diskFree: 1500 << 30, diskTotal: 1800 << 30,
+            works: 2, working: 1, waiting: 0, agents: 2, agentMem: 2 << 30, room: 23)),
+        Machine(name: "studio", version: "v0.2.1", online: false, lastSeen: Int64(now - 3 * 3600)),
+    ]
 
     /// A work's commands: Claude's own plus some of the user's, a
     /// project's and a plugin's.
@@ -173,6 +194,7 @@ enum SampleData {
         s.selectedID = selected
         s.connection = .live
         s.nodes = nodes
+        s.machines = machines
         s.completedCount = 12
         s.showTerminal = terminal
         for w in works { s.commands[w.id] = commands }

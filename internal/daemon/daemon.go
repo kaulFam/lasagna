@@ -174,6 +174,8 @@ func (s *Server) routes(guard func(http.HandlerFunc) http.HandlerFunc) http.Hand
 	mux.HandleFunc("POST /nodes/join", s.joinHandler)
 	mux.HandleFunc("GET /nodes/connect", s.connectHandler)
 	mux.HandleFunc("GET /nodes", guard(s.nodesHandler))
+	mux.HandleFunc("GET /machine", guard(s.machineHandler))
+	mux.HandleFunc("GET /machines", guard(s.machinesHandler))
 	mux.HandleFunc("POST /nodes/invite", guard(s.inviteHandler))
 	mux.HandleFunc("DELETE /nodes/{id}", guard(s.removeNodeHandler))
 	mux.HandleFunc("GET /remote", guard(s.remoteHandler))

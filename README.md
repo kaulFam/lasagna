@@ -128,6 +128,7 @@ The same works, with the agent shown as a chat. Lasagna reads Claude's transcrip
 - Right-click a work to pin it to the top (the rail shows pins too), edit its summary, add a link, open its folder or terminal, or complete it.
 - ⌘T flips to the agent's real terminal for anything the chat can't show.
 - Notifications tell you when a work needs you, with Allow and Decline right in the notification. The menu bar and Dock badge count what's waiting, and ⌥⌘L brings Lasagna forward from anywhere.
+- Machines (⇧⌘M, or the machine count at the foot of the sidebar) shows this Mac and every joined one: CPU, memory, disk, battery, works, and roughly how many more agents each has room for. New work shows that room under each Run on choice.
 - ⌘N new work, ⌘E edit, ⌘L link, ⌘⌫ complete, ⌘K search, ⌘1 to ⌘9 jump between works, ⌘, settings.
 
 The app is ad-hoc signed. Installed by `install.sh` it opens straight away; downloaded in a browser, macOS wants you to click **Open Anyway** once in System Settings > Privacy & Security.

@@ -157,6 +157,7 @@ enum SheetKind: Identifiable, Equatable {
     case addLink(String)
     case diff(String)
     case ship(String)
+    case machines
 
     var id: String {
         switch self {
@@ -166,6 +167,7 @@ enum SheetKind: Identifiable, Equatable {
         case .addLink(let id): return "link-" + id
         case .diff(let id): return "diff-" + id
         case .ship(let id): return "ship-" + id
+        case .machines: return "machines"
         }
     }
 }
@@ -180,6 +182,9 @@ final class AppStore {
     /// state.
     var daemonDown = false
     var nodes: [Node] = []
+    /// This machine and the joined ones, with how much room each has.
+    /// Empty until loaded, or from a daemon too old to say.
+    var machines: [Machine] = []
     var completedCount = 0
     var search = ""
     var showTerminal = false
@@ -362,6 +367,18 @@ final class AppStore {
                             settings: settings)
         }
         completedCount = (try? await client.completed().count) ?? completedCount
+    }
+
+    /// Reloads the machines and their room. An older daemon has no
+    /// /machines; the list then stays empty.
+    func refreshMachines() async {
+        if let m = try? await client.machines() { machines = m }
+    }
+
+    /// The room hint for running on a machine: by name, or this Mac for "".
+    func roomHint(node: String) -> RoomHint {
+        let m = node.isEmpty ? machines.first(where: \.isThis) : machines.first { $0.name == node }
+        return RoomHint(m?.stats)
     }
 
     /// Starts the daemon as `lasagna` does, detached, and tries to connect.

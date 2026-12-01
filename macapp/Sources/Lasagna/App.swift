@@ -93,6 +93,8 @@ struct LasagnaCommands: Commands {
             Button("Find") { NotificationCenter.default.post(name: .focusSearch, object: nil) }
                 .keyboardShortcut("k")
             Button("History") { store.sheet = .history }
+            Button("Machines") { store.sheet = .machines }
+                .keyboardShortcut("m", modifiers: [.command, .shift])
         }
         CommandGroup(after: .sidebar) {
             Button(store.showDetails ? "Hide Details" : "Show Details") { store.showDetails.toggle() }
@@ -125,6 +127,7 @@ struct RootView: View {
             case .addLink(let id): AddLinkSheet(workID: id)
             case .diff(let id): DiffSheet(workID: id)
             case .ship(let id): ShipSheet(workID: id)
+            case .machines: MachinesSheet()
             }
         }
     }

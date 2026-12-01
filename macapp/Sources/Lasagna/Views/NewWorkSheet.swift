@@ -63,12 +63,16 @@ struct NewWorkSheet: View {
             if !store.nodes.isEmpty {
                 VStack(alignment: .leading, spacing: 6) {
                     SectionLabel(text: "Run on")
-                    HStack(spacing: 6) {
-                        Chip(title: "This Mac", symbol: "laptopcomputer", on: node.isEmpty) { node = "" }
+                    HStack(alignment: .top, spacing: 6) {
+                        RoomChip(hint: store.roomHint(node: "")) {
+                            Chip(title: "This Mac", symbol: "laptopcomputer", on: node.isEmpty) { node = "" }
+                        }
                         ForEach(store.nodes) { n in
-                            Chip(title: n.connected ? n.name : "\(n.name) (offline)", symbol: "desktopcomputer",
-                                 on: node == n.name) { node = n.name }
-                                .disabled(!n.connected)
+                            RoomChip(hint: n.connected ? store.roomHint(node: n.name) : RoomHint(nil)) {
+                                Chip(title: n.connected ? n.name : "\(n.name) (offline)", symbol: "desktopcomputer",
+                                     on: node == n.name) { node = n.name }
+                                    .disabled(!n.connected)
+                            }
                         }
                     }
                 }
@@ -106,6 +110,7 @@ struct NewWorkSheet: View {
         .padding(22)
         .frame(width: 520)
         .background(Palette.card)
+        .task { await store.refreshMachines() }
         .onAppear {
             space = store.client.config.lastJiraSpace
             summaryFocused = true
@@ -196,5 +201,26 @@ extension View {
             .padding(.horizontal, 12)
             .padding(.vertical, 9)
             .surface(Palette.canvas, radius: 10, stroke: Palette.input)
+    }
+}
+
+/// A Run on choice with its room under it ("room for 3"). A machine with
+/// no room is dimmed but can still be picked.
+struct RoomChip<Content: View>: View {
+    let hint: RoomHint
+    @ViewBuilder let content: () -> Content
+
+    var body: some View {
+        VStack(spacing: 4) {
+            content().opacity(hint.full ? 0.55 : 1)
+            if !hint.text.isEmpty {
+                HStack(spacing: 4) {
+                    Circle().fill(hint.color).frame(width: 5, height: 5)
+                    Text(hint.text)
+                }
+                .font(.system(size: 11))
+                .foregroundStyle(Palette.muted)
+            }
+        }
     }
 }

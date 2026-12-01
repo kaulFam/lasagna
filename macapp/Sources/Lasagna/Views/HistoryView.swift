@@ -64,7 +64,7 @@ struct HistoryRow: View {
     var body: some View {
         Button(action: open) {
             HStack(spacing: 10) {
-                if let r = work.repos?.first { RepoBadge(name: r.name) }
+                if let r = work.repoNames.first { RepoBadge(name: r) }
                 VStack(alignment: .leading, spacing: 3) {
                     Text(work.summary).font(.system(size: 13, weight: .medium)).foregroundStyle(Palette.text).lineLimit(1)
                     Text(([work.tickets?.first?.key] + work.allPRs.prefix(3).map { "#\($0.pr.number)" })

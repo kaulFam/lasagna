@@ -38,6 +38,27 @@ struct Work: Codable, Identifiable, Hashable {
 
     var isPinned: Bool { pinned ?? false }
     var isRemote: Bool { node != nil && node != "" }
+
+    /// The repos to name the work by: its own, or for a work that never
+    /// edited code, the repos of its linked PRs (the PR's repo, else the
+    /// name from its URL), each once.
+    var repoNames: [String] {
+        if let r = repos, !r.isEmpty { return r.map(\.name) }
+        var names: [String] = []
+        for p in linkedPrs ?? [] {
+            if let n = Self.repoName(p), !names.contains(n) { names.append(n) }
+        }
+        return names
+    }
+
+    /// A PR's repo name: the last part of its repo field, else from its URL
+    /// (github.com/owner/name/pull/N).
+    static func repoName(_ p: PR) -> String? {
+        if let r = p.repo, !r.isEmpty { return r.split(separator: "/").last.map(String.init) }
+        guard let u = URL(string: p.url) else { return nil }
+        let parts = u.pathComponents.filter { $0 != "/" }
+        return parts.count >= 2 ? parts[1] : nil
+    }
     var isOffline: Bool { offline ?? false }
     var waitsOnUser: Bool { status == Status.needsInput || !(approvals ?? []).isEmpty }
     var isWorking: Bool { status == Status.working || status == Status.starting }
@@ -357,4 +378,45 @@ extension ChatItem {
         f.formatOptions = [.withInternetDateTime, .withFractionalSeconds]
         return f.date(from: at)
     }
+}
+
+/// A machine Lasagna can run works on (GET /machines).
+struct Machine: Codable, Hashable, Identifiable {
+    var name: String
+    var version: String?
+    var this: Bool?
+    var online: Bool
+    var lastSeen: Int64?
+    var stats: MachineStats?
+
+    var id: String { name }
+    var isThis: Bool { this ?? false }
+}
+
+/// How much a machine has and uses (GET /machine).
+struct MachineStats: Codable, Hashable {
+    var name: String
+    var version: String?
+    var os: String?
+    var cores: Int
+    var load1: Double
+    var load5: Double?
+    var memTotal: UInt64
+    var memUsed: UInt64
+    var memPressure: String?
+    var diskFree: UInt64
+    var diskTotal: UInt64
+    var battery: Battery?
+    var works: Int?
+    var working: Int?
+    var waiting: Int?
+    var agents: Int?
+    var agentMem: UInt64?
+    var room: Int
+    var roomReason: String?
+}
+
+struct Battery: Codable, Hashable {
+    var onBattery: Bool
+    var percent: Int
 }
