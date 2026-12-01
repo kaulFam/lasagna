@@ -74,6 +74,15 @@ enum SampleData {
 
     static let nodes = [Node(id: "n1", name: "mini", connected: true, version: "v0.2.0")]
 
+    /// A work's commands: Claude's own plus some of the user's, a
+    /// project's and a plugin's.
+    static let commands: [SlashCommand] = SlashMenu.builtins + [
+        SlashCommand(name: "release-checklist", description: "Walk through the release checklist", source: "project"),
+        SlashCommand(name: "review-pr", description: "Review a pull request against our conventions", source: "yours"),
+        SlashCommand(name: "kit:triage", description: "Triage an alert from the on-call channel", source: "kit"),
+        SlashCommand(name: "kit:retro", description: "Draft an incident retro", source: "kit"),
+    ]
+
     @MainActor
     static func store(selected: String = "w-324c", prompt: Prompt? = nil, terminal: Bool = false) -> AppStore {
         // Nothing listens there, so nothing reaches a real daemon.
@@ -90,6 +99,7 @@ enum SampleData {
         s.nodes = nodes
         s.completedCount = 12
         s.showTerminal = terminal
+        for w in works { s.commands[w.id] = commands }
         return s
     }
 }

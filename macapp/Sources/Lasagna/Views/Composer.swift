@@ -10,11 +10,21 @@ struct Composer: View {
     let work: Work
     /// A dialog is up: typing would go into it.
     let blocked: Bool
-    @State private var text = ""
+    @State private var text: String
+
+    init(work: Work, blocked: Bool, draft: String = "") {
+        self.work = work
+        self.blocked = blocked
+        _text = State(initialValue: draft)
+    }
     @State private var uploading = false
     @State private var askInterrupt = false
     @AppStorage("interruptConfirmed") private var interruptConfirmed = false
     @FocusState private var focused: Bool
+    /// The "/" menu: the highlighted row, and whether Esc closed it for the
+    /// text as it is now.
+    @State private var menuIndex = 0
+    @State private var menuClosedFor: String?
 
     var disabled: Bool { blocked || work.isOffline || work.status == Status.ended || work.status == Status.queued }
 
@@ -27,6 +37,15 @@ struct Composer: View {
     }
 
     var body: some View {
+        VStack(spacing: 8) {
+            if !menuItems.isEmpty {
+                SlashMenuList(items: menuItems, selected: min(menuIndex, menuItems.count - 1)) { choose($0) }
+            }
+            card
+        }
+    }
+
+    private var card: some View {
         VStack(alignment: .leading, spacing: 10) {
             ZStack(alignment: .topLeading) {
                 if text.isEmpty {
@@ -47,13 +66,37 @@ struct Composer: View {
                     .disabled(disabled)
                     .onKeyPress(.return, phases: .down) { press in
                         if press.modifiers.contains(.shift) || press.modifiers.contains(.option) { return .ignored }
+                        if let c = menuChoice {
+                            choose(c)
+                            return .handled
+                        }
                         submit()
                         return .handled
                     }
+                    .onKeyPress(.tab) {
+                        guard let c = menuChoice else { return .ignored }
+                        choose(c)
+                        return .handled
+                    }
+                    .onKeyPress(.upArrow) {
+                        guard !menuItems.isEmpty else { return .ignored }
+                        menuIndex = (menuIndex - 1 + menuItems.count) % menuItems.count
+                        return .handled
+                    }
+                    .onKeyPress(.downArrow) {
+                        guard !menuItems.isEmpty else { return .ignored }
+                        menuIndex = (menuIndex + 1) % menuItems.count
+                        return .handled
+                    }
                     .onKeyPress(.escape) {
+                        if !menuItems.isEmpty {
+                            menuClosedFor = text
+                            return .handled
+                        }
                         interrupt()
                         return .handled
                     }
+                    .onChange(of: text) { menuIndex = 0 }
                     .onKeyPress(characters: ["v"], phases: .down) { press in
                         guard press.modifiers.contains(.command), let image = Self.pastedImage() else { return .ignored }
                         upload([(image.name, image.data)])
@@ -91,6 +134,7 @@ struct Composer: View {
         .padding(.top, 14)
         .padding(.bottom, 10)
         .surface(Palette.card, radius: 18, stroke: focused ? Palette.input : Palette.border)
+
         .shadow(color: .black.opacity(0.06), radius: 1, y: 1)
         .opacity(disabled ? 0.7 : 1)
         .dropDestination(for: URL.self) { urls, _ in
@@ -101,7 +145,10 @@ struct Composer: View {
             upload(files)
             return !files.isEmpty
         }
-        .onAppear { focused = true }
+        .onAppear {
+            focused = true
+            store.loadCommands(work.id)
+        }
         .confirmationDialog("Interrupt the agent?", isPresented: $askInterrupt) {
             Button("Interrupt") {
                 interruptConfirmed = true
@@ -110,6 +157,27 @@ struct Composer: View {
         } message: {
             Text("Esc stops what the agent is doing, as Esc does in the terminal.")
         }
+    }
+
+    /// The commands the "/" menu shows for what's typed, or none.
+    private var menuItems: [SlashCommand] {
+        guard !disabled, menuClosedFor != text, let q = SlashMenu.query(text) else { return [] }
+        let all = store.commands[work.id] ?? SlashMenu.builtins
+        let found = SlashMenu.matches(q, in: all)
+        // Typed in full already: nothing left to complete.
+        if found.count == 1, found[0].name == q { return [] }
+        return found
+    }
+
+    private var menuChoice: SlashCommand? {
+        let items = menuItems
+        return items.isEmpty ? nil : items[min(menuIndex, items.count - 1)]
+    }
+
+    private func choose(_ c: SlashCommand) {
+        text = SlashMenu.complete(c)
+        menuClosedFor = text
+        focused = true
     }
 
     private var canSend: Bool {
