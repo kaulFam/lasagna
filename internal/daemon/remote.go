@@ -310,6 +310,11 @@ func (s *Server) serveMain(method string, body json.RawMessage, name string) (an
 		return map[string]bool{"pong": true}, nil
 	case "info":
 		return s.nodeInfo(name), nil
+	case "machine.info":
+		// How busy this machine is, for the main's Machines view.
+		st := s.Machine()
+		st.Name = name
+		return st, nil
 	case "works.list":
 		works, err := s.Works()
 		if works == nil {

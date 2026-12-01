@@ -81,7 +81,7 @@ struct Sidebar: View {
                 }
                 .buttonStyle(.plain)
                 Spacer()
-                NodeStatus(nodes: store.nodes)
+                MachinesButton()
                 SettingsLink {
                     Image(systemName: "gearshape")
                         .font(.system(size: 13, weight: .medium))
@@ -165,27 +165,31 @@ struct EmptyNote: View {
     }
 }
 
-/// "mini · 1/1", amber when a machine's login ran out.
-struct NodeStatus: View {
-    let nodes: [Node]
+/// The machines at the sidebar's foot: how many, with a dot coloured by
+/// the one with the least room, amber when a machine's login ran out.
+/// Opens the Machines sheet.
+struct MachinesButton: View {
+    @Environment(AppStore.self) private var store
 
     var body: some View {
-        if !nodes.isEmpty {
-            let on = nodes.filter(\.connected).count
-            let warn = nodes.contains { $0.connected && !($0.logins ?? []).isEmpty }
+        let count = max(store.machines.count, store.nodes.count + 1)
+        let lowest = store.machines.compactMap(\.stats).min { $0.room < $1.room }
+        let warn = store.nodes.contains { $0.connected && !($0.logins ?? []).isEmpty }
+        Button { store.sheet = .machines } label: {
             HStack(spacing: 5) {
                 Circle()
-                    .fill(warn ? Palette.warning : on == nodes.count ? Palette.success : Palette.faint)
+                    .fill(warn ? Palette.warning : RoomHint(lowest).color)
                     .frame(width: 6, height: 6)
-                Text(nodes.count == 1 ? nodes[0].name : "\(on)/\(nodes.count) machines")
+                Text(count == 1 ? "1 machine" : "\(count) machines")
             }
             .font(.system(size: 12))
             .foregroundStyle(Palette.muted)
             .padding(.horizontal, 6)
-            .help(nodes.map { n in
-                "\(n.name): \(n.connected ? "connected" : "offline")" +
-                    (n.logins.map { $0.isEmpty ? "" : " · " + $0.joined(separator: ", ") } ?? "")
-            }.joined(separator: "\n"))
+            .frame(height: 28)
+            .contentShape(Rectangle())
         }
+        .buttonStyle(.plain)
+        .help("Machines (⇧⌘M)" + (warn ? ": a machine's login ran out" : ""))
+        .task { await store.refreshMachines() }
     }
 }

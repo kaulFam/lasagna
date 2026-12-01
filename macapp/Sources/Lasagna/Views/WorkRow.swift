@@ -11,8 +11,8 @@ struct WorkRow: View {
     var body: some View {
         VStack(alignment: .leading, spacing: 4) {
             HStack(spacing: 6) {
-                if let first = work.repos?.first {
-                    RepoBadge(name: first.name)
+                if let first = work.repoNames.first {
+                    RepoBadge(name: first)
                     Text(Self.repoLine(work))
                         .lineLimit(1)
                         .foregroundStyle(Palette.muted)
@@ -39,7 +39,7 @@ struct WorkRow: View {
                 .truncationMode(.tail)
 
             HStack(spacing: 5) {
-                Image(systemName: work.isRemote ? "desktopcomputer" : (work.tickets?.isEmpty == false ? "ticket" : "arrow.triangle.branch"))
+                Image(systemName: Self.secondIcon(work))
                     .font(.system(size: 10, weight: .medium))
                 Text(Self.secondLine(work))
                     .lineLimit(1)
@@ -65,9 +65,9 @@ struct WorkRow: View {
 
     /// The repos line: the first repo's name, and "+1" for more.
     static func repoLine(_ w: Work) -> String {
-        let repos = w.repos ?? []
-        guard let first = repos.first else { return "" }
-        return repos.count > 1 ? "\(first.name) +\(repos.count - 1)" : first.name
+        let names = w.repoNames
+        guard let first = names.first else { return "" }
+        return names.count > 1 ? "\(first) +\(names.count - 1)" : first
     }
 
     /// A repo's two-letter badge: the initials of its name's words, or its
@@ -80,10 +80,18 @@ struct WorkRow: View {
         return String(name.prefix(2)).uppercased()
     }
 
+    static func secondIcon(_ w: Work) -> String {
+        if w.isRemote { return "desktopcomputer" }
+        if w.tickets?.isEmpty == false { return "ticket" }
+        if (w.repos ?? []).isEmpty && !(w.linkedPrs ?? []).isEmpty { return "arrow.triangle.pull" }
+        return "arrow.triangle.branch"
+    }
+
     static func secondLine(_ w: Work) -> String {
         if w.isRemote { return "on \(w.node ?? "")" }
         if let t = w.tickets?.first { return t.key + (t.title.map { " · " + $0 } ?? "") }
         if let b = w.repos?.first?.branch, !b.isEmpty { return b }
+        if let prs = w.linkedPrs, !prs.isEmpty { return prs.prefix(3).map { "#\($0.number)" }.joined(separator: " · ") }
         return w.statusDetail ?? ""
     }
 

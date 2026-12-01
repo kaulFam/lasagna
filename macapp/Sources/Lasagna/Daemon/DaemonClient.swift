@@ -119,6 +119,7 @@ final class DaemonClient: @unchecked Sendable {
     func completed() async throws -> [Work] { try await get("/works", query: [URLQueryItem(name: "status", value: "completed")]) }
     func getWork(_ id: String) async throws -> Work { try await get(work(id)) }
     func nodes() async throws -> [Node] { (try await get("/nodes") as [Node]?) ?? [] }
+    func machines() async throws -> [Machine] { (try await get("/machines") as [Machine]?) ?? [] }
 
     func create(_ req: CreateWork) async throws -> Work { try await call("POST", "/works", req) }
     func start(_ id: String) async throws -> Work { try await call("POST", work(id) + "/start", [String: String]()) }

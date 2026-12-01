@@ -51,8 +51,8 @@ struct WorkHeader: View {
 
     var body: some View {
         HStack(spacing: 8) {
-            if let r = work.repos?.first {
-                RepoBadge(name: r.name)
+            if let r = work.repoNames.first {
+                RepoBadge(name: r)
                 Text(WorkRow.repoLine(work))
                     .foregroundStyle(Palette.muted)
                     .lineLimit(1)
