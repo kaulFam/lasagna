@@ -32,13 +32,19 @@ lasagna setup
 
 Setup finds the repos in the folder, checks Claude, `gh`, tmux and git, makes sure each repo's mise config is trusted and any git-crypt repo is unlocked, works out how to reach Jira, and offers to fix what it can. It writes `~/.lasagna/config.yaml` and doesn't touch your Claude settings.
 
-**4. Launch.** In the terminal:
+**4. Launch.** Pick either, or use both at once; they show the same works.
+
+On a Mac, open **Lasagna** from your Applications folder (`~/Applications`) or Spotlight, or from the terminal:
+
+```sh
+lasagna app
+```
+
+Prefer the terminal? Start the TUI:
 
 ```sh
 lasagna
 ```
-
-Or open the Mac app (from `~/Applications`, Spotlight, or `lasagna app`). Both show the same works, so use whichever you like, or both at once.
 
 **5. Start your first work.** Press `n` (⌘N in the app), say what the work is, press Enter. A Claude starts on it straight away.
 
@@ -181,7 +187,7 @@ Scripts and other agents can drive the same thing from the command line: `lasagn
 
 | To | Run |
 | --- | --- |
-| Update | `lasagna update`, or `U` on the rail when it says there's a new version. Agents keep running, and the Mac app updates too. |
+| Update | `lasagna update`, or `U` on the rail when it says there's a new version. Agents keep running. The Mac app's new version is put in place for its next start, so quit it (⌘Q, as closing the window leaves it in the menu bar) and open it again. |
 | Stop everything | `lasagna stop`. It lists what it will end and asks first. Your works are kept; Enter on one resumes it. |
 | Remove everything | `lasagna uninstall`. It lists what goes, and won't run while a work holds changes that exist nowhere else. |
 
