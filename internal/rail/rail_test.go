@@ -47,7 +47,7 @@ func TestCards(t *testing.T) {
 			t.Fatalf("line is %d cells wide, rail is 34:\n%s", w, ansi.Strip(line))
 		}
 	}
-	for _, want := range []string{"▸ look", "…", "✻ working", "╔", "● done", "┏", "? asks permission: Bash"} {
+	for _, want := range []string{"▸ look", "…", "✻ working", "╔", "● done", "┏", "? approval: Bash"} {
 		if !strings.Contains(plain, want) {
 			t.Fatalf("%q missing from the rail:\n%s", want, plain)
 		}
@@ -317,5 +317,37 @@ func TestPinnedFirst(t *testing.T) {
 	}
 	if card := Card(m.works[0], 40, false, false, ""); !strings.Contains(card, "pinned") {
 		t.Fatalf("card doesn't say pinned:\n%s", card)
+	}
+}
+
+// p pins the work under the cursor, or unpins it, and says which.
+func TestRailPin(t *testing.T) {
+	var got []string
+	pin := func(id string, pinned bool) error { got = append(got, fmt.Sprintf("%s %v", id, pinned)); return nil }
+	var m tea.Model = model{width: 34, height: 20, pin: pin, works: []api.Work{{ID: "w-1", Summary: "Speed up login", Status: api.StatusIdle}}}
+	m, _ = m.Update(tea.KeyMsg{Type: tea.KeyRunes, Runes: []rune("p")})
+	if len(got) != 1 || got[0] != "w-1 true" || !strings.Contains(m.View(), "pinned to the top") {
+		t.Fatalf("pins = %v, view:\n%s", got, m.View())
+	}
+	mm := m.(model)
+	mm.works[0].Pinned = true
+	m, _ = tea.Model(mm).Update(tea.KeyMsg{Type: tea.KeyRunes, Runes: []rune("p")})
+	if len(got) != 2 || got[1] != "w-1 false" {
+		t.Fatalf("pins = %v", got)
+	}
+}
+
+// A waiting work's card says what it wants in the Mac app's words.
+func TestNeedsWords(t *testing.T) {
+	for detail, want := range map[string]string{
+		"asks permission: Bash":              "? approval: Bash",
+		"needs your OK: create ticket in AP": "? approval: create ticket in AP",
+		"has a question for you":             "? asked a question",
+		"asked you something":                "? asked you something",
+		"":                                   "? needs you",
+	} {
+		if got := Label(api.Work{Status: api.StatusNeedsInput, StatusDetail: detail}); got != want {
+			t.Errorf("%q: got %q, want %q", detail, got, want)
+		}
 	}
 }

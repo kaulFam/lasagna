@@ -70,6 +70,83 @@ type Model struct {
 	// popup is a pane opened over the others for one work: q or esc closes
 	// it.
 	popup bool
+	// info is the work's agent model and mode and its changes per repo, as
+	// last read; infoFor is the work it was read for.
+	info    agentInfo
+	infoFor string
+	// readInfo reads them; nil means the daemon's API. Tests replace it.
+	readInfo func(id string) agentInfo
+}
+
+// agentInfo is what the pane shows beside the work's own data: the agent's
+// model and permission mode, and what it changed in each repo.
+type agentInfo struct {
+	state api.AgentState
+	diff  map[string]api.RepoDiff
+}
+
+type infoMsg struct {
+	id   string
+	info agentInfo
+}
+
+// fetchInfo reads the work's agent state and changes off the UI's thread.
+func (m Model) fetchInfo(id string) tea.Cmd {
+	if id == "" {
+		return nil
+	}
+	read := m.readInfo
+	return func() tea.Msg {
+		if read != nil {
+			return infoMsg{id, read(id)}
+		}
+		c, err := client.Local()
+		if err != nil {
+			return nil
+		}
+		var in agentInfo
+		in.state, _ = c.Mode(id)
+		if d, err := c.Diff(id); err == nil {
+			in.diff = map[string]api.RepoDiff{}
+			for _, r := range d.Repos {
+				in.diff[r.Repo] = r
+			}
+		}
+		return infoMsg{id, in}
+	}
+}
+
+// modelName is a model id as people say it: "claude-opus-5-5" is "Opus 5.5".
+func modelName(m string) string {
+	if i := strings.Index(m, "["); i >= 0 {
+		m = m[:i]
+	}
+	parts := strings.Split(m, "-")
+	if len(parts) > 0 && parts[0] == "claude" {
+		parts = parts[1:]
+	}
+	if n := len(parts); n > 0 && len(parts[n-1]) == 8 && strings.Trim(parts[n-1], "0123456789") == "" {
+		parts = parts[:n-1]
+	}
+	if len(parts) == 0 || parts[0] == "" {
+		return m
+	}
+	var ver []string
+	for _, p := range parts[1:] {
+		if p != "" && strings.Trim(p, "0123456789") == "" {
+			ver = append(ver, p)
+		}
+	}
+	name := strings.ToUpper(parts[0][:1]) + parts[0][1:]
+	if len(ver) > 0 {
+		name += " " + strings.Join(ver, ".")
+	}
+	return name
+}
+
+var modeNames = map[string]string{
+	api.ModeDefault: "default mode", api.ModeAcceptEdits: "accept edits", api.ModePlan: "plan mode",
+	api.ModeAuto: "auto mode", api.ModeBypass: "bypass permissions",
 }
 
 // link is something in the pane the cursor can rest on: what `o` opens, or
@@ -249,6 +326,17 @@ func (m Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 	case eventMsg:
 		m.works = rail.Apply(m.works, api.Event(msg))
 		m.err = ""
+		// The model, mode and changes are read again when the work's status
+		// changes, and when the pane first hears of it.
+		ev := api.Event(msg)
+		if w, ok := m.work(); ok && !w.Offline && (ev.Type == "snapshot" || ev.ID == w.ID || (ev.Work != nil && ev.Work.ID == w.ID)) &&
+			(ev.Type != "updated" || m.infoFor != w.ID) {
+			return m, m.fetchInfo(w.ID)
+		}
+	case infoMsg:
+		if w, ok := m.work(); ok && w.ID == msg.id {
+			m.info, m.infoFor = msg.info, msg.id
+		}
 	case errMsg:
 		m.err = string(msg)
 	case tea.MouseMsg:
@@ -531,6 +619,16 @@ func (m Model) render() rendered {
 	b.WriteString(wrap(w.Summary, width) + "\n")
 	// The same colour and words as the work's card in the rail.
 	b.WriteString(rail.StatusLine(w, width) + "\n")
+	if m.infoFor == w.ID && (m.info.state.Model != "" || m.info.state.Mode != "") {
+		var parts []string
+		if m.info.state.Model != "" {
+			parts = append(parts, modelName(m.info.state.Model))
+		}
+		if name, ok := modeNames[m.info.state.Mode]; ok {
+			parts = append(parts, name)
+		}
+		b.WriteString(dimStyle.Render(rail.Truncate(strings.Join(parts, " · "), width)) + "\n")
+	}
 	if w.Handoff != "" {
 		lines := strings.Split(wrap("handoff: "+w.Handoff, width), "\n")
 		if len(lines) > 4 {
@@ -609,6 +707,11 @@ func (m Model) render() rendered {
 	}
 	for _, r := range w.Repos {
 		b.WriteString("  " + r.Name + "\n" + dimStyle.Render("    "+rail.Truncate(r.Branch, width-4)) + "\n")
+		if m.infoFor == w.ID {
+			if line := changesLine(m.info.diff[r.Name]); line != "" {
+				b.WriteString(dimStyle.Render("    "+rail.Truncate(line, width-4)) + "\n")
+			}
+		}
 	}
 
 	rows := prRows(w)
@@ -761,6 +864,22 @@ func Run(args ...string) error {
 	go rail.Follow(p, func(ev api.Event) tea.Msg { return eventMsg(ev) }, func(s string) tea.Msg { return errMsg(s) })
 	_, err = p.Run()
 	return err
+}
+
+// changesLine is a repo's changes in a line: "Changes +71 −2 · 2 uncommitted
+// · 1 unpushed", or "" when there are none.
+func changesLine(d api.RepoDiff) string {
+	if d.Added == 0 && d.Removed == 0 && d.Uncommitted == 0 && d.Unpushed == 0 {
+		return ""
+	}
+	line := fmt.Sprintf("Changes +%d −%d", d.Added, d.Removed)
+	if d.Uncommitted > 0 {
+		line += fmt.Sprintf(" · %d uncommitted", d.Uncommitted)
+	}
+	if d.Unpushed > 0 {
+		line += fmt.Sprintf(" · %d unpushed", d.Unpushed)
+	}
+	return line
 }
 
 // itemLines wraps an item's text to at most two lines of width cells; a
