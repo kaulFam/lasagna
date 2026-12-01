@@ -19,7 +19,7 @@ final class SnapshotTests: XCTestCase {
             ("chat", SampleData.store()),
             ("permission", SampleData.store(prompt: SampleData.permission)),
             ("question", SampleData.store(prompt: SampleData.question)),
-            ("working-remote", SampleData.store(selected: "mini:w-92fa")),
+            ("live-progress", SampleData.store(selected: "mini:w-92fa")),
             ("asking", SampleData.store(selected: "w-1a2b")),
         ]
         let down = SampleData.store()
@@ -35,6 +35,34 @@ final class SnapshotTests: XCTestCase {
             .padding(24)
             .background(Palette.canvas)
             .environment(SampleData.store())), CGSize(width: 760, height: 560)),
+            ("changes-card", AnyView(VStack(alignment: .leading, spacing: 18) {
+                ToolGroup(item: SampleData.chat[7], open: true)
+                ChatItemView(item: SampleData.chat[8], work: SampleData.works[1])
+                ChangesCard(changes: StoreState.turnChanges(SampleData.chat)["c9"] ?? [], work: SampleData.works[1], open: true)
+                Spacer()
+            }
+            .padding(24)
+            .background(Palette.canvas)
+            .environment(SampleData.store())), CGSize(width: 760, height: 560)),
+            ("subagent", AnyView(VStack(alignment: .leading, spacing: 18) {
+                ToolGroup(item: SampleData.liveChat[1])
+                ToolGroup(item: SampleData.liveChat[3])
+                ToolGroup(item: SampleData.liveChat[3], open: true)
+                WorkingLine(since: Date().addingTimeInterval(-568))
+                Spacer()
+            }
+            .padding(24)
+            .background(Palette.canvas)
+            .environment(SampleData.store(selected: "mini:w-92fa"))), CGSize(width: 760, height: 560)),
+            ("composer-chips", AnyView(VStack {
+                Spacer()
+                Composer(work: SampleData.works[1], blocked: false)
+            }
+            .padding(24)
+            .background(Palette.canvas)
+            .environment(SampleData.store())), CGSize(width: 760, height: 220)),
+            ("diff", AnyView(DiffSheet(workID: "w-324c").environment(SampleData.store())), CGSize(width: 1100, height: 720)),
+            ("ship", AnyView(ShipSheet(workID: "w-cac8").environment(SampleData.store())), CGSize(width: 520, height: 560)),
         ]
         for (name, view, size) in sheets {
             for dark in [true, false] {

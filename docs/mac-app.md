@@ -342,12 +342,30 @@ The user runs these on the real machines after release:
 5. Settings → Web shows the URL. Machines lists mini, and invite prints a join command.
 6. The update prompt appears when a newer release exists (test by faking `latest-release.json` in a throwaway HOME).
 
+## v0.3.0: live progress, diffs and actions
+
+Built on PR A and PR B, with the same no-regression rules.
+
+**Daemon (additive):**
+- The chat is also read on PreToolUse, and about every second while a work's status is working. The poll starts and stops with the status.
+- A tool call has `at` (when it was made); a file edit has `path`, `added` and `removed` (from the patch Claude Code keeps in `toolUseResult`). A Task or Agent call has `agent`: the subagent's type, task, latest 50 calls, how long it ran and whether it still runs, read from `<session>/subagents/agent-*.jsonl` and its `.meta.json`.
+- `GET /works/{id}/mode`: `{"model":"claude-opus-5-5","mode":"plan"}`. The model is the transcript's latest assistant message's; the mode is read from the footer under Claude's input box (`internal/chat/dialog.go`), and is empty while a dialog covers it.
+- `GET /works/{id}/diff`: each worktree against origin's default branch (then origin/main, origin/master, main, master), from the merge base, committed or not, with untracked files, per file and hunk, capped. It also counts uncommitted files and unpushed commits. Read-only, on the node allow-list.
+- `works.pinned` (a migration that only adds the column), set with `PATCH /works/{id}` `{"pinned":true}`. The rail puts pinned works first.
+- `POST /works/{id}/prs` takes an optional `commit` message: after the user's OK, the worktree's changes are committed with it before the push.
+
+**App:**
+- A running call shows as "Running Bash: … · 6m 32s", ticking; "Working · 9m 28s" sits at the foot of the chat while the agent works, timed from the user's last message.
+- Each turn that edited files ends with "N changed files +a −r", opening to the files, and "Open diff" opens the diff sheet.
+- Model and mode chips in the composer. A model switch sends `/model <alias>`. A mode switch presses BTab one at a time, reading the mode after each press, and stops at the mode asked for, or says the mode isn't offered.
+- "Commit & PR" in the header opens a sheet (repo, title, commit message when something is uncommitted, description, draft), then waits on the approval card. Local works only: a joined machine's PRs are opened there.
+- Pin and the right-click menu in the sidebar.
+
 ## Not now
 
 - The App Store, signing and notarization.
 - Windows and Linux apps.
 - Headless agents.
-- Diffs in the app (PR cards link to GitHub).
 - Adopting the chat view in the web UI. That is a natural follow-up, since the API is shared.
 
 ## Risks

@@ -77,10 +77,11 @@ struct StoreState: Equatable {
         }
     }
 
-    /// The sidebar's order: works waiting on the user first, then working,
-    /// then the rest, each group in the rail's order.
+    /// The sidebar's order: pinned works first, then works waiting on the
+    /// user, then working, then the rest, each group in the rail's order.
     static func sidebarOrder(_ works: [Work]) -> [Work] {
         func group(_ w: Work) -> Int {
+            if w.isPinned { return -1 }
             if w.isOffline { return 2 }
             if w.waitsOnUser { return 0 }
             if w.isWorking { return 1 }
@@ -90,6 +91,43 @@ struct StoreState: Equatable {
             let (ga, gb) = (group(a.element), group(b.element))
             return ga != gb ? ga < gb : a.offset < b.offset
         }.map(\.element)
+    }
+
+    /// The files each turn of a chat edited, by the id of the turn's last
+    /// item: where its card goes. A turn runs from one thing the user said
+    /// to the next. Edits by a turn's subagents count too.
+    static func turnChanges(_ items: [ChatItem]) -> [String: [FileChange]] {
+        var out: [String: [FileChange]] = [:]
+        var files: [FileChange] = []
+        var last: String?
+        func close() {
+            if let last, !files.isEmpty { out[last] = files }
+            files = []
+        }
+        func add(_ c: ChatCall) {
+            if let path = c.path, !path.isEmpty, c.ok {
+                if let i = files.firstIndex(where: { $0.path == path }) {
+                    files[i].added += c.added ?? 0
+                    files[i].removed += c.removed ?? 0
+                } else {
+                    files.append(FileChange(path: path, added: c.added ?? 0, removed: c.removed ?? 0))
+                }
+            }
+            for sub in c.agent?.calls ?? [] { add(sub) }
+        }
+        for item in items {
+            if item.kind == ChatKind.user { close() }
+            for c in item.calls ?? [] { add(c) }
+            last = item.id
+        }
+        close()
+        return out
+    }
+
+    /// When the agent started on the turn it is working on: when the user
+    /// last said something.
+    static func turnStart(_ items: [ChatItem]) -> Date? {
+        items.last { $0.kind == ChatKind.user }?.date
     }
 
     /// Works whose summary, tickets or PRs match the search.
@@ -105,11 +143,20 @@ struct StoreState: Equatable {
     }
 }
 
+/// One file a turn edited, with the lines it added and removed.
+struct FileChange: Hashable {
+    var path: String
+    var added: Int
+    var removed: Int
+}
+
 enum SheetKind: Identifiable, Equatable {
     case newWork
     case complete(String)
     case history
     case addLink(String)
+    case diff(String)
+    case ship(String)
 
     var id: String {
         switch self {
@@ -117,6 +164,8 @@ enum SheetKind: Identifiable, Equatable {
         case .complete(let id): return "complete-" + id
         case .history: return "history"
         case .addLink(let id): return "link-" + id
+        case .diff(let id): return "diff-" + id
+        case .ship(let id): return "ship-" + id
         }
     }
 }
@@ -139,6 +188,16 @@ final class AppStore {
     var editingSummary = false
     /// The last action's error, shown over the chat until dismissed.
     var error: String?
+    /// A line of news about the last action, such as the PR it opened.
+    var notice: String?
+    /// Each work's model and permission mode, as last read.
+    var agentStates: [String: AgentState] = [:]
+    /// Set while the mode is being changed: Shift+Tab, one press at a time.
+    var changingMode = false
+    /// Each work's diff, as last loaded.
+    var diffs: [String: Diff] = [:]
+    /// Works with a PR request waiting on the user's OK.
+    var shipping: Set<String> = []
     var startingDaemon = false
     /// When each work last did something the app heard of.
     var activity: [String: Date] = [:]
@@ -280,6 +339,10 @@ final class AppStore {
         if ev.type == "status", let id = ev.id, id == selectedID, ev.status == Status.needsInput, state.prompts[id] == nil {
             Task { await loadPrompt(id) }
         }
+        if ev.type == "status", let id = ev.id, id == selectedID, !changingMode {
+            // A turn's start or end can change the model or the mode.
+            Task { await loadAgentState(id) }
+        }
     }
 
     /// The work in front of the user: the selected one while the app is
@@ -389,6 +452,7 @@ final class AppStore {
     private func opened(_ id: String) async {
         await loadChat(id)
         await loadPrompt(id)
+        await loadAgentState(id)
     }
 
     func loadChat(_ id: String) async {
@@ -490,6 +554,85 @@ final class AppStore {
             } catch {
                 self.error = error.localizedDescription
             }
+        }
+    }
+
+    // MARK: model, mode, diff, PR and pin
+
+    func agentState(_ id: String) -> AgentState? { agentStates[id] }
+
+    func loadAgentState(_ id: String) async {
+        guard let w = work(id), !w.isOffline else { return }
+        if let st = try? await client.mode(id) { agentStates[id] = st }
+    }
+
+    /// Switches the agent's model as `/model <alias>` does.
+    func setModel(_ id: String, alias: String) {
+        run {
+            try await self.client.sendText(id, "/model " + alias)
+            try? await Task.sleep(nanoseconds: 1_500_000_000)
+            await self.loadAgentState(id)
+        }
+    }
+
+    /// Changes Claude's permission mode: Shift+Tab steps through the modes,
+    /// so it is pressed once at a time, reading the screen after each press,
+    /// until the screen shows the mode asked for.
+    func setMode(_ id: String, to target: String) {
+        guard !changingMode else { return }
+        changingMode = true
+        Task {
+            defer { changingMode = false }
+            do {
+                guard let start = try await client.mode(id).mode, !start.isEmpty else {
+                    throw DaemonError.http(0, "Claude's mode can't be read while a dialog is up. Answer it first.")
+                }
+                var now = start
+                var presses = 0
+                while now != target {
+                    if presses == ModeSwitch.maxPresses || (presses > 0 && now == start) {
+                        throw DaemonError.http(0, "Claude didn't offer \(ModeSwitch.label(target).lowercased()) mode. Its settings decide which modes Shift+Tab steps through.")
+                    }
+                    try await client.keys(id, ["BTab"])
+                    presses += 1
+                    now = try await ModeSwitch.settle(from: now) { try await self.client.mode(id).mode ?? "" }
+                }
+            } catch {
+                self.error = error.localizedDescription
+            }
+            await loadAgentState(id)
+        }
+    }
+
+    func loadDiff(_ id: String) async {
+        do {
+            diffs[id] = try await client.diff(id)
+        } catch {
+            self.error = error.localizedDescription
+        }
+    }
+
+    /// Asks the daemon to commit, push and open a PR. It waits for the
+    /// user's OK on the work's approval card, as pr_create does.
+    func ship(_ id: String, _ pr: NewPR) {
+        shipping.insert(id)
+        Task {
+            defer { shipping.remove(id) }
+            do {
+                let opened = try await client.openPR(id, pr)
+                notice = "Opened " + opened.url
+            } catch let e as DaemonError where e.status == 403 {
+                notice = "No PR opened: you declined, or didn't answer in time."
+            } catch {
+                self.error = error.localizedDescription
+            }
+        }
+    }
+
+    func pin(_ id: String, _ pinned: Bool) {
+        run {
+            let w = try await self.client.setPinned(id, pinned)
+            self.state.apply(Event(type: "updated", work: w))
         }
     }
 

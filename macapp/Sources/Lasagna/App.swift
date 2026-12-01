@@ -123,6 +123,8 @@ struct RootView: View {
             case .complete(let id): CompleteSheet(workID: id)
             case .history: HistoryView()
             case .addLink(let id): AddLinkSheet(workID: id)
+            case .diff(let id): DiffSheet(workID: id)
+            case .ship(let id): ShipSheet(workID: id)
             }
         }
     }

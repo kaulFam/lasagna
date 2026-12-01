@@ -1,0 +1,102 @@
+import SwiftUI
+
+/// The look of a chip under the composer that opens a menu (the model or
+/// the mode). A borderless menu draws only its label's icon and text, so
+/// the capsule and the chevron go around the menu.
+struct ChipStyle: ViewModifier {
+    func body(content: Content) -> some View {
+        content
+            .menuStyle(.borderlessButton)
+            .menuIndicator(.hidden)
+            .fixedSize()
+            .padding(.leading, 9)
+            .padding(.trailing, 21)
+            .overlay(alignment: .trailing) {
+                Image(systemName: "chevron.down")
+                    .font(.system(size: 8, weight: .semibold))
+                    .foregroundStyle(Palette.faint)
+                    .padding(.trailing, 9)
+                    .allowsHitTesting(false)
+            }
+            .frame(height: 24)
+            .background(Palette.raised, in: Capsule())
+            .overlay(Capsule().strokeBorder(Palette.border))
+            .fixedSize()
+    }
+}
+
+struct ChipLabel: View {
+    let symbol: String
+    let text: String
+
+    var body: some View {
+        HStack(spacing: 5) {
+            Image(systemName: symbol)
+            Text(text)
+        }
+        .font(.system(size: 12, weight: .medium))
+        .foregroundStyle(Palette.text2)
+    }
+}
+
+/// The model the agent answers with. Choosing one sends `/model <alias>`.
+struct ModelChip: View {
+    @Environment(AppStore.self) private var store
+    let work: Work
+    let disabled: Bool
+
+    var body: some View {
+        let model = store.agentState(work.id)?.model
+        Menu {
+            ForEach(ModelName.aliases, id: \.alias) { m in
+                Button {
+                    store.setModel(work.id, alias: m.alias)
+                } label: {
+                    if ModelName.short(model).lowercased().hasPrefix(m.alias) {
+                        Label(m.label, systemImage: "checkmark")
+                    } else {
+                        Text(m.label)
+                    }
+                }
+            }
+        } label: {
+            ChipLabel(symbol: "cpu", text: ModelName.short(model))
+        }
+        .modifier(ChipStyle())
+        .disabled(disabled)
+        .help(model.map { "Model: \($0). Choosing one sends /model." } ?? "The model shows once the agent has answered.")
+    }
+}
+
+/// Claude's permission mode, as its screen shows it. Choosing one presses
+/// Shift+Tab until the screen shows it.
+struct ModeChip: View {
+    @Environment(AppStore.self) private var store
+    let work: Work
+    let disabled: Bool
+
+    var body: some View {
+        let mode = store.agentState(work.id)?.mode
+        let known = !(mode ?? "").isEmpty
+        Menu {
+            ForEach(ModeSwitch.offered, id: \.self) { m in
+                Button {
+                    store.setMode(work.id, to: m)
+                } label: {
+                    if m == mode {
+                        Label(ModeSwitch.label(m), systemImage: "checkmark")
+                    } else {
+                        Text(ModeSwitch.label(m))
+                    }
+                }
+            }
+        } label: {
+            ChipLabel(symbol: store.changingMode ? "ellipsis" : ModeSwitch.symbol(mode),
+                      text: store.changingMode ? "Switching…" : known ? ModeSwitch.label(mode) : "Mode")
+        }
+        .modifier(ChipStyle())
+        .disabled(disabled || !known || store.changingMode)
+        .help(known ? "Permission mode. Choosing one presses Shift+Tab until Claude shows it." :
+            "Claude's mode shows when its input box is on screen.")
+    }
+}

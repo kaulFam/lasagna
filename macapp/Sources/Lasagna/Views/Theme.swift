@@ -148,6 +148,22 @@ struct LasagnaButton: ButtonStyle {
     var full = false
 
     func makeBody(configuration: Configuration) -> some View {
+        Styled(style: self, configuration: configuration)
+    }
+
+    /// A view, so it can read whether the button is enabled: a disabled
+    /// one is dimmed.
+    private struct Styled: View {
+        let style: LasagnaButton
+        let configuration: Configuration
+        @Environment(\.isEnabled) private var enabled
+
+        var body: some View {
+            style.label(configuration).opacity(enabled ? 1 : 0.45)
+        }
+    }
+
+    private func label(_ configuration: Configuration) -> some View {
         configuration.label
             .font(.system(size: 13, weight: .semibold))
             .lineLimit(1)

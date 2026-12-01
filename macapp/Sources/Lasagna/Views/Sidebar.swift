@@ -44,6 +44,7 @@ struct Sidebar: View {
                         WorkRow(work: w, lastActive: store.activity[w.id], selected: w.id == store.selectedID)
                             .onTapGesture { store.select(w.id) }
                             .help(w.isOffline ? "\(w.node ?? "That machine") is offline" : "")
+                            .contextMenu { WorkMenu(work: w) }
                     }
                 }
                 .padding(.horizontal, 8)
@@ -95,6 +96,39 @@ struct Sidebar: View {
         }
         .background(Palette.sidebar)
         .onReceive(NotificationCenter.default.publisher(for: .focusSearch)) { _ in searching = true }
+    }
+}
+
+/// A work's right-click menu in the sidebar.
+struct WorkMenu: View {
+    @Environment(AppStore.self) private var store
+    let work: Work
+
+    var body: some View {
+        Button(work.isPinned ? "Unpin" : "Pin to Top") { store.pin(work.id, !work.isPinned) }
+            .disabled(work.isOffline)
+        Divider()
+        Button("Edit Summary") {
+            store.select(work.id)
+            store.showTerminal = false
+            store.editingSummary = true
+        }
+        .disabled(work.isOffline)
+        Button("Add Link…") {
+            store.select(work.id)
+            store.sheet = .addLink(work.id)
+        }
+        .disabled(work.isOffline)
+        Button("Show Terminal") {
+            store.select(work.id)
+            store.showTerminal = true
+        }
+        .disabled(work.isOffline)
+        Button("Open Folder in Finder") { store.openFolder(work) }
+            .disabled(work.isRemote || (work.folder ?? "").isEmpty)
+        Divider()
+        Button("Complete…") { store.sheet = .complete(work.id) }
+            .disabled(work.isOffline)
     }
 }
 

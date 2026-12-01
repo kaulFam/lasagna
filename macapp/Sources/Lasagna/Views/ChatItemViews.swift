@@ -72,11 +72,18 @@ struct AssistantMessage: View {
 }
 
 /// A group of tool calls: one quiet line, "Worked for 2m 14s ›", over a
-/// hairline, that opens to a line per call.
+/// hairline, that opens to a line per call. While a call runs, the line
+/// names it with a ticking timer, and a subagent it started shows its own
+/// calls as they come.
 struct ToolGroup: View {
     let item: ChatItem
-    @State private var open = false
+    @State private var open: Bool
     @State private var hovering = false
+
+    init(item: ChatItem, open: Bool = false) {
+        self.item = item
+        _open = State(initialValue: open)
+    }
 
     static func took(_ ms: Int64?) -> String {
         let s = Int((ms ?? 0) / 1000)
@@ -87,15 +94,18 @@ struct ToolGroup: View {
 
     var body: some View {
         let calls = item.calls ?? []
-        let running = calls.contains { $0.running == true }
+        let live = calls.last { $0.isRunning }
+        let liveAgents = calls.filter { c in c.agent.map { SubagentGroup.isRunning(c, $0) } ?? false }
         VStack(alignment: .leading, spacing: 0) {
             Button {
                 withAnimation(.easeOut(duration: 0.15)) { open.toggle() }
             } label: {
                 HStack(spacing: 6) {
-                    if running {
-                        ProgressView().controlSize(.mini).scaleEffect(0.8)
-                        Text("Working · \(calls.count) \(calls.count == 1 ? "step" : "steps")")
+                    if let live {
+                        RunningCallRow(call: live)
+                        if calls.count > 1 {
+                            Text("· \(calls.count) steps").foregroundStyle(Palette.faint)
+                        }
                     } else {
                         Text("Worked for \(Self.took(item.tookMs))")
                     }
@@ -114,23 +124,21 @@ struct ToolGroup: View {
             if open {
                 VStack(alignment: .leading, spacing: 6) {
                     ForEach(Array(calls.enumerated()), id: \.offset) { _, c in
-                        HStack(alignment: .firstTextBaseline, spacing: 8) {
-                            Image(systemName: c.running == true ? "circle.dotted" : c.ok ? "checkmark" : "xmark")
-                                .font(.system(size: 10, weight: .bold))
-                                .foregroundStyle(c.running == true ? Palette.muted : c.ok ? Palette.success : Palette.danger)
-                                .frame(width: 12)
-                            Text(c.tool)
-                                .font(.system(size: 12, weight: .medium))
-                                .foregroundStyle(Palette.text2)
-                            Text(c.summary)
-                                .font(Theme.mono)
-                                .lineLimit(1)
-                                .truncationMode(.middle)
-                                .foregroundStyle(Palette.muted)
-                                .textSelection(.enabled)
+                        if let a = c.agent {
+                            SubagentGroup(call: c, agent: a)
+                        } else {
+                            CallRow(call: c)
                         }
                     }
                     Truncated(item: item)
+                }
+                .padding(.bottom, 10)
+            } else if !liveAgents.isEmpty {
+                // A running subagent shows while the group is closed too.
+                VStack(alignment: .leading, spacing: 6) {
+                    ForEach(Array(liveAgents.enumerated()), id: \.offset) { _, c in
+                        SubagentGroup(call: c, agent: c.agent!, open: true)
+                    }
                 }
                 .padding(.bottom, 10)
             }

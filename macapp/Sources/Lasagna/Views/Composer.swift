@@ -106,6 +106,8 @@ struct Composer: View {
             HStack(spacing: 8) {
                 IconButton(symbol: "paperclip", help: "Attach an image (or paste or drop one)") { pickFiles() }
                     .disabled(disabled)
+                ModelChip(work: work, disabled: disabled)
+                ModeChip(work: work, disabled: disabled)
                 if uploading {
                     ProgressView().controlSize(.small)
                     Text("Attaching…").font(Theme.meta).foregroundStyle(Palette.muted)
