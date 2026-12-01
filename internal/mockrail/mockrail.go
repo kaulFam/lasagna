@@ -1,6 +1,6 @@
 // Package mockrail stands in for the old design's rail in the bench: a
 // dialog zooms the rail pane to the whole window (tmux resize-pane -Z) and
-// draws the form full-screen, the way the Pappardelle fork did.
+// draws the form full-screen, the way the first, TypeScript version did.
 package mockrail
 
 import (
