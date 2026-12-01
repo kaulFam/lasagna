@@ -21,7 +21,7 @@ cd ~/code/my-work-dir      # e.g. it contains api/, web/, billing-service/
 **2. Install.** One binary goes to `~/.local/bin/lasagna` (and on a Mac, the app goes to `~/Applications`):
 
 ```sh
-curl -fsSL https://raw.githubusercontent.com/vaibhavkaul/lasagna/main/install.sh | sh
+curl -fsSL https://raw.githubusercontent.com/kaulFam/lasagna/main/install.sh | sh
 ```
 
 **3. Set up.** The installer offers to run this for you. Run it yourself any time to re-check:
@@ -137,7 +137,7 @@ Got a Mac mini under the desk? Let it run some of the work. Set it up while you'
 
 ```sh
 # on the mini: install and set up, so its own Claude, gh and repos work
-curl -fsSL https://raw.githubusercontent.com/vaibhavkaul/lasagna/main/install.sh | sh
+curl -fsSL https://raw.githubusercontent.com/kaulFam/lasagna/main/install.sh | sh
 lasagna setup
 
 # on your main Mac: get a one-time join command (valid for 10 minutes)
