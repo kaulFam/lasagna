@@ -87,11 +87,11 @@ final class StoreTests: XCTestCase {
         var w = work("a")
         w.summary = "Speed up login"
         w.tickets = [Ticket(key: "B2B-7", title: "Slow")]
-        w.linkedPrs = [PR(number: 21491, title: "Cache tokens", url: "https://github.com/acme/tb/pull/21491")]
+        w.linkedPrs = [PR(number: 815, title: "Cache tokens", url: "https://github.com/acme/tb/pull/815")]
         let other = work("b")
         XCTAssertEqual(StoreState.filter([w, other], "login").map(\.id), ["a"])
         XCTAssertEqual(StoreState.filter([w, other], "b2b-7").map(\.id), ["a"])
-        XCTAssertEqual(StoreState.filter([w, other], "#21491").map(\.id), ["a"])
+        XCTAssertEqual(StoreState.filter([w, other], "#815").map(\.id), ["a"])
         XCTAssertEqual(StoreState.filter([w, other], "cache").map(\.id), ["a"])
         XCTAssertEqual(StoreState.filter([w, other], "  ").count, 2)
     }
@@ -106,7 +106,7 @@ final class StoreTests: XCTestCase {
 
 final class ViewHelperTests: XCTestCase {
     func testInitialsAndAge() {
-        XCTAssertEqual(WorkRow.initials("tts-business"), "TB")
+        XCTAssertEqual(WorkRow.initials("billing-service"), "BS")
         XCTAssertEqual(WorkRow.initials("lasagna"), "LA")
         let w = Work(id: "a", summary: "", status: Status.idle, created: 1000)
         XCTAssertEqual(WorkRow.age(w, now: Date(timeIntervalSince1970: 1030)), "now")

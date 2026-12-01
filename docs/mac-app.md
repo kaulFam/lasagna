@@ -105,9 +105,9 @@ All of these already go through to a joined machine's works.
 ```json
 {"id":"<uuid of first line>","kind":"user","at":"2026-12-01T10:00:00Z","text":"…","images":1}
 {"id":"…","kind":"assistant","at":"…","markdown":"…"}
-{"id":"…","kind":"tools","at":"…","took_ms":23000,"calls":[{"tool":"Bash","summary":"gh pr view 21491","ok":true}]}
-{"id":"…","kind":"question","at":"…","prompt":"Which repo?","options":["tts-business","appian-server"],"multi":false,"answered":false}
-{"id":"…","kind":"approval","at":"…","source":"claude","tool":"Bash","input":"gh pr merge 21491 --squash","pending":true}
+{"id":"…","kind":"tools","at":"…","took_ms":23000,"calls":[{"tool":"Bash","summary":"gh pr view 815","ok":true}]}
+{"id":"…","kind":"question","at":"…","prompt":"Which repo?","options":["web","api"],"multi":false,"answered":false}
+{"id":"…","kind":"approval","at":"…","source":"claude","tool":"Bash","input":"gh pr merge 815 --squash","pending":true}
 {"id":"…","kind":"note","at":"…","text":"Context compacted"}
 ```
 
@@ -137,8 +137,8 @@ All of these already go through to a joined machine's works.
 `GET /works/{id}/prompt` returns what the agent's screen is asking right now, or `{}`.
 
 ```json
-{"kind":"permission","tool":"Bash","input":"gh pr merge 21491","options":[{"key":"1","label":"Yes"},{"key":"2","label":"Yes, and don't ask again for gh pr merge"},{"key":"3","label":"No, and tell Claude what to do differently"}],"seen":"<hash of the dialog text>"}
-{"kind":"question","prompt":"Which repo?","options":[{"key":"1","label":"tts-business"},{"key":"2","label":"appian-server"}],"multi":false,"seen":"…"}
+{"kind":"permission","tool":"Bash","input":"gh pr merge 815","options":[{"key":"1","label":"Yes"},{"key":"2","label":"Yes, and don't ask again for gh pr merge"},{"key":"3","label":"No, and tell Claude what to do differently"}],"seen":"<hash of the dialog text>"}
+{"kind":"question","prompt":"Which repo?","options":[{"key":"1","label":"web"},{"key":"2","label":"api"}],"multi":false,"seen":"…"}
 ```
 
 **How the daemon reads the dialog:**
