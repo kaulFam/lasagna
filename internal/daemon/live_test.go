@@ -1,7 +1,6 @@
 package daemon_test
 
 import (
-	"bytes"
 	"context"
 	"os"
 	"os/exec"
@@ -203,7 +202,7 @@ func TestPRCommitsAfterTheOK(t *testing.T) {
 	}
 	done := open()
 	got := waitApproval(t, c, w.ID)
-	if !strings.Contains(got.Approvals[0].Summary, `Commit the changes in billing-service ("Add the invoice footer")`) {
+	if !strings.Contains(got.Approvals[0].Summary, `Commit 1 file (footer.txt) in billing-service ("Add the invoice footer")`) {
 		t.Fatalf("summary = %q", got.Approvals[0].Summary)
 	}
 	if err := c.Decide(got.Approvals[0].ID, false); err != nil {
@@ -218,6 +217,10 @@ func TestPRCommitsAfterTheOK(t *testing.T) {
 
 	done = open()
 	got = waitApproval(t, c, w.ID)
+	// A file made after the card was shown isn't on it, so it isn't committed.
+	if err := os.WriteFile(filepath.Join(tree, "scratch.txt"), []byte("notes\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
 	if err := c.Decide(got.Approvals[0].ID, true); err != nil {
 		t.Fatal(err)
 	}
@@ -228,8 +231,8 @@ func TestPRCommitsAfterTheOK(t *testing.T) {
 		t.Fatalf("last commit %q", head())
 	}
 	out, _ := exec.Command("git", "-C", tree, "status", "--porcelain").Output()
-	if len(bytes.TrimSpace(out)) != 0 {
-		t.Fatalf("left uncommitted: %s", out)
+	if strings.TrimSpace(string(out)) != "?? scratch.txt" {
+		t.Fatalf("after the commit, status is %q; want only the file made after the card", out)
 	}
 	if !strings.Contains(calls(t, c), "gh pr create --head") {
 		t.Fatalf("calls:\n%s", calls(t, c))

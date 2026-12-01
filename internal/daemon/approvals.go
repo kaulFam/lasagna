@@ -230,21 +230,31 @@ func (s *Server) OpenPR(id string, req api.NewPR) (api.OpenedPR, error) {
 		draft = " draft"
 	}
 	commit := strings.TrimSpace(req.Commit)
+	// The files to commit are fixed when the user is asked, and named on
+	// the card: what the agent adds after that isn't committed.
+	var files []string
+	if commit != "" {
+		files = uncommittedFiles(repo.Worktree)
+		if len(files) == 0 {
+			commit = ""
+		}
+	}
 	summary := fmt.Sprintf("Open a%s PR in %s from %s: %q", draft, repo.Name, repo.Branch, title)
 	if commit != "" {
-		summary = fmt.Sprintf("Commit the changes in %s (%q), push %s and open a%s PR: %q", repo.Name, commit, repo.Branch, draft, title)
+		summary = fmt.Sprintf("Commit %s in %s (%q), push %s and open a%s PR: %q",
+			fileList(files), repo.Name, commit, repo.Branch, draft, title)
 	}
 	if err := s.Ask(id, api.ApprovalPR, summary, "needs your OK: open PR in "+repo.Name); err != nil {
 		return api.OpenedPR{}, err
 	}
 	if commit != "" {
-		if out, err := run(repo.Worktree, "git", "status", "--porcelain"); err == nil && strings.TrimSpace(out) != "" {
-			if out, err := run(repo.Worktree, "git", "add", "-A"); err != nil {
-				return api.OpenedPR{}, fmt.Errorf("git add: %w: %s", err, out)
-			}
-			if out, err := run(repo.Worktree, "git", "commit", "-q", "-m", commit); err != nil {
-				return api.OpenedPR{}, fmt.Errorf("git commit: %w: %s", err, out)
-			}
+		// Only the files the user saw on the card.
+		args := append([]string{"add", "-A", "--"}, files...)
+		if out, err := run(repo.Worktree, "git", args...); err != nil {
+			return api.OpenedPR{}, fmt.Errorf("git add: %w: %s", err, out)
+		}
+		if out, err := run(repo.Worktree, "git", "commit", "-q", "-m", commit); err != nil {
+			return api.OpenedPR{}, fmt.Errorf("git commit: %w: %s", err, out)
 		}
 	}
 	if out, err := run(repo.Worktree, "git", "push", "-u", "origin", repo.Branch); err != nil {
@@ -305,4 +315,48 @@ func (s *Server) decideHandler(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	writeJSON(w, http.StatusOK, map[string]bool{"ok": true})
+}
+
+// uncommittedFiles lists a worktree's changed, deleted and untracked files
+// (each file, not just its folder), as git status names them. Ignored files
+// aren't listed.
+func uncommittedFiles(worktree string) []string {
+	out, err := exec.Command("git", "-C", worktree, "status", "--porcelain", "-z", "--untracked-files=all").Output()
+	if err != nil {
+		return nil
+	}
+	var files []string
+	entries := strings.Split(string(out), "\x00")
+	for i := 0; i < len(entries); i++ {
+		e := entries[i]
+		if len(e) < 4 {
+			continue
+		}
+		files = append(files, e[3:])
+		// A rename or copy is followed by the path it came from.
+		if e[0] == 'R' || e[0] == 'C' {
+			if i+1 < len(entries) && entries[i+1] != "" {
+				files = append(files, entries[i+1])
+			}
+			i++
+		}
+	}
+	return files
+}
+
+// fileList names files for an approval card: all of them up to eight, then
+// a count of the rest.
+func fileList(files []string) string {
+	const show = 8
+	noun := "files"
+	if len(files) == 1 {
+		noun = "file"
+	}
+	names := files
+	more := ""
+	if len(files) > show {
+		names = files[:show]
+		more = fmt.Sprintf(" and %d more", len(files)-show)
+	}
+	return fmt.Sprintf("%d %s (%s%s)", len(files), noun, strings.Join(names, ", "), more)
 }
