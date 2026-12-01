@@ -88,7 +88,7 @@ func TestHelpersReachTheAgent(t *testing.T) {
 		readJSON(t, filepath.Join(dir, "mcp", w.ID+".json"), &conf)
 		md, _ := os.ReadFile(filepath.Join(w.Folder, "CLAUDE.md"))
 		b, ok := conf.MCPServers["brigade"]
-		hasNote := strings.Contains(string(md), "## Other models (brigade)")
+		hasNote := strings.Contains(string(md), "## Other models\n")
 		if ok != hasNote || (ok && (b.Command != brigade || strings.Join(b.Args, " ") != "mcp")) {
 			t.Fatalf("brigade server %+v, note in CLAUDE.md %v", conf.MCPServers, hasNote)
 		}

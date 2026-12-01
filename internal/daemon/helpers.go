@@ -163,7 +163,7 @@ func (s *Server) setUpHelpers(w api.Work, want *bool) error {
 	if len(roster) == 0 {
 		names = s.config().Helpers.Allowed
 	}
-	if err := os.WriteFile(filepath.Join(w.Folder, work.HelpersNote), []byte(helpers.Instructions(names)), 0o644); err != nil {
+	if err := os.WriteFile(filepath.Join(w.Folder, work.HelpersNote), []byte(helpers.InstructionsFor(names, roster)), 0o644); err != nil {
 		return err
 	}
 	return work.WriteClaudeMD(w)

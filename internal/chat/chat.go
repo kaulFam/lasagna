@@ -320,7 +320,7 @@ func (p *Parser) user(l line, at time.Time) {
 		case strings.HasPrefix(t, "<"):
 			// Command output, reminders and hook output, not the user's words.
 		default:
-			said = append(said, t)
+			said = append(said, strings.TrimSpace(strings.TrimSuffix(strings.TrimSpace(t), oldReminder)))
 		}
 	}
 	if len(said) == 0 && images == 0 {
@@ -606,3 +606,8 @@ func Capped(it api.ChatItem) api.ChatItem {
 		}
 	}
 }
+
+// oldReminder is the tail Lasagna added to a work's first message before
+// v0.3.2 (work.OldReminder; chat can't import work). It's instructions
+// for the agent, not the user's words, so the chat leaves it out.
+const oldReminder = "Use the lasagna tools (work_get) to see this work's tickets and repos. Keep the work's links complete without being asked: pr_link a PR you push to, sync, fix or merge for it, ticket_link a ticket you work from or change, link_add a doc you read or write for it."

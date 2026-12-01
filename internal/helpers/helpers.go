@@ -151,17 +151,44 @@ func MCPServer(path string) map[string]any {
 // are, and when to hand them a task. names may be empty when the roster
 // couldn't be read; the agent then asks brigade.
 func Instructions(names []string) string {
-	who := "the agents brigade's `agents` tool lists"
-	if len(names) > 0 {
-		who = strings.Join(names, ", ")
+	return InstructionsFor(names, nil)
+}
+
+// InstructionsFor is Instructions with each helper's description and what
+// it is good for, from brigade's roster, so the agent can pick one itself.
+func InstructionsFor(names []string, roster []api.HelperAgent) string {
+	var b strings.Builder
+	b.WriteString("## Other models\n\n")
+	b.WriteString("You lead this work, and you can hand tasks to other models with the brigade tools. ")
+	b.WriteString("When the user names one of them (\"ask sol\", \"have neon research this\", \"get opus's opinion\"), hand that task to it; they don't need to say how. ")
+	b.WriteString("Also use one on your own when it helps: a second opinion, a review of your change, or research that can run while you work.\n\n")
+	byName := map[string]api.HelperAgent{}
+	for _, a := range roster {
+		byName[a.Name] = a
 	}
-	return "## Other models (brigade)\n\n" +
-		"You lead this work, and you can hand tasks to other models through the brigade tools: " + who + ". " +
-		"Each runs in its own CLI on its own model and returns its reply. " +
-		"Use one for a second opinion, a review of your change, or research that can run while you work: " +
-		"call `run` with the agent and the whole task, then `wait` for its reply. " +
-		"Runs are read-only unless you pass `write`; give a writing run its own `worktree`. " +
-		"The rules for this work still hold for what they change, and you check their work before you rely on it.\n"
+	if len(names) == 0 {
+		b.WriteString("The models are the ones brigade's `agents` tool lists.\n\n")
+	}
+	for _, n := range names {
+		a, ok := byName[n]
+		line := "- **" + n + "**"
+		if ok {
+			if a.Description != "" {
+				line += " (" + a.Description + ")"
+			}
+			if a.BestFor != "" {
+				line += ": " + a.BestFor
+			}
+		}
+		b.WriteString(line + "\n")
+	}
+	if len(names) > 0 {
+		b.WriteString("\n")
+	}
+	b.WriteString("To hand a task over, call `run` with the model's name and the whole task, then `wait` for its reply. ")
+	b.WriteString("Runs are read-only unless you pass `write`; give a writing run its own `worktree`. ")
+	b.WriteString("The rules for this work still hold for what they change, and you check their work before you rely on it.\n")
+	return b.String()
 }
 
 // toolFor is the CLI a brigade harness runs in; claude needs nothing

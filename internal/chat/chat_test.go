@@ -290,3 +290,14 @@ func TestAgents(t *testing.T) {
 		t.Fatalf("chat differs from %s (go test ./internal/chat -update rewrites it):\n%s", golden, got)
 	}
 }
+
+// A work started before v0.3.2 had a reminder for its agent after the
+// user's first message; the chat shows only the user's words.
+func TestOldReminderHidden(t *testing.T) {
+	reminder := "Use the lasagna tools (work_get) to see this work's tickets and repos. Keep the work's links complete without being asked: pr_link a PR you push to, sync, fix or merge for it, ticket_link a ticket you work from or change, link_add a doc you read or write for it."
+	line := `{"type":"user","uuid":"u1","timestamp":"2026-12-01T10:00:00Z","message":{"role":"user","content":"Speed up login\n\n` + reminder + `"}}`
+	items := chat.Parse(strings.NewReader(line + "\n"))
+	if len(items) != 1 || items[0].Text != "Speed up login" {
+		t.Fatalf("items = %+v", items)
+	}
+}
