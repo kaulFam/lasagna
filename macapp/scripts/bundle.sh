@@ -16,13 +16,21 @@ mkdir -p "$out"
 out="$(cd "$out" && pwd)"
 
 cd "$here"
-swift build -c release --arch arm64 --arch x86_64
-bin="$(swift build -c release --arch arm64 --arch x86_64 --show-bin-path)"
+# One architecture at a time with SwiftPM's own build system, joined with
+# lipo: asking for both at once switches SwiftPM to Xcode's build system,
+# which on CI's Xcode can't find SwiftTerm's target ("reference to a
+# missing target").
+# Each in a build folder of its own, so one can't overwrite the other.
+for arch in arm64 x86_64; do
+    swift build -c release --build-system native --arch "$arch" --scratch-path ".build/$arch"
+done
+bin="$(swift build -c release --build-system native --arch arm64 --scratch-path .build/arm64 --show-bin-path)"
+intel="$(swift build -c release --build-system native --arch x86_64 --scratch-path .build/x86_64 --show-bin-path)"
 
 app="$out/Lasagna.app"
 rm -rf "$app" "$out/Lasagna.app.zip"
 mkdir -p "$app/Contents/MacOS" "$app/Contents/Resources"
-cp "$bin/Lasagna" "$app/Contents/MacOS/Lasagna"
+lipo -create "$bin/Lasagna" "$intel/Lasagna" -output "$app/Contents/MacOS/Lasagna"
 # SwiftPM resource bundles, should a dependency ever have some.
 for b in "$bin"/*.bundle; do
     [ -e "$b" ] && cp -R "$b" "$app/Contents/Resources/"
