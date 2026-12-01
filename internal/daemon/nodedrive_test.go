@@ -179,3 +179,35 @@ func TestRemoteTerminal(t *testing.T) {
 		t.Fatalf("the node's agent is gone: %v", err)
 	}
 }
+
+// A node's work lists the node's commands, its project's own included.
+func TestCommandsThroughNode(t *testing.T) {
+	main := nodeDaemon(t, t.TempDir(), "", nil)
+	node := nodeDaemon(t, t.TempDir(), "", nil)
+	folder := t.TempDir()
+	if err := os.MkdirAll(filepath.Join(folder, ".claude", "commands"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(folder, ".claude", "commands", "ship.md"),
+		[]byte("---\ndescription: Ship the release\n---\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := node.Store.Insert(api.Work{ID: "w1", Summary: "has commands", Folder: folder}); err != nil {
+		t.Fatal(err)
+	}
+	join(t, main, node)
+	var list []api.Command
+	eventually(t, "the node's commands on the main", func() bool {
+		var err error
+		list, err = clientOf(main).Commands("mini:w1")
+		return err == nil && len(list) > 0
+	})
+	var ship, compact bool
+	for _, c := range list {
+		ship = ship || (c.Name == "ship" && c.Source == "project" && c.Description == "Ship the release")
+		compact = compact || c.Name == "compact"
+	}
+	if !ship || !compact {
+		t.Fatalf("commands: %+v", list)
+	}
+}

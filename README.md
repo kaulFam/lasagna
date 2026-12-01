@@ -117,6 +117,7 @@ The mouse works too: click a card, click an item, scroll the agent's output. Hol
 The same works, with the agent shown as a chat. Lasagna reads Claude's transcript and lays it out as messages, collapsed tool calls ("Worked for 23s") and proper tables. The agents are still the same Claude Code sessions, so the TUI carries on working beside it.
 
 - Type in the composer to talk to the agent. Return sends, Shift-Return adds a line, a pasted or dropped screenshot is attached, and Esc interrupts.
+- Type `/` for Claude's commands, with autocomplete: Claude Code's own, your custom commands and skills, the project's, and your plugins'. Arrow keys pick one, Tab or Enter fills it in. Commands with a screen of their own (`/model`, `/mcp`, `/resume`...) switch you to the terminal after sending.
 - Permission prompts and questions show up as cards. Press **Allow once**, **Always allow** or **Decline**, or pick an answer. The app checks the prompt is still on the agent's screen before it answers, so an old card can never type into the chat.
 - ⌘T flips to the agent's real terminal for anything the chat can't show.
 - Notifications tell you when a work needs you, with Allow and Decline right in the notification. The menu bar and Dock badge count what's waiting, and ⌥⌘L brings Lasagna forward from anywhere.

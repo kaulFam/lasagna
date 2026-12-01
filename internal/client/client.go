@@ -246,6 +246,12 @@ func (c *Client) Unsaved(id string) ([]api.Unsaved, error) {
 	return out, c.do("GET", "/works/"+url.PathEscape(id)+"/unsaved", nil, &out)
 }
 
+// Commands lists the slash commands a work's agent has.
+func (c *Client) Commands(id string) ([]api.Command, error) {
+	var out []api.Command
+	return out, c.do("GET", "/works/"+url.PathEscape(id)+"/commands", nil, &out)
+}
+
 // Chat returns a page of a work's chat: the newest limit items, or with
 // after, the ones before that item.
 func (c *Client) Chat(id, after string, limit int) (api.ChatPage, error) {

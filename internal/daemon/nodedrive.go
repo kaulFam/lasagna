@@ -379,6 +379,7 @@ func (s *Server) mainMux() *http.ServeMux {
 	mux := http.NewServeMux()
 	mux.HandleFunc("POST /works", s.createForMain)
 	mux.HandleFunc("GET /works/{id}", s.getHandler)
+	mux.HandleFunc("GET /works/{id}/commands", s.commandsHandler)
 	mux.HandleFunc("PATCH /works/{id}", s.patchHandler)
 	mux.HandleFunc("POST /works/{id}/complete", s.completeHandler)
 	mux.HandleFunc("GET /works/{id}/unsaved", s.unsavedHandler)

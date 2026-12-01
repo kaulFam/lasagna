@@ -139,6 +139,7 @@ final class DaemonClient: @unchecked Sendable {
         try await call("DELETE", work(id) + "/linked-prs", ["url": url])
     }
 
+    func commands(_ id: String) async throws -> [SlashCommand] { try await get(work(id) + "/commands") }
     func unsaved(_ id: String) async throws -> [Unsaved] { (try await get(work(id) + "/unsaved") as [Unsaved]?) ?? [] }
 
     /// Completes a work. A work holding unsaved work is refused with 409

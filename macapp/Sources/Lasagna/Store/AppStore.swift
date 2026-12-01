@@ -434,7 +434,28 @@ final class AppStore {
 
     func send(_ text: String) {
         guard let id = selectedID else { return }
-        run { try await self.client.sendText(id, text) }
+        // A command that opens its own screen (/model, /mcp, ...) shows up
+        // in the terminal, so go there.
+        let opens = SlashMenu.opensTerminal(text, commands: commands[id] ?? [])
+        run {
+            try await self.client.sendText(id, text)
+            if opens { self.showTerminal = true }
+        }
+    }
+
+    /// Each work's slash commands, as its daemon lists them.
+    var commands: [String: [SlashCommand]] = [:]
+
+    /// Loads a work's slash commands for the "/" menu, once per work. A
+    /// daemon or machine too old to list them gets Claude Code's own.
+    func loadCommands(_ id: String) {
+        guard commands[id] == nil else { return }
+        commands[id] = SlashMenu.builtins
+        Task {
+            if let list = try? await client.commands(id), !list.isEmpty {
+                commands[id] = list
+            }
+        }
     }
 
     func interrupt() {

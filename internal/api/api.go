@@ -632,3 +632,13 @@ type FitWindow struct {
 	Session string `json:"session"`
 	Force   bool   `json:"force,omitempty"`
 }
+
+// Command is a slash command a work's agent knows: Claude Code's own, a
+// custom command or skill (the user's or the project's), or a plugin's.
+// Interactive ones open a screen of their own in Claude's terminal.
+type Command struct {
+	Name        string `json:"name"`
+	Description string `json:"description"`
+	Source      string `json:"source"`
+	Interactive bool   `json:"interactive,omitempty"`
+}
