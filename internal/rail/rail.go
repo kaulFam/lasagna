@@ -126,7 +126,17 @@ func (m model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 			m.nodes = api.Event(msg).Status
 			return m, nil
 		}
-		m.works = Apply(m.works, api.Event(msg))
+		var at string
+		if w, ok := m.selected(); ok {
+			at = w.ID
+		}
+		m.works = Pinned(Apply(m.works, api.Event(msg)))
+		// A pin moves works: the cursor stays on its work.
+		for i, w := range m.works {
+			if at != "" && w.ID == at {
+				m.cursor = i
+			}
+		}
 		if api.Event(msg).Type == "snapshot" {
 			for i, w := range m.works {
 				if w.ID == m.current {
@@ -303,6 +313,22 @@ func Apply(works []api.Work, ev api.Event) []api.Work {
 		}
 	}
 	return works
+}
+
+// Pinned puts the pinned works first, each part in the order it had.
+func Pinned(works []api.Work) []api.Work {
+	out := make([]api.Work, 0, len(works))
+	for _, w := range works {
+		if w.Pinned {
+			out = append(out, w)
+		}
+	}
+	for _, w := range works {
+		if !w.Pinned {
+			out = append(out, w)
+		}
+	}
+	return out
 }
 
 // Truncate cuts s to n display cells, ending with … when cut.
@@ -618,6 +644,9 @@ func Card(w api.Work, width int, selected, current bool, parent string) string {
 			badge = Truncate(strings.TrimSpace(badge), inner)
 		}
 		line += nodeStyle.Render(badge)
+	}
+	if w.Pinned && lipgloss.Width(line)+len(" pinned") <= inner {
+		line += dimStyle.Render(" pinned")
 	}
 	if len(w.Tickets) > 0 && !strings.Contains(w.Summary, w.Tickets[0].Key) {
 		key := " " + w.Tickets[0].Key
