@@ -96,6 +96,7 @@ struct ToolGroup: View {
         let calls = item.calls ?? []
         let live = calls.last { $0.isRunning }
         let liveAgents = calls.filter { c in c.agent.map { SubagentGroup.isRunning(c, $0) } ?? false }
+        let helpers = calls.filter { $0.helper != nil }
         VStack(alignment: .leading, spacing: 0) {
             Button {
                 withAnimation(.easeOut(duration: 0.15)) { open.toggle() }
@@ -126,6 +127,8 @@ struct ToolGroup: View {
                     ForEach(Array(calls.enumerated()), id: \.offset) { _, c in
                         if let a = c.agent {
                             SubagentGroup(call: c, agent: a)
+                        } else if let h = c.helper {
+                            HelperRunGroup(call: c, helper: h)
                         } else {
                             CallRow(call: c)
                         }
@@ -133,11 +136,15 @@ struct ToolGroup: View {
                     Truncated(item: item)
                 }
                 .padding(.bottom, 10)
-            } else if !liveAgents.isEmpty {
-                // A running subagent shows while the group is closed too.
+            } else if !liveAgents.isEmpty || !helpers.isEmpty {
+                // Running subagents, and helper runs with their replies, show
+                // while the group is closed too.
                 VStack(alignment: .leading, spacing: 6) {
                     ForEach(Array(liveAgents.enumerated()), id: \.offset) { _, c in
                         SubagentGroup(call: c, agent: c.agent!, open: true)
+                    }
+                    ForEach(Array(helpers.enumerated()), id: \.offset) { _, c in
+                        HelperRunGroup(call: c, helper: c.helper!)
                     }
                 }
                 .padding(.bottom, 10)

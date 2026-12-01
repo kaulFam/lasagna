@@ -192,6 +192,8 @@ struct ChatCall: Codable, Hashable {
     var removed: Int?
     /// The subagent a Task or Agent call started.
     var agent: ChatAgent?
+    /// A brigade run: a helper model doing a task for the agent.
+    var helper: ChatHelper?
 
     var isRunning: Bool { running ?? false }
     var date: Date? { ChatItem.parse(at) }
@@ -199,6 +201,22 @@ struct ChatCall: Codable, Hashable {
 
 /// A subagent's run: its type and task, its latest calls (`more` came
 /// before them), how long it ran, and whether it still runs.
+/// One brigade run: the helper (e.g. sol), the CLI and model that ran it,
+/// its task, and once it ended, how and with what reply.
+struct ChatHelper: Codable, Hashable {
+    var name: String
+    var run: String?
+    var harness: String?
+    var model: String?
+    var task: String?
+    var status: String?
+    var reply: String?
+    var tookMs: Int64?
+    var running: Bool?
+
+    var isRunning: Bool { running ?? false }
+}
+
 struct ChatAgent: Codable, Hashable {
     var type: String?
     var description: String?
@@ -322,6 +340,42 @@ struct CreateWork: Codable {
     var jiraSpace: String?
     var hold: Bool?
     var node: String?
+    /// Helpers on or off for this work; nil takes the machine's default.
+    var helpers: Bool?
+}
+
+/// GET /helpers: the other models a work's agent can hand tasks to through
+/// brigade on a machine.
+struct Helpers: Codable, Hashable {
+    var tools: [HelperTool]
+    var roster: [HelperAgent]
+    var enabled: Bool
+    var allowed: [String]?
+    var ready: Bool
+    var error: String?
+
+    func tool(_ name: String) -> HelperTool? { tools.first { $0.name == name } }
+}
+
+struct HelperTool: Codable, Hashable {
+    var name: String
+    var title: String
+    var installed: Bool
+    var loggedIn: Bool?
+    var path: String?
+}
+
+struct HelperAgent: Codable, Hashable, Identifiable {
+    var name: String
+    var description: String?
+    var bestFor: String?
+    var harness: String?
+    var product: String?
+    var model: String?
+    var free: Bool
+    var state: String?
+
+    var id: String { name }
 }
 
 struct WebStatus: Codable, Hashable {

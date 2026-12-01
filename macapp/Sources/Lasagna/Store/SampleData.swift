@@ -163,6 +163,33 @@ enum SampleData {
         Machine(name: "studio", version: "v0.2.1", online: false, lastSeen: Int64(now - 3 * 3600)),
     ]
 
+    /// A machine's helpers: brigade and Codex set up, Antigravity's CLI
+    /// missing, so neon waits.
+    static let helpers = Helpers(
+        tools: [HelperTool(name: "brigade", title: "brigade", installed: true, path: "/opt/tools/brigade"),
+                HelperTool(name: "codex", title: "Codex CLI", installed: true, loggedIn: true, path: "/opt/tools/codex"),
+                HelperTool(name: "agy", title: "Antigravity CLI", installed: false)],
+        roster: [HelperAgent(name: "sol", description: "GPT-6.2 Sol", bestFor: "efficient everyday work", harness: "codex",
+                             product: "Codex", model: "gpt-6.2-sol", free: true, state: "free"),
+                 HelperAgent(name: "astra", description: "GPT-6.2 Astra", bestFor: "hard reasoning and reviews", harness: "codex",
+                             product: "Codex", model: "gpt-6.2-astra", free: true, state: "free"),
+                 HelperAgent(name: "neon", description: "Gemini 4 Neon", bestFor: "long research across many sources", harness: "agy",
+                             product: "Antigravity", model: "gemini-4-neon", free: false, state: "unset_var")],
+        enabled: true, allowed: [], ready: true)
+
+    /// A tool group in which the agent asked two helpers: one done, one
+    /// still running.
+    static let helperChat = ChatItem(id: "h1", kind: ChatKind.tools, at: ago(300), tookMs: 130_000, calls: [
+        ChatCall(tool: "mcp__brigade__run", summary: "sol", ok: true, at: ago(300),
+                 helper: ChatHelper(name: "sol", run: "r-7f3a", harness: "codex", model: "gpt-6.2-sol",
+                                    task: "Review the invoice retry change for edge cases", status: "done",
+                                    reply: "Two things: the retry loop never backs off past the first failure, and a 4xx from the payment provider is retried when it should fail fast. Cap the backoff at an hour and stop on 4xx.",
+                                    tookMs: 130_000)),
+        ChatCall(tool: "mcp__brigade__run", summary: "astra", ok: true, running: true, at: ago(95),
+                 helper: ChatHelper(name: "astra", harness: "codex", task: "Check how other services in the org cap retries",
+                                    running: true)),
+    ])
+
     /// A work's commands: Claude's own plus some of the user's, a
     /// project's and a plugin's.
     static let commands: [SlashCommand] = SlashMenu.builtins + [

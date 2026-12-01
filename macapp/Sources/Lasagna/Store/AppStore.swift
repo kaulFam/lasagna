@@ -676,9 +676,10 @@ final class AppStore {
         run { _ = try await self.client.resume(id) }
     }
 
-    func create(summary: String, jiraSpace: String, node: String?, images: [(String, Data)]) async throws {
+    func create(summary: String, jiraSpace: String, node: String?, images: [(String, Data)],
+                helpers: Bool? = nil) async throws {
         let req = CreateWork(summary: summary, jiraSpace: jiraSpace.isEmpty ? nil : jiraSpace,
-                             hold: images.isEmpty ? nil : true, node: node)
+                             hold: images.isEmpty ? nil : true, node: node, helpers: helpers)
         var w = try await client.create(req)
         if !images.isEmpty {
             for (name, data) in images { _ = try await client.attach(w.id, name: name, data: data) }

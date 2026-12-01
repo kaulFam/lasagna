@@ -176,6 +176,8 @@ func (s *Server) routes(guard func(http.HandlerFunc) http.HandlerFunc) http.Hand
 	mux.HandleFunc("GET /nodes", guard(s.nodesHandler))
 	mux.HandleFunc("GET /machine", guard(s.machineHandler))
 	mux.HandleFunc("GET /machines", guard(s.machinesHandler))
+	mux.HandleFunc("GET /helpers", guard(s.helpersHandler))
+	mux.HandleFunc("POST /helpers", guard(s.setHelpersHandler))
 	mux.HandleFunc("POST /nodes/invite", guard(s.inviteHandler))
 	mux.HandleFunc("DELETE /nodes/{id}", guard(s.removeNodeHandler))
 	mux.HandleFunc("GET /remote", guard(s.remoteHandler))
@@ -352,6 +354,11 @@ func (s *Server) Create(req api.CreateWork) (api.Work, error) {
 	}
 	if err := work.WriteClaudeMD(w); err != nil {
 		return api.Work{}, err
+	}
+	if isClaude(command) {
+		if err := s.setUpHelpers(w, req.Helpers); err != nil {
+			return api.Work{}, err
+		}
 	}
 	switch {
 	case req.Queue:

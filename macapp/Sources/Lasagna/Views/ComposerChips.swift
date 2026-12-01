@@ -39,25 +39,34 @@ struct ChipLabel: View {
     }
 }
 
-/// The model the agent answers with. Choosing one sends `/model <alias>`.
+/// The model the agent answers with. Choosing one sends `/model <id>`:
+/// Claude Code's aliases, the models the user's Claude settings name, the
+/// one it is on now, or any id typed into "Other…".
 struct ModelChip: View {
     @Environment(AppStore.self) private var store
     let work: Work
     let disabled: Bool
+    @State private var askOther = false
+    @State private var other = ""
 
     var body: some View {
         let model = store.agentState(work.id)?.model
         Menu {
-            ForEach(ModelName.aliases, id: \.alias) { m in
+            ForEach(ModelName.choices(current: model)) { m in
                 Button {
-                    store.setModel(work.id, alias: m.alias)
+                    store.setModel(work.id, alias: m.id)
                 } label: {
-                    if ModelName.short(model).lowercased().hasPrefix(m.alias) {
+                    if ModelName.isCurrent(m, current: model) {
                         Label(m.label, systemImage: "checkmark")
                     } else {
                         Text(m.label)
                     }
                 }
+            }
+            Divider()
+            Button("Other…") {
+                other = ""
+                askOther = true
             }
         } label: {
             ChipLabel(symbol: "cpu", text: ModelName.short(model))
@@ -65,6 +74,16 @@ struct ModelChip: View {
         .modifier(ChipStyle())
         .disabled(disabled)
         .help(model.map { "Model: \($0). Choosing one sends /model." } ?? "The model shows once the agent has answered.")
+        .alert("Use another model", isPresented: $askOther) {
+            TextField("Model ID, e.g. claude-opus-5-5", text: $other)
+            Button("Use") {
+                let id = other.trimmingCharacters(in: .whitespaces)
+                if !id.isEmpty { store.setModel(work.id, alias: id) }
+            }
+            Button("Cancel", role: .cancel) {}
+        } message: {
+            Text("Lasagna sends /model with it. Claude Code says if your account can't use it.")
+        }
     }
 }
 

@@ -100,9 +100,19 @@ func ClaudeMD(w api.Work) string {
 	return b.String()
 }
 
-// WriteClaudeMD writes CLAUDE.md into the work's folder.
+// HelpersNote is the file in a work's folder that holds what its agent is
+// told about its helpers (other models through brigade); CLAUDE.md
+// carries it whenever it is written.
+const HelpersNote = "helpers.md"
+
+// WriteClaudeMD writes CLAUDE.md into the work's folder, with the helpers
+// note when the work has one.
 func WriteClaudeMD(w api.Work) error {
-	return os.WriteFile(filepath.Join(w.Folder, "CLAUDE.md"), []byte(ClaudeMD(w)), 0o644)
+	md := ClaudeMD(w)
+	if note, err := os.ReadFile(filepath.Join(w.Folder, HelpersNote)); err == nil && len(note) > 0 {
+		md += "\n" + string(note)
+	}
+	return os.WriteFile(filepath.Join(w.Folder, "CLAUDE.md"), []byte(md), 0o644)
 }
 
 // FirstPrompt is what the lead agent is asked first: the summary, and the

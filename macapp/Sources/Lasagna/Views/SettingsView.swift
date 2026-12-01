@@ -8,9 +8,10 @@ struct SettingsView: View {
             GeneralSettings().tabItem { Label("General", systemImage: "gearshape") }
             WebSettings().tabItem { Label("Web", systemImage: "globe") }
             MachineSettings().tabItem { Label("Machines", systemImage: "desktopcomputer") }
+            ModelsSettings().tabItem { Label("Models", systemImage: "cpu") }
             JiraSettings().tabItem { Label("Jira", systemImage: "ticket") }
         }
-        .frame(width: 520, height: 420)
+        .frame(width: 620, height: 520)
     }
 }
 

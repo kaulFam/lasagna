@@ -11,6 +11,7 @@ import (
 	"strings"
 
 	"github.com/vaibhavkaul/lasagna/internal/api"
+	"github.com/vaibhavkaul/lasagna/internal/helpers"
 	"github.com/vaibhavkaul/lasagna/internal/links"
 	"github.com/vaibhavkaul/lasagna/internal/setup"
 	"github.com/vaibhavkaul/lasagna/internal/tmux"
@@ -32,6 +33,13 @@ var allowedTools = []string{
 	"mcp__lasagna__work_create",
 	"mcp__lasagna__ticket_create",
 	"mcp__lasagna__pr_create",
+	// brigade's helpers: reading its roster and runs, and waiting on a run.
+	// Starting a run is left to Claude's own permission mode.
+	"mcp__brigade__agents",
+	"mcp__brigade__capacity",
+	"mcp__brigade__runs",
+	"mcp__brigade__wait",
+	"mcp__brigade__next_event",
 }
 
 // Settings is what a lead agent is given with --settings: hooks that report
@@ -101,7 +109,11 @@ func (s *Server) claudeFlags(w api.Work, workdir string) (string, error) {
 		return strings.Join(flags, " "), nil
 	}
 	mcp := filepath.Join(s.StateDir, "mcp", w.ID+".json")
-	if err := writeJSONFile(mcp, MCPConfig(s.Exe, w.ID, s.HookSocket)); err != nil {
+	cfg := MCPConfig(s.Exe, w.ID, s.HookSocket)
+	if path, ok := s.helpersFor(w); ok {
+		cfg["mcpServers"].(map[string]any)["brigade"] = helpers.MCPServer(path)
+	}
+	if err := writeJSONFile(mcp, cfg); err != nil {
 		return "", err
 	}
 	settings := filepath.Join(s.StateDir, "claude-settings.json")

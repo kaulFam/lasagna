@@ -225,6 +225,9 @@ type CreateWork struct {
 	// Node is the joined machine to run the work on, by name; empty means
 	// this one. Only the main machine takes it.
 	Node string `json:"node,omitempty"`
+	// Helpers turns brigade's other models on or off for this work; unset
+	// takes the machine's default (GET /helpers).
+	Helpers *bool `json:"helpers,omitempty"`
 }
 
 // Patch is the body of PATCH /works/{id}.
@@ -349,6 +352,71 @@ type ChatCall struct {
 	// Agent is the subagent a Task or Agent call started, read from its
 	// own transcript.
 	Agent *ChatAgent `json:"agent,omitempty"`
+	// Helper is a run a brigade helper (another model in its own CLI) did
+	// for the agent.
+	Helper *ChatHelper `json:"helper,omitempty"`
+}
+
+// ChatHelper is one brigade run: the helper it ran on (e.g. sol), the
+// harness and model that ran it, its task and, once it ended, how and
+// with what reply. Running is set until it ended.
+type ChatHelper struct {
+	Name    string `json:"name"`
+	Run     string `json:"run,omitempty"`
+	Harness string `json:"harness,omitempty"`
+	Model   string `json:"model,omitempty"`
+	Task    string `json:"task,omitempty"`
+	// Status is how it ended: done, failed, limited or cancelled.
+	Status  string `json:"status,omitempty"`
+	Reply   string `json:"reply,omitempty"`
+	TookMS  int64  `json:"took_ms,omitempty"`
+	Running bool   `json:"running,omitempty"`
+}
+
+// Helpers is GET /helpers: the other models a work's agent can hand tasks
+// to through brigade on this machine. Tools says which CLIs are here and
+// logged in, Roster is brigade's agents, and Enabled and Allowed are the
+// machine's setting (POST /helpers changes them).
+type Helpers struct {
+	Tools   []HelperTool  `json:"tools"`
+	Roster  []HelperAgent `json:"roster"`
+	Enabled bool          `json:"enabled"`
+	// Allowed are the helpers works may use; empty means all of them.
+	Allowed []string `json:"allowed"`
+	// Ready says helpers are on and brigade is here: a new work gets them.
+	Ready bool   `json:"ready"`
+	Error string `json:"error,omitempty"`
+}
+
+// HelperTool is one CLI helpers need: whether it is installed, and
+// whether it is logged in when that can be told cheaply (LoggedIn is nil
+// when it can't).
+type HelperTool struct {
+	Name      string `json:"name"`
+	Title     string `json:"title"`
+	Installed bool   `json:"installed"`
+	LoggedIn  *bool  `json:"logged_in,omitempty"`
+	Path      string `json:"path,omitempty"`
+}
+
+// HelperAgent is one agent of brigade's roster, as `brigade agents --json`
+// gives it: its name, what it is and is best for, the CLI and model of its
+// first route, and whether a run would start now (Free) or what holds it.
+type HelperAgent struct {
+	Name        string `json:"name"`
+	Description string `json:"description,omitempty"`
+	BestFor     string `json:"best_for,omitempty"`
+	Harness     string `json:"harness,omitempty"`
+	Product     string `json:"product,omitempty"`
+	Model       string `json:"model,omitempty"`
+	Free        bool   `json:"free"`
+	State       string `json:"state,omitempty"`
+}
+
+// SetHelpers is POST /helpers.
+type SetHelpers struct {
+	Enabled bool     `json:"enabled"`
+	Allowed []string `json:"allowed"`
 }
 
 // ChatAgent is a subagent's run: its type and task, its tool calls (the
