@@ -32,6 +32,9 @@ struct WorkView: View {
             if let e = store.error {
                 ErrorBar(message: e) { store.error = nil }
             }
+            if let n = store.notice {
+                NoticeBar(message: n) { store.notice = nil }
+            }
         }
         .frame(maxWidth: .infinity)
         .background(Palette.canvas)
@@ -90,6 +93,7 @@ struct WorkHeader: View {
                 .background(Palette.node.opacity(0.12), in: Capsule())
             }
             Spacer(minLength: 12)
+            ShipButton(work: work)
             HStack(spacing: 2) {
                 IconButton(symbol: "bubble.left.and.text.bubble.right", help: "Chat", active: !store.showTerminal) {
                     store.showTerminal = false
@@ -106,6 +110,10 @@ struct WorkHeader: View {
             Menu {
                 Button("Resume") { store.resume(work.id) }
                     .disabled(work.status != Status.ended || work.isOffline)
+                Button(work.isPinned ? "Unpin" : "Pin to Top") { store.pin(work.id, !work.isPinned) }
+                    .disabled(work.isOffline)
+                Button("Show Diff") { store.sheet = .diff(work.id) }
+                    .disabled(work.isOffline)
                 Button("Open Folder in Finder") { store.openFolder(work) }
                     .disabled(work.isRemote || (work.folder ?? "").isEmpty)
                 Divider()
@@ -136,6 +144,7 @@ struct ChatView: View {
 
     var body: some View {
         let thread = store.thread(work.id)
+        let changes = StoreState.turnChanges(thread.items)
         ScrollViewReader { proxy in
             ZStack(alignment: .bottom) {
                 ScrollView {
@@ -149,6 +158,12 @@ struct ChatView: View {
                         ForEach(thread.items) { item in
                             ChatItemView(item: item, work: work)
                                 .id(item.id)
+                            if let c = changes[item.id] {
+                                ChangesCard(changes: c, work: work)
+                            }
+                        }
+                        if thread.loaded && work.isWorking && !work.isOffline {
+                            WorkingLine(since: StoreState.turnStart(thread.items) ?? store.activity[work.id])
                         }
                         if let e = thread.error {
                             VStack(spacing: 12) {
@@ -208,6 +223,44 @@ struct ChatView: View {
                 }
             }
         }
+    }
+}
+
+/// "Commit & PR": commit, push and open a PR from the work's branch, after
+/// the user's OK on the approval card, as the agent's pr_create does.
+struct ShipButton: View {
+    @Environment(AppStore.self) private var store
+    let work: Work
+
+    static func canShip(_ w: Work) -> Bool {
+        !w.isRemote && !w.isOffline && (w.repos ?? []).contains { !($0.worktree ?? "").isEmpty }
+    }
+
+    var body: some View {
+        let waiting = store.shipping.contains(work.id)
+        Button { store.sheet = .ship(work.id) } label: {
+            HStack(spacing: 5) {
+                if waiting {
+                    ProgressView().controlSize(.mini).scaleEffect(0.7)
+                    Text("Waiting for OK")
+                } else {
+                    Image(systemName: "arrow.triangle.pull").font(.system(size: 11, weight: .semibold))
+                    Text("Commit & PR")
+                }
+            }
+            .font(.system(size: 12, weight: .semibold))
+            .foregroundStyle(Palette.text)
+            .padding(.horizontal, 10)
+            .frame(height: 26)
+            .background(Palette.card, in: RoundedRectangle(cornerRadius: 8, style: .continuous))
+            .overlay(RoundedRectangle(cornerRadius: 8, style: .continuous).strokeBorder(Palette.input))
+        }
+        .buttonStyle(.plain)
+        .disabled(waiting || !Self.canShip(work))
+        .opacity(Self.canShip(work) ? 1 : 0.5)
+        .help(work.isRemote ? "Open PRs for \(work.node ?? "that machine")'s works from there"
+            : Self.canShip(work) ? "Commit, push and open a PR, after your OK"
+            : "No worktree yet: the agent's first edit in a repo makes one")
     }
 }
 

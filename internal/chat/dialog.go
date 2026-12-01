@@ -337,3 +337,47 @@ func readQuestion(lines []string) *Dialog {
 	}
 	return d
 }
+
+// inputLine is the first line of Claude Code's input box: its prompt
+// mark, then a space (often a no-break space) or nothing.
+var inputLine = regexp.MustCompile(`^\s*[❯>]([\s\x{a0}]|$)`)
+
+// modes are the footer texts of Claude Code's permission modes, as the
+// line under its input box shows them. Older versions say "auto-accept
+// edits on".
+var modes = []struct{ text, mode string }{
+	{"plan mode on", api.ModePlan},
+	{"accept edits on", api.ModeAcceptEdits},
+	{"bypass permissions on", api.ModeBypass},
+	{"auto mode on", api.ModeAuto},
+}
+
+// ReadMode reads Claude Code's permission mode from a captured agent pane:
+// the footer under its input box names every mode but the default. It is
+// "" when the pane shows no input box (a dialog is up, or the agent isn't
+// Claude Code), so the mode can't be told. Lines may hold escapes.
+func ReadMode(screen []string) string {
+	lines := make([]string, len(screen))
+	for i, l := range screen {
+		lines[i] = strings.TrimRight(Strip(l), " ")
+	}
+	end := lastIndex(lines, rule.MatchString)
+	if end < 1 {
+		return ""
+	}
+	start := lastIndex(lines[:end], rule.MatchString)
+	if start < 0 || start+1 >= end {
+		return ""
+	}
+	// The input box's first line is its prompt, not a dialog's option.
+	if first := lines[start+1]; !inputLine.MatchString(first) || option.MatchString(first) {
+		return ""
+	}
+	footer := strings.Join(lines[end+1:], "\n")
+	for _, m := range modes {
+		if strings.Contains(footer, m.text) {
+			return m.mode
+		}
+	}
+	return api.ModeDefault
+}

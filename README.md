@@ -119,6 +119,11 @@ The same works, with the agent shown as a chat. Lasagna reads Claude's transcrip
 - Type in the composer to talk to the agent. Return sends, Shift-Return adds a line, a pasted or dropped screenshot is attached, and Esc interrupts.
 - Type `/` for Claude's commands, with autocomplete: Claude Code's own, your custom commands and skills, the project's, and your plugins'. Arrow keys pick one, Tab or Enter fills it in. Commands with a screen of their own (`/model`, `/mcp`, `/resume`...) switch you to the terminal after sending.
 - Permission prompts and questions show up as cards. Press **Allow once**, **Always allow** or **Decline**, or pick an answer. The app checks the prompt is still on the agent's screen before it answers, so an old card can never type into the chat.
+- The chat follows the agent as it goes: a long command shows as "Running Bash: … · 6m 32s" with a ticking timer, "Working · 9m 28s" sits at the foot while it works, and a subagent's own calls show nested under the call that started it.
+- Chips under the composer show the model and Claude's permission mode. Pick another model (it sends `/model`), or another mode (it presses Shift+Tab until Claude shows it).
+- A turn that edited files ends with a card, "3 changed files +71 −2". **Open diff** shows the work's branch against main, per repo and per file.
+- **Commit & PR** in the header commits, pushes and opens a PR, after your OK on the same approval card the agent's `pr_create` shows.
+- Right-click a work to pin it to the top (the rail shows pins too), edit its summary, add a link, open its folder or terminal, or complete it.
 - ⌘T flips to the agent's real terminal for anything the chat can't show.
 - Notifications tell you when a work needs you, with Allow and Decline right in the notification. The menu bar and Dock badge count what's waiting, and ⌥⌘L brings Lasagna forward from anywhere.
 - ⌘N new work, ⌘E edit, ⌘L link, ⌘⌫ complete, ⌘K search, ⌘1 to ⌘9 jump between works, ⌘, settings.

@@ -21,6 +21,13 @@ struct WorkRow: View {
                         .foregroundStyle(Palette.faint)
                 }
                 Spacer(minLength: 6)
+                if work.isPinned {
+                    Image(systemName: "pin.fill")
+                        .font(.system(size: 9, weight: .semibold))
+                        .foregroundStyle(Palette.faint)
+                        .rotationEffect(.degrees(45))
+                        .help("Pinned")
+                }
                 StatusPill(work: work, age: Self.age(work, last: lastActive))
             }
             .font(.system(size: 12))

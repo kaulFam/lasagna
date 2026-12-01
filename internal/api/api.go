@@ -68,6 +68,8 @@ type Work struct {
 	// Offline is set on another machine's work while that machine isn't
 	// connected: what's shown is what it last said.
 	Offline bool `json:"offline,omitempty"`
+	// Pinned keeps the work at the top of the rail and the app's sidebar.
+	Pinned bool `json:"pinned,omitempty"`
 }
 
 // RemoteSep joins a node's name and its work's id into the id the main
@@ -103,6 +105,9 @@ type NewPR struct {
 	Title string `json:"title"`
 	Body  string `json:"body,omitempty"`
 	Draft bool   `json:"draft,omitempty"`
+	// Commit, when given, commits every change in the worktree with this
+	// message before pushing, once the user said yes.
+	Commit string `json:"commit,omitempty"`
 }
 
 // OpenedPR is the pull request a NewPR opened.
@@ -225,6 +230,9 @@ type CreateWork struct {
 // Patch is the body of PATCH /works/{id}.
 type Patch struct {
 	Summary string `json:"summary"`
+	// Pinned, when given, pins or unpins the work. A body with only it
+	// leaves the summary as it is.
+	Pinned *bool `json:"pinned,omitempty"`
 }
 
 // AddRepo is the body of POST /works/{id}/repos.
@@ -330,6 +338,96 @@ type ChatCall struct {
 	Summary string `json:"summary"`
 	OK      bool   `json:"ok"`
 	Running bool   `json:"running,omitempty"`
+	// At is when the call was made, so a running call can show how long
+	// it has run.
+	At string `json:"at,omitempty"`
+	// Path, Added and Removed are a file edit's file and its lines added
+	// and removed.
+	Path    string `json:"path,omitempty"`
+	Added   int    `json:"added,omitempty"`
+	Removed int    `json:"removed,omitempty"`
+	// Agent is the subagent a Task or Agent call started, read from its
+	// own transcript.
+	Agent *ChatAgent `json:"agent,omitempty"`
+}
+
+// ChatAgent is a subagent's run: its type and task, its tool calls (the
+// latest MaxAgentCalls, with More saying how many came before), and how
+// long it ran. Running is set until it finished.
+type ChatAgent struct {
+	Type        string     `json:"type,omitempty"`
+	Description string     `json:"description,omitempty"`
+	Calls       []ChatCall `json:"calls"`
+	More        int        `json:"more,omitempty"`
+	TookMS      int64      `json:"took_ms,omitempty"`
+	Running     bool       `json:"running,omitempty"`
+}
+
+// MaxAgentCalls is the most of a subagent's calls a chat item carries.
+const MaxAgentCalls = 50
+
+// AgentState is GET /works/{id}/mode: the model the agent last answered
+// with (from its transcript) and Claude Code's permission mode as its
+// screen shows it: "default", "accept-edits", "plan", "auto" or
+// "bypass". Either is empty when it can't be read.
+type AgentState struct {
+	Model string `json:"model,omitempty"`
+	Mode  string `json:"mode,omitempty"`
+}
+
+// Permission modes, as GET /works/{id}/mode gives them.
+const (
+	ModeDefault     = "default"
+	ModeAcceptEdits = "accept-edits"
+	ModePlan        = "plan"
+	ModeAuto        = "auto"
+	ModeBypass      = "bypass"
+)
+
+// Diff is GET /works/{id}/diff: each of the work's repos with a worktree,
+// against the branch it started from.
+type Diff struct {
+	Repos []RepoDiff `json:"repos"`
+}
+
+// RepoDiff is one repo's changes: everything on the work's branch since it
+// left Base, committed or not, and new files git doesn't track yet.
+// Uncommitted counts the files not committed, and Unpushed the commits
+// not pushed. Truncated says files or lines were left out to keep the
+// answer small.
+type RepoDiff struct {
+	Repo        string     `json:"repo"`
+	Branch      string     `json:"branch,omitempty"`
+	Base        string     `json:"base,omitempty"`
+	Files       []FileDiff `json:"files"`
+	Added       int        `json:"added"`
+	Removed     int        `json:"removed"`
+	Uncommitted int        `json:"uncommitted"`
+	Unpushed    int        `json:"unpushed"`
+	Truncated   bool       `json:"truncated,omitempty"`
+	Error       string     `json:"error,omitempty"`
+}
+
+// FileDiff is one file's changes. Status is added, modified, deleted or
+// renamed (From is then its old path).
+type FileDiff struct {
+	Path      string     `json:"path"`
+	From      string     `json:"from,omitempty"`
+	Status    string     `json:"status"`
+	Added     int        `json:"added"`
+	Removed   int        `json:"removed"`
+	Binary    bool       `json:"binary,omitempty"`
+	Hunks     []DiffHunk `json:"hunks"`
+	Truncated bool       `json:"truncated,omitempty"`
+}
+
+// DiffHunk is one @@ section of a file's diff. Each line starts with "+",
+// "-" or " ".
+type DiffHunk struct {
+	Header   string   `json:"header"`
+	OldStart int      `json:"old_start"`
+	NewStart int      `json:"new_start"`
+	Lines    []string `json:"lines"`
 }
 
 // ChatPage is GET /works/{id}/chat: items oldest first, and the cursor that

@@ -14,12 +14,14 @@
       {
         "tool": "Bash",
         "summary": "git status --short",
-        "ok": true
+        "ok": true,
+        "at": "2026-10-20T15:28:32Z"
       },
       {
         "tool": "Agent",
         "summary": "Read the unit log",
-        "ok": true
+        "ok": true,
+        "at": "2026-10-20T15:28:41Z"
       }
     ]
   },
@@ -44,17 +46,20 @@
       {
         "tool": "Agent",
         "summary": "Read the integration log",
-        "ok": true
+        "ok": true,
+        "at": "2026-10-20T15:29:02Z"
       },
       {
         "tool": "Agent",
         "summary": "Read the e2e log",
-        "ok": true
+        "ok": true,
+        "at": "2026-10-20T15:29:10Z"
       },
       {
         "tool": "Agent",
         "summary": "Check the summary table",
-        "ok": true
+        "ok": true,
+        "at": "2026-10-20T15:29:17Z"
       }
     ]
   },
@@ -73,7 +78,8 @@
       {
         "tool": "Bash",
         "summary": "gh pr view 123 --json state,title",
-        "ok": true
+        "ok": true,
+        "at": "2026-10-20T15:29:22Z"
       }
     ]
   }

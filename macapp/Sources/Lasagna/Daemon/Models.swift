@@ -34,7 +34,9 @@ struct Work: Codable, Identifiable, Hashable {
     var approvals: [Approval]?
     var node: String?
     var offline: Bool?
+    var pinned: Bool?
 
+    var isPinned: Bool { pinned ?? false }
     var isRemote: Bool { node != nil && node != "" }
     var isOffline: Bool { offline ?? false }
     var waitsOnUser: Bool { status == Status.needsInput || !(approvals ?? []).isEmpty }
@@ -161,6 +163,98 @@ struct ChatCall: Codable, Hashable {
     var summary: String
     var ok: Bool
     var running: Bool?
+    /// When the call was made, for a running call's timer.
+    var at: String?
+    /// A file edit's file, and the lines it added and removed.
+    var path: String?
+    var added: Int?
+    var removed: Int?
+    /// The subagent a Task or Agent call started.
+    var agent: ChatAgent?
+
+    var isRunning: Bool { running ?? false }
+    var date: Date? { ChatItem.parse(at) }
+}
+
+/// A subagent's run: its type and task, its latest calls (`more` came
+/// before them), how long it ran, and whether it still runs.
+struct ChatAgent: Codable, Hashable {
+    var type: String?
+    var description: String?
+    var calls: [ChatCall]
+    var more: Int?
+    var tookMs: Int64?
+    var running: Bool?
+}
+
+/// GET /works/{id}/mode: the model the agent last answered with, and
+/// Claude Code's permission mode as its screen shows it.
+struct AgentState: Codable, Hashable {
+    var model: String?
+    var mode: String?
+}
+
+enum PermissionMode {
+    static let normal = "default"
+    static let acceptEdits = "accept-edits"
+    static let plan = "plan"
+    static let auto = "auto"
+    static let bypass = "bypass"
+}
+
+/// GET /works/{id}/diff.
+struct Diff: Codable, Hashable {
+    var repos: [RepoDiff]
+}
+
+struct RepoDiff: Codable, Hashable, Identifiable {
+    var repo: String
+    var branch: String?
+    var base: String?
+    var files: [FileDiff]
+    var added: Int
+    var removed: Int
+    var uncommitted: Int
+    var unpushed: Int
+    var truncated: Bool?
+    var error: String?
+
+    var id: String { repo }
+}
+
+struct FileDiff: Codable, Hashable, Identifiable {
+    var path: String
+    var from: String?
+    var status: String
+    var added: Int
+    var removed: Int
+    var binary: Bool?
+    var hunks: [DiffHunk]
+    var truncated: Bool?
+
+    var id: String { path }
+}
+
+struct DiffHunk: Codable, Hashable {
+    var header: String
+    var oldStart: Int
+    var newStart: Int
+    var lines: [String]
+}
+
+/// The body of POST /works/{id}/prs: open a PR from the work's branch of a
+/// repo, committing what isn't committed first when `commit` is given.
+struct NewPR: Codable {
+    var repo: String
+    var title: String
+    var body: String?
+    var draft: Bool?
+    var commit: String?
+}
+
+struct OpenedPR: Codable {
+    var repo: String
+    var url: String
 }
 
 struct ChatPage: Codable {
@@ -254,7 +348,9 @@ enum JSON {
 
 extension ChatItem {
     /// When the item was said, from its RFC 3339 `at`.
-    var date: Date? {
+    var date: Date? { Self.parse(at) }
+
+    static func parse(_ at: String?) -> Date? {
         guard let at else { return nil }
         let f = ISO8601DateFormatter()
         if let d = f.date(from: at) { return d }

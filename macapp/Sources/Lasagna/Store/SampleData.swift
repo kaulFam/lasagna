@@ -5,29 +5,36 @@ import Foundation
 enum SampleData {
     static let now = Date().timeIntervalSince1970
 
+    /// A moment some seconds ago, as the daemon writes times.
+    static func ago(_ seconds: Double) -> String {
+        ISO8601DateFormatter().string(from: Date(timeIntervalSince1970: now - seconds))
+    }
+
     static let works: [Work] = [
         Work(id: "w-1a2b", summary: "Add rate limits to the public search endpoint", status: Status.needsInput,
              statusDetail: "asks permission: Bash", created: Int64(now - 120),
              tickets: [Ticket(key: "API-318", title: "Rate limit search", status: "In Progress")],
              repos: [WorkRepo(name: "api", branch: "API-318-rate-limit")]),
-        Work(id: "w-324c", summary: "Land the four PRs for the billing release", status: Status.idle,
+        Work(id: "w-324c", summary: "Land the four PRs for the billing release", folder: "/work/w-324c", status: Status.idle,
              created: Int64(now - 1440),
              tickets: [Ticket(key: "BIL-77", title: "Billing release", status: "In Review",
                               url: "https://example.atlassian.net/browse/BIL-77")],
-             repos: [WorkRepo(name: "billing-service", branch: "BIL-77-release", prs: [
+             repos: [WorkRepo(name: "billing-service", worktree: "/work/w-324c/billing-service", branch: "BIL-77-release", prs: [
                  PR(number: 812, title: "Prorate plan changes", state: "MERGED", url: "https://github.com/acme/billing-service/pull/812", ci: "passing"),
                  PR(number: 815, title: "Retry failed invoices", state: "OPEN", url: "https://github.com/acme/billing-service/pull/815", ci: "pending"),
                  PR(number: 819, title: "Tax lines on receipts", state: "OPEN", url: "https://github.com/acme/billing-service/pull/819", ci: "passing"),
                  PR(number: 821, title: "Invoice PDF footer", state: "OPEN", draft: true, url: "https://github.com/acme/billing-service/pull/821"),
              ])],
-             links: [Link(n: 1, url: "https://docs.google.com/spreadsheets/d/x", title: "Release checklist", kind: "doc")]),
+             links: [Link(n: 1, url: "https://docs.google.com/spreadsheets/d/x", title: "Release checklist", kind: "doc")],
+             pinned: true),
         Work(id: "mini:w-92fa", summary: "BIL-81: address review comments on #815", status: Status.working,
              created: Int64(now - 2460),
              tickets: [Ticket(key: "BIL-81", title: "Invoice retries", status: "In Progress")],
              repos: [WorkRepo(name: "billing-service", branch: "BIL-81-retries")], node: "mini"),
         Work(id: "w-cac8", summary: "Speed up login on the web app", status: Status.idle,
              created: Int64(now - 3 * 3600),
-             repos: [WorkRepo(name: "web", branch: "WEB-142-login"), WorkRepo(name: "api", branch: "WEB-142-login")]),
+             repos: [WorkRepo(name: "web", worktree: "/work/w-cac8/web", branch: "WEB-142-login"),
+                     WorkRepo(name: "api", worktree: "/work/w-cac8/api", branch: "WEB-142-login")]),
         Work(id: "mini:w-d426", summary: "Nightly cleanup job stopped running", status: Status.idle,
              created: Int64(now - 5 * 3600), node: "mini", offline: true),
     ]
@@ -55,11 +62,72 @@ enum SampleData {
             ChatCall(tool: "Bash", summary: "gh pr checks 815", ok: true),
         ]),
         ChatItem(id: "c6", kind: ChatKind.assistant, markdown: "No new reviews yet. #815's CI moved on: `build` passed and the integration tests are running."),
-        ChatItem(id: "c7", kind: ChatKind.user, text: "merge 815 once it's green"),
-        ChatItem(id: "c8", kind: ChatKind.tools, tookMs: 4000, calls: [
-            ChatCall(tool: "Bash", summary: "gh pr checks 815 --watch", ok: true, running: true),
+        ChatItem(id: "c7", kind: ChatKind.user, text: "add the company footer to the invoice PDF while we wait"),
+        ChatItem(id: "c8", kind: ChatKind.tools, tookMs: 41000, calls: [
+            ChatCall(tool: "Read", summary: "/work/w-324c/billing-service/pdf/invoice.go", ok: true),
+            ChatCall(tool: "Edit", summary: "/work/w-324c/billing-service/pdf/invoice.go", ok: true,
+                     path: "/work/w-324c/billing-service/pdf/invoice.go", added: 38, removed: 2),
+            ChatCall(tool: "Write", summary: "/work/w-324c/billing-service/pdf/footer.go", ok: true,
+                     path: "/work/w-324c/billing-service/pdf/footer.go", added: 27, removed: 0),
+            ChatCall(tool: "Edit", summary: "/work/w-324c/billing-service/pdf/invoice_test.go", ok: true,
+                     path: "/work/w-324c/billing-service/pdf/invoice_test.go", added: 6, removed: 0),
+            ChatCall(tool: "Bash", summary: "go test ./pdf/...", ok: true),
+        ]),
+        ChatItem(id: "c9", kind: ChatKind.assistant, markdown: "The footer is on every invoice page now, with the company address and VAT number. The PDF tests pass."),
+    ]
+
+    /// A turn in progress on another machine: a reply, then a subagent
+    /// still running, with a long test run under it.
+    static let liveChat: [ChatItem] = [
+        ChatItem(id: "l1", kind: ChatKind.user, at: ago(568), text: "address the review comments on #815"),
+        ChatItem(id: "l2", kind: ChatKind.tools, at: ago(560), tookMs: 21000, calls: [
+            ChatCall(tool: "Bash", summary: "gh pr view 815 --comments", ok: true, at: ago(560)),
+            ChatCall(tool: "Read", summary: "billing/retry.go", ok: true, at: ago(548)),
+        ]),
+        ChatItem(id: "l3", kind: ChatKind.assistant, at: ago(530),
+                 markdown: "Two comments ask for changes: cap the retry backoff at one hour, and log the invoice id on each attempt. I'll make both, then have a subagent run the slow integration suite."),
+        ChatItem(id: "l4", kind: ChatKind.tools, at: ago(520), calls: [
+            ChatCall(tool: "Edit", summary: "billing/retry.go", ok: true, at: ago(520), path: "billing/retry.go", added: 12, removed: 3),
+            ChatCall(tool: "Agent", summary: "Run the integration suite", ok: false, running: true, at: ago(392),
+                     agent: ChatAgent(type: "general-purpose", description: "Run the integration suite", calls: [
+                         ChatCall(tool: "Grep", summary: "func TestRetry", ok: true, at: ago(388)),
+                         ChatCall(tool: "Bash", summary: "go test -tags integration ./billing/...", ok: false, running: true, at: ago(380)),
+                     ], tookMs: 12000, running: true)),
         ]),
     ]
+
+    static let diff = Diff(repos: [RepoDiff(
+        repo: "billing-service", branch: "BIL-77-release", base: "origin/main",
+        files: [
+            FileDiff(path: "pdf/invoice.go", status: "modified", added: 38, removed: 2, hunks: [
+                DiffHunk(header: "@@ -41,9 +41,12 @@ func Render(inv Invoice) ([]byte, error) {", oldStart: 41, newStart: 41, lines: [
+                    " \tdoc := pdf.New(pdf.A4)",
+                    " \tdoc.SetTitle(inv.Number)",
+                    "-\tdoc.SetFooter(\"\")",
+                    "-\trenderLines(doc, inv.Lines)",
+                    "+\tdoc.SetFooterFunc(func(page int) {",
+                    "+\t\tfooter(doc, inv.Company, page)",
+                    "+\t})",
+                    "+\trenderLines(doc, inv.Lines)",
+                    "+\trenderTax(doc, inv.TaxLines)",
+                    " \treturn doc.Bytes()",
+                    " }",
+                ]),
+            ]),
+            FileDiff(path: "pdf/footer.go", status: "added", added: 27, removed: 0, hunks: [
+                DiffHunk(header: "@@ -0,0 +1,6 @@", oldStart: 0, newStart: 1, lines: [
+                    "+package pdf",
+                    "+",
+                    "+// footer draws the company's address and VAT number on a page.",
+                    "+func footer(doc *Doc, c Company, page int) {",
+                    "+\tdoc.Text(c.Address + \" · VAT \" + c.VAT)",
+                    "+}",
+                ]),
+            ]),
+            FileDiff(path: "pdf/invoice_test.go", status: "modified", added: 6, removed: 0, hunks: []),
+            FileDiff(path: "docs/old-footer.png", status: "deleted", added: 0, removed: 0, binary: true, hunks: []),
+        ],
+        added: 71, removed: 2, uncommitted: 3, unpushed: 0)])
 
     static let permission = Prompt(kind: PromptKind.permission, tool: "Bash", input: "gh pr merge 815 --squash --delete-branch",
                                    options: [PromptOption(key: "1", label: "Yes"),
@@ -91,8 +159,16 @@ enum SampleData {
             addr: "127.0.0.1:9", token: "sample")))
         s.state.works = works
         for w in works {
-            s.state.chats[w.id] = ChatThread(items: w.id == "w-324c" ? chat : [], cursor: nil, loaded: true)
+            let items = w.id == "w-324c" ? chat : w.id == "mini:w-92fa" ? liveChat : []
+            s.state.chats[w.id] = ChatThread(items: items, cursor: nil, loaded: true)
         }
+        s.agentStates["w-324c"] = AgentState(model: "claude-opus-5-5", mode: PermissionMode.plan)
+        s.agentStates["mini:w-92fa"] = AgentState(model: "claude-sonnet-5-5", mode: PermissionMode.acceptEdits)
+        s.diffs["w-324c"] = diff
+        s.diffs["w-cac8"] = Diff(repos: [
+            RepoDiff(repo: "web", branch: "WEB-142-login", base: "origin/main", files: [], added: 54, removed: 19, uncommitted: 2, unpushed: 1),
+            RepoDiff(repo: "api", branch: "WEB-142-login", base: "origin/main", files: [], added: 0, removed: 0, uncommitted: 0, unpushed: 0),
+        ])
         if let p = prompt { s.state.prompts[selected] = p }
         s.selectedID = selected
         s.connection = .live

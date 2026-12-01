@@ -178,6 +178,21 @@ final class DaemonClient: @unchecked Sendable {
 
     func prompt(_ id: String) async throws -> Prompt { try await get(work(id) + "/prompt") }
 
+    func mode(_ id: String) async throws -> AgentState { try await get(work(id) + "/mode") }
+    func diff(_ id: String) async throws -> Diff { try await get(work(id) + "/diff") }
+
+    func setPinned(_ id: String, _ pinned: Bool) async throws -> Work {
+        try await call("PATCH", work(id), ["pinned": pinned])
+    }
+
+    /// Asks to open a PR. The daemon holds it until the user says yes on
+    /// the work's approval card, so this waits as long as that can take.
+    func openPR(_ id: String, _ pr: NewPR) async throws -> OpenedPR {
+        var req = request("POST", work(id) + "/prs", body: try JSON.encoder.encode(pr))
+        req.timeoutInterval = 15 * 60
+        return try JSON.decoder.decode(OpenedPR.self, from: try await send(req))
+    }
+
     /// Answers the dialog on screen. A 409 means it is no longer the one
     /// answered; its body is the dialog shown now.
     func answer(_ id: String, _ a: Answer) async throws {

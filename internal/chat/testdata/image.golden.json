@@ -21,18 +21,21 @@
       {
         "tool": "Bash",
         "summary": "unzip -o ~/Downloads/test-logs.zip -d /tmp/logs",
-        "ok": true
+        "ok": true,
+        "at": "2026-10-22T14:00:00Z"
       },
       {
         "tool": "bash",
         "summary": "recent failures",
-        "ok": false
+        "ok": false,
+        "at": "2026-10-22T14:00:02Z"
       },
       {
         "tool": "Bash",
         "summary": "ls /tmp/logs/missing",
         "ok": false,
-        "running": true
+        "running": true,
+        "at": "2026-10-22T14:00:09Z"
       }
     ]
   }

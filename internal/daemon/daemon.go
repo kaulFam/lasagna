@@ -150,6 +150,8 @@ func (s *Server) routes(guard func(http.HandlerFunc) http.HandlerFunc) http.Hand
 	mux.HandleFunc("GET /works/{id}/approvals", guard(s.remoteOr(answerApprovals, s.approvalsHandler)))
 	mux.HandleFunc("GET /works/{id}/chat", guard(s.remoteOr(answerRaw, s.chatHandler)))
 	mux.HandleFunc("GET /works/{id}/prompt", guard(s.remoteOr(answerRaw, s.promptHandler)))
+	mux.HandleFunc("GET /works/{id}/mode", guard(s.remoteOr(answerRaw, s.modeHandler)))
+	mux.HandleFunc("GET /works/{id}/diff", guard(s.remoteOr(answerRaw, s.diffHandler)))
 	mux.HandleFunc("POST /works/{id}/prompt", guard(s.remoteOr(answerRaw, s.answerHandler)))
 	mux.HandleFunc("POST /approvals/{id}", guard(s.remoteOr(answerRaw, s.decideHandler)))
 	mux.HandleFunc("GET /repos", guard(s.reposHandler))
@@ -772,6 +774,21 @@ func (s *Server) SetSummary(id, summary string) (api.Work, error) {
 	return s.changed(id)
 }
 
+// SetPinned pins a work to the top of the rail and the app's sidebar, or
+// unpins it.
+func (s *Server) SetPinned(id string, pinned bool) (api.Work, error) {
+	s.changing.Lock()
+	defer s.changing.Unlock()
+	if err := s.Store.SetPinned(id, pinned); err != nil {
+		return api.Work{}, err
+	}
+	w, err := s.Get(id)
+	if err == nil {
+		s.publish("updated", w)
+	}
+	return w, err
+}
+
 // AddRepo makes a worktree of one of the work dir's repos inside the work's
 // folder, on the work's branch.
 func (s *Server) AddRepo(id, name string) (api.Work, error) {
@@ -1062,6 +1079,9 @@ func (s *Server) Hook(h api.Hook) error {
 	if err := s.setStatus(h.Work, status, detail); err != nil {
 		return err
 	}
+	// A work already working when the daemon started is followed from its
+	// next hook.
+	s.followChat(h.Work, status)
 	// Claude is at its prompt after a Stop, whether or not it asked
 	// something, so what was queued for it can go in.
 	if status == api.StatusIdle || h.Event == "Stop" {
@@ -1079,6 +1099,7 @@ func (s *Server) setStatus(id, status, detail string) error {
 	s.broadcast(api.Event{Type: "status", ID: id, Status: status, Detail: detail})
 	s.mu.Unlock()
 	s.promptStatus(id, status, detail)
+	s.followChat(id, status)
 	return nil
 }
 
@@ -1246,6 +1267,13 @@ func (s *Server) patchHandler(w http.ResponseWriter, r *http.Request) {
 	if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
 		http.Error(w, err.Error(), http.StatusBadRequest)
 		return
+	}
+	if req.Pinned != nil {
+		wk, err := s.SetPinned(r.PathValue("id"), *req.Pinned)
+		if err != nil || strings.TrimSpace(req.Summary) == "" {
+			reply(w, http.StatusOK, wk, err)
+			return
+		}
 	}
 	wk, err := s.SetSummary(r.PathValue("id"), req.Summary)
 	reply(w, http.StatusOK, wk, err)

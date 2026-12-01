@@ -297,3 +297,25 @@ func TestApplySkipsUnknownEvents(t *testing.T) {
 		}
 	}
 }
+
+// Pinned works come first, and the cursor stays on its work when a pin
+// moves it.
+func TestPinnedFirst(t *testing.T) {
+	works := []api.Work{{ID: "w-1"}, {ID: "w-2", Pinned: true}, {ID: "w-3"}, {ID: "w-4", Pinned: true}}
+	var ids []string
+	for _, w := range Pinned(works) {
+		ids = append(ids, w.ID)
+	}
+	if got := strings.Join(ids, " "); got != "w-2 w-4 w-1 w-3" {
+		t.Fatalf("order %s", got)
+	}
+	m := model{works: []api.Work{{ID: "w-1"}, {ID: "w-2"}, {ID: "w-3"}}, cursor: 2}
+	next, _ := m.Update(eventMsg(api.Event{Type: "updated", Work: &api.Work{ID: "w-3", Pinned: true}}))
+	m = next.(model)
+	if m.works[0].ID != "w-3" || m.cursor != 0 {
+		t.Fatalf("works %v, cursor %d", m.works, m.cursor)
+	}
+	if card := Card(m.works[0], 40, false, false, ""); !strings.Contains(card, "pinned") {
+		t.Fatalf("card doesn't say pinned:\n%s", card)
+	}
+}

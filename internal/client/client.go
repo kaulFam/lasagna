@@ -278,6 +278,27 @@ func (c *Client) Prompt(id string) (api.Prompt, error) {
 	return p, err
 }
 
+// Mode is the model a work's agent last answered with and the permission
+// mode its screen shows.
+func (c *Client) Mode(id string) (api.AgentState, error) {
+	var st api.AgentState
+	err := c.do("GET", "/works/"+url.PathEscape(id)+"/mode", nil, &st)
+	return st, err
+}
+
+// Diff is what a work changed in each repo it has a worktree of.
+func (c *Client) Diff(id string) (api.Diff, error) {
+	var d api.Diff
+	err := c.do("GET", "/works/"+url.PathEscape(id)+"/diff", nil, &d)
+	return d, err
+}
+
+// SetPinned pins a work to the top of the rail, or unpins it.
+func (c *Client) SetPinned(id string, pinned bool) (api.Work, error) {
+	var w api.Work
+	return w, c.do("PATCH", "/works/"+url.PathEscape(id), api.Patch{Pinned: &pinned}, &w)
+}
+
 // Answer answers the dialog a work's agent shows, if it is still the one
 // with a.Seen.
 func (c *Client) Answer(id string, a api.Answer) error {
