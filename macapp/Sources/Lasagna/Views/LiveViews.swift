@@ -48,14 +48,23 @@ struct RunningCallRow: View {
     var body: some View {
         HStack(spacing: 6) {
             ProgressView().controlSize(.mini).scaleEffect(0.8)
-            Text("Running \(call.tool)\(call.summary.isEmpty ? "" : ":")")
-                .foregroundStyle(Palette.text2)
-                .layoutPriority(1)
-            Text(call.summary)
-                .font(Theme.mono)
-                .foregroundStyle(Palette.muted)
-                .lineLimit(1)
-                .truncationMode(.middle)
+            if let h = call.helper {
+                Text("Asking \(h.name)")
+                    .foregroundStyle(Palette.text2)
+                    .layoutPriority(1)
+                if let cli = HelperRunGroup.harness(h.harness) {
+                    Text("in \(cli)").foregroundStyle(Palette.muted)
+                }
+            } else {
+                Text("Running \(ToolName.pretty(call.tool))\(call.summary.isEmpty ? "" : ":")")
+                    .foregroundStyle(Palette.text2)
+                    .layoutPriority(1)
+                Text(call.summary)
+                    .font(Theme.mono)
+                    .foregroundStyle(Palette.muted)
+                    .lineLimit(1)
+                    .truncationMode(.middle)
+            }
             if let at = call.date {
                 Text("·").foregroundStyle(Palette.faint)
                 Elapsed(since: at)
@@ -77,7 +86,7 @@ struct CallRow: View {
                 .font(.system(size: 10, weight: .bold))
                 .foregroundStyle(call.isRunning ? Palette.muted : call.ok ? Palette.success : Palette.danger)
                 .frame(width: 12)
-            Text(call.tool)
+            Text(ToolName.pretty(call.tool))
                 .font(.system(size: 12, weight: .medium))
                 .foregroundStyle(Palette.text2)
             Text(call.summary)
@@ -200,6 +209,107 @@ struct SubagentGroup: View {
     }
 }
 
+/// A brigade run under the call that started it: the helper, a badge for
+/// the CLI it ran in, its task and how long it took, and once it ended, its
+/// reply. A running one ticks.
+struct HelperRunGroup: View {
+    let call: ChatCall
+    let helper: ChatHelper
+    @State private var open: Bool
+
+    init(call: ChatCall, helper: ChatHelper, open: Bool? = nil) {
+        self.call = call
+        self.helper = helper
+        _open = State(initialValue: open ?? (helper.isRunning || helper.reply != nil))
+    }
+
+    /// The CLI a harness name stands for.
+    static func harness(_ name: String?) -> String? {
+        switch name {
+        case "codex": return "Codex"
+        case "agy": return "Antigravity"
+        case "claude": return "Claude Code"
+        case let n?: return n
+        default: return nil
+        }
+    }
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 6) {
+            Button {
+                withAnimation(.easeOut(duration: 0.15)) { open.toggle() }
+            } label: {
+                HStack(spacing: 6) {
+                    if helper.isRunning {
+                        ProgressView().controlSize(.mini).scaleEffect(0.7)
+                    } else {
+                        Image(systemName: helper.status == "done" ? "sparkles" : "exclamationmark.triangle")
+                            .font(.system(size: 10, weight: .semibold))
+                            .foregroundStyle(helper.status == "done" ? Palette.primary : Palette.warning)
+                    }
+                    Text(helper.name)
+                        .font(.system(size: 12, weight: .semibold))
+                        .foregroundStyle(Palette.text2)
+                    if let h = Self.harness(helper.harness) {
+                        Text(h)
+                            .font(.system(size: 10, weight: .semibold))
+                            .foregroundStyle(Palette.primary)
+                            .padding(.horizontal, 6)
+                            .frame(height: 16)
+                            .background(Palette.primary.opacity(0.12), in: Capsule())
+                    }
+                    Text(helper.task ?? call.summary)
+                        .font(.system(size: 12))
+                        .foregroundStyle(Palette.muted)
+                        .lineLimit(1)
+                        .truncationMode(.tail)
+                    Text("·").foregroundStyle(Palette.faint)
+                    Group {
+                        if helper.isRunning {
+                            Elapsed(since: call.date)
+                        } else if let s = helper.status, s != "done" {
+                            Text(s)
+                        } else {
+                            Text(ToolGroup.took(helper.tookMs))
+                        }
+                    }
+                    .font(.system(size: 12))
+                    .foregroundStyle(Palette.faint)
+                    Image(systemName: "chevron.right")
+                        .font(.system(size: 8, weight: .semibold))
+                        .foregroundStyle(Palette.faint)
+                        .rotationEffect(.degrees(open ? 90 : 0))
+                }
+                .contentShape(Rectangle())
+            }
+            .buttonStyle(.plain)
+            if open {
+                Group {
+                    if let reply = helper.reply, !reply.isEmpty {
+                        Text(reply)
+                            .font(.system(size: 13))
+                            .foregroundStyle(Palette.text2)
+                            .textSelection(.enabled)
+                            .lineSpacing(2)
+                    } else {
+                        Text(helper.isRunning ? "Working on it in \(Self.harness(helper.harness) ?? "its CLI")…" : "No reply")
+                            .font(.system(size: 12))
+                            .foregroundStyle(Palette.faint)
+                    }
+                }
+                .padding(.leading, 12)
+                .overlay(alignment: .leading) {
+                    Rectangle().fill(Palette.primary.opacity(0.35)).frame(width: 2)
+                }
+                .padding(.leading, 5)
+            }
+        }
+        .padding(10)
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .surface(Palette.card, radius: 10)
+    }
+}
+
 /// The files a turn edited: "3 changed files +71 −2", opening to the list,
 /// with the work's whole diff a click away.
 struct ChangesCard: View {
@@ -297,5 +407,26 @@ struct NoticeBar: View {
         .padding(.horizontal, 16)
         .padding(.vertical, 8)
         .background(Palette.success.opacity(0.1))
+    }
+}
+
+/// Tool names as people read them: an MCP tool's "mcp__brigade__run"
+/// reads "brigade run".
+enum ToolName {
+    static func pretty(_ tool: String) -> String {
+        guard tool.hasPrefix("mcp__") else { return tool }
+        let parts = tool.dropFirst(5).components(separatedBy: "__")
+        return parts.joined(separator: " ").replacingOccurrences(of: "_", with: " ")
+    }
+
+    /// A roster state in words: "unset_var" reads "Needs setup".
+    static func state(_ s: String?) -> String {
+        switch s {
+        case "free"?: return "Free"
+        case "full"?: return "Full"
+        case "unset_var"?: return "Needs setup"
+        case let x? where !x.isEmpty: return x.replacingOccurrences(of: "_", with: " ").capitalized
+        default: return "Busy"
+        }
     }
 }

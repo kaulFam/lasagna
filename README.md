@@ -45,7 +45,7 @@ Then open **Lasagna** from your Applications folder (or run `lasagna app`), pres
 ## Contents
 
 - [Getting started](#getting-started)
-- [The Mac app](#the-mac-app): [chat](#a-live-chat-with-each-agent) · [commands and pickers](#commands-models-and-modes) · [diffs and PRs](#diffs-and-pull-requests) · [shortcuts](#notifications-and-shortcuts)
+- [The Mac app](#the-mac-app): [chat](#a-live-chat-with-each-agent) · [commands and pickers](#commands-models-and-modes) · [other models](#other-models-brigade) · [diffs and PRs](#diffs-and-pull-requests) · [shortcuts](#notifications-and-shortcuts)
 - [Works](#works): tickets, links, approvals, hand-offs, finishing
 - [More machines](#more-machines)
 - [The terminal UI](#the-terminal-ui)
@@ -108,7 +108,15 @@ The same works, with each agent shown as a chat. Lasagna reads Claude's transcri
 </p>
 
 - Type `/` for Claude's commands with autocomplete: Claude Code's own, your commands and skills, the project's and your plugins'. Commands with a screen of their own (`/model`, `/mcp`, `/resume`...) switch you to the terminal.
-- Chips under the composer show the model and Claude's permission mode, and switch either with a click.
+- Chips under the composer show the model and Claude's permission mode, and switch either with a click. The model list has Claude Code's aliases (Fable, Opus, Sonnet, Haiku), the models your Claude settings name, and **Other…** for any model ID.
+
+### Other models (brigade)
+
+Claude leads each work, and with [brigade](https://github.com/sddamico/brigade) set up it can hand tasks to other models in their own CLIs: sol in Codex, neon in Antigravity and the rest of brigade's roster. Ask for a second opinion, a review or some research in parallel, and the reply comes back into the chat as its own card, with the model it ran on.
+
+- **Settings > Models** shows what's set up (brigade, Codex CLI, Antigravity CLI) with the commands to install and log in to what's missing, brigade's roster with what each model is best for and whether it has room now, and which helpers works may use.
+- New work has a **Helpers** switch to turn them off for one work.
+- Lasagna hands brigade's tools to each agent itself, so there's no Claude plugin to install and your Claude settings stay as they are.
 
 ### Diffs and pull requests
 

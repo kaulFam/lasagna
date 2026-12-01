@@ -27,7 +27,20 @@ type Config struct {
 	Web Web `yaml:"web,omitempty"`
 	// Remote is the main machine this one joined, if any.
 	Remote Remote `yaml:"remote,omitempty"`
+	// Helpers are the other models works' agents may hand tasks to through
+	// brigade.
+	Helpers Helpers `yaml:"helpers,omitempty"`
 }
+
+// Helpers is the helpers setting: Enabled unset means on wherever brigade
+// is installed, and an empty Allowed means every agent of its roster.
+type Helpers struct {
+	Enabled *bool    `yaml:"enabled,omitempty"`
+	Allowed []string `yaml:"allowed,omitempty"`
+}
+
+// HelpersOn reports whether works get helpers by default.
+func (c Config) HelpersOn() bool { return c.Helpers.Enabled == nil || *c.Helpers.Enabled }
 
 // Web says whether the daemon serves the web UI on the tailnet, and on
 // which port. It is changed with `lasagna web on|off` or w on the rail.

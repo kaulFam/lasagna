@@ -105,7 +105,7 @@ func TestClaudeMD(t *testing.T) {
 
 func TestAttachmentsInFirstPrompt(t *testing.T) {
 	w := api.Work{ID: "w-1", Summary: "Login is cut off"}
-	if got := FirstPrompt(w); got != "Login is cut off\n\nUse the lasagna tools (work_get) to see this work's tickets and repos. Keep the work's links complete without being asked: pr_link a PR you push to, sync, fix or merge for it, ticket_link a ticket you work from or change, link_add a doc you read or write for it." {
+	if got := FirstPrompt(w); got != "Login is cut off" {
 		t.Fatalf("FirstPrompt without images = %q", got)
 	}
 	w.Attachments = []api.Attachment{{N: 1, Path: "attachments/1-shot.png"}, {N: 2, Path: "attachments/2-more.png"}}

@@ -55,6 +55,10 @@ type Parser struct {
 	// agents are subagents told before the call that started them was
 	// read, by that call's tool_use id.
 	agents map[string]api.ChatAgent
+	// helpers finds the call that started a brigade run by the run's id,
+	// and waits the run a wait call waits on, by its tool_use id.
+	helpers map[string]callRef
+	waits   map[string]string
 }
 
 type entry struct {
@@ -74,7 +78,7 @@ type callRef struct {
 // NewParser returns a parser with nothing read yet.
 func NewParser() *Parser {
 	return &Parser{calls: map[string]callRef{}, questions: map[string][]*entry{}, changed: map[*entry]bool{},
-		agents: map[string]api.ChatAgent{}}
+		agents: map[string]api.ChatAgent{}, helpers: map[string]callRef{}, waits: map[string]string{}}
 }
 
 // NewAgentParser returns a parser for a subagent's own transcript.
@@ -113,6 +117,8 @@ type block struct {
 	Input     json.RawMessage `json:"input"`
 	ToolUseID string          `json:"tool_use_id"`
 	IsError   bool            `json:"is_error"`
+	// Content is a tool result's: a string, or text blocks.
+	Content json.RawMessage `json:"content"`
 }
 
 // Line reads one transcript line. Lines it doesn't know, or can't read,
@@ -198,6 +204,12 @@ func (p *Parser) assistant(l line, at time.Time) {
 			if a, ok := p.agents[b.ID]; ok {
 				call.Agent = &a
 				delete(p.agents, b.ID)
+			}
+			if h := helperStart(b.Name, b.Input); h != nil {
+				call.Helper = h
+			}
+			if run := helperWait(b.Name, b.Input); run != "" {
+				p.waits[b.ID] = run
 			}
 			g.item.Calls = append(g.item.Calls, call)
 			p.calls[b.ID] = callRef{e: g, n: len(g.item.Calls) - 1}
@@ -308,7 +320,7 @@ func (p *Parser) user(l line, at time.Time) {
 		case strings.HasPrefix(t, "<"):
 			// Command output, reminders and hook output, not the user's words.
 		default:
-			said = append(said, t)
+			said = append(said, strings.TrimSpace(strings.TrimSuffix(strings.TrimSpace(t), oldReminder)))
 		}
 	}
 	if len(said) == 0 && images == 0 {
@@ -334,6 +346,9 @@ func (p *Parser) result(b block, kept json.RawMessage, at time.Time) {
 	}
 	c := &ref.e.item.Calls[ref.n]
 	c.OK, c.Running = !b.IsError, false
+	if c.Helper != nil || p.waits[b.ToolUseID] != "" {
+		p.helperResult(ref, b, at)
+	}
 	if c.Path != "" && c.OK {
 		c.Added, c.Removed = editLines(kept)
 	}
@@ -591,3 +606,8 @@ func Capped(it api.ChatItem) api.ChatItem {
 		}
 	}
 }
+
+// oldReminder is the tail Lasagna added to a work's first message before
+// v0.3.2 (work.OldReminder; chat can't import work). It's instructions
+// for the agent, not the user's words, so the chat leaves it out.
+const oldReminder = "Use the lasagna tools (work_get) to see this work's tickets and repos. Keep the work's links complete without being asked: pr_link a PR you push to, sync, fix or merge for it, ticket_link a ticket you work from or change, link_add a doc you read or write for it."

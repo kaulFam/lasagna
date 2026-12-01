@@ -33,7 +33,7 @@ func TestClaudeStartsWithToolsSettingsAndWorkdir(t *testing.T) {
 	for i := 0; i < 100; i++ {
 		// The stub may still be writing the file: wait for its last line.
 		if b, err := os.ReadFile(filepath.Join(dir, "claude-args")); err == nil &&
-			strings.HasSuffix(strings.TrimRight(string(b), "\n"), "link_add a doc you read or write for it.") {
+			strings.HasSuffix(strings.TrimRight(string(b), "\n"), "B2B-1 speed up login") {
 			args = strings.Split(strings.TrimRight(string(b), "\n"), "\n")
 			break
 		}
@@ -46,7 +46,7 @@ func TestClaudeStartsWithToolsSettingsAndWorkdir(t *testing.T) {
 		t.Fatalf("claude args = %q", args)
 	}
 	// The prompt is the one argument left, over several lines.
-	if prompt := strings.Join(args[len(want):], "\n"); !strings.HasPrefix(prompt, "B2B-1 speed up login") || !strings.HasSuffix(prompt, "link_add a doc you read or write for it.") {
+	if prompt := strings.Join(args[len(want):], "\n"); prompt != "B2B-1 speed up login" {
 		t.Fatalf("prompt = %q", prompt)
 	}
 

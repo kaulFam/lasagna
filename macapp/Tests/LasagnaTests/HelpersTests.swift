@@ -1,0 +1,57 @@
+import XCTest
+@testable import Lasagna
+
+final class HelpersTests: XCTestCase {
+    /// The model chip offers Claude Code's aliases (Fable among them), then
+    /// the models the user's settings name, then the one the agent is on,
+    /// each once.
+    func testModelChoices() {
+        let settings = ClaudeModels.parse(Data(#"{"model":"claude-opus-5-5[1m]","availableModels":["sonnet","claude-fable-5-2"]}"#.utf8))
+        XCTAssertEqual(settings, ClaudeModels(model: "claude-opus-5-5[1m]", available: ["sonnet", "claude-fable-5-2"]))
+        let choices = ModelName.choices(current: "claude-haiku-5-5", settings: settings)
+        XCTAssertEqual(choices.map(\.id), ["fable", "opus", "sonnet", "haiku", "default",
+                                           "claude-opus-5-5[1m]", "claude-fable-5-2", "claude-haiku-5-5"])
+        XCTAssertEqual(choices[6].label, "Fable 5.2")
+        XCTAssertTrue(ModelName.isCurrent(choices[3], current: "claude-haiku-5-5"))
+        XCTAssertTrue(ModelName.isCurrent(choices[7], current: "claude-haiku-5-5"))
+        XCTAssertFalse(ModelName.isCurrent(choices[1], current: "claude-haiku-5-5"))
+        XCTAssertEqual(ClaudeModels.parse(Data("not json".utf8)), ClaudeModels())
+    }
+
+    /// GET /helpers decodes, and switching one helper off keeps the rest;
+    /// all of them on again is an empty list.
+    func testHelpersAndAllowed() throws {
+        let json = #"{"tools":[{"name":"brigade","title":"brigade","installed":true,"path":"/x/brigade"},{"name":"codex","title":"Codex CLI","installed":true,"logged_in":false},{"name":"agy","title":"Antigravity CLI","installed":false}],"roster":[{"name":"sol","best_for":"everyday work","harness":"codex","product":"Codex","model":"gpt-6.2-sol","free":true,"state":"free"},{"name":"neon","free":false,"state":"full"}],"enabled":true,"allowed":[],"ready":true}"#
+        let h = try JSON.decoder.decode(Helpers.self, from: Data(json.utf8))
+        XCTAssertEqual(h.roster.map(\.name), ["sol", "neon"])
+        XCTAssertEqual(h.roster[0].bestFor, "everyday work")
+        XCTAssertEqual(HelperSetup.state(h.tool("codex")!), "Installed, not logged in")
+        XCTAssertFalse(HelperSetup.ok(h.tool("agy")!))
+        XCTAssertTrue(ModelsSettings.allowed("neon", h.allowed))
+        let off = ModelsSettings.toggle("neon", false, h)
+        XCTAssertEqual(off, ["sol"])
+        var only = h
+        only.allowed = off
+        XCTAssertFalse(ModelsSettings.allowed("neon", only.allowed))
+        XCTAssertEqual(ModelsSettings.toggle("neon", true, only), [])
+        XCTAssertEqual(HelperRunGroup.harness("agy"), "Antigravity")
+        XCTAssertEqual(ToolName.pretty("mcp__brigade__run"), "brigade run")
+        XCTAssertEqual(ToolName.pretty("Bash"), "Bash")
+        XCTAssertEqual(ToolName.state("unset_var"), "Needs setup")
+    }
+}
+
+final class HelperStatusTests: XCTestCase {
+    func testLabels() {
+        func agent(_ status: String?, _ detail: String? = nil, free: Bool = true, cost: Double? = nil) -> HelperAgent {
+            HelperAgent(name: "x", free: free, costPerTask: cost, status: status, detail: detail)
+        }
+        XCTAssertEqual(HelperStatus.label(agent("ready")), "Ready")
+        XCTAssertEqual(HelperStatus.label(agent("ready", "2 running")), "Ready · 2 running")
+        XCTAssertEqual(HelperStatus.label(agent("not_installed")), "Not installed")
+        XCTAssertEqual(HelperStatus.label(agent("not_signed_in")), "Not signed in")
+        XCTAssertEqual(HelperStatus.label(agent("limited", "until 15:00")), "Limited · until 15:00")
+        XCTAssertEqual(HelperStatus.cost(agent("ready", cost: 1.01)), "$1.01/task")
+        XCTAssertEqual(HelperStatus.cost(agent("ready")), "–")
+    }
+}

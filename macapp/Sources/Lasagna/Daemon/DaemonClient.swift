@@ -209,6 +209,14 @@ final class DaemonClient: @unchecked Sendable {
 
     func healthInfo() async throws -> Health { try await get("/health") }
     func web() async throws -> WebStatus { try await get("/web") }
+    /// This machine's helpers, or with node a joined machine's.
+    func helpers(node: String? = nil) async throws -> Helpers {
+        try await get("/helpers", query: node.map { [URLQueryItem(name: "node", value: $0)] } ?? [])
+    }
+    func setHelpers(enabled: Bool, allowed: [String]) async throws -> Helpers {
+        struct Set: Encodable { var enabled: Bool; var allowed: [String] }
+        return try await call("POST", "/helpers", Set(enabled: enabled, allowed: allowed))
+    }
     func setWeb(_ on: Bool) async throws -> WebStatus { try await call("POST", "/web", ["enabled": on]) }
     func invite() async throws -> NodeInvite { try await call("POST", "/nodes/invite", [String: String]()) }
     func removeNode(_ idOrName: String) async throws {

@@ -13,6 +13,11 @@ struct NewWorkSheet: View {
     @State private var images: [(name: String, data: Data)] = []
     @State private var busy = false
     @State private var error: String?
+    /// The chosen machine's helpers, and whether this work uses them.
+    @State private var helpers: Helpers?
+    @State private var useHelpers = true
+    /// Set by the snapshot test, in place of asking the daemon.
+    var previewHelpers: Helpers?
     @FocusState private var summaryFocused: Bool
 
     static let keyPattern = try! NSRegularExpression(pattern: #"\b[A-Z][A-Z0-9]+-[0-9]+\b"#)
@@ -77,6 +82,9 @@ struct NewWorkSheet: View {
                     }
                 }
             }
+            if let h = helpers ?? previewHelpers, h.tool("brigade")?.installed == true {
+                HelpersToggle(helpers: h, on: $useHelpers)
+            }
             HStack(spacing: 8) {
                 Image(systemName: "photo.on.rectangle.angled").foregroundStyle(Palette.muted)
                 Text(images.isEmpty ? "Paste or drop screenshots" : "\(images.count) image\(images.count == 1 ? "" : "s") attached")
@@ -111,10 +119,22 @@ struct NewWorkSheet: View {
         .frame(width: 520)
         .background(Palette.card)
         .task { await store.refreshMachines() }
+        .task(id: node) { await loadHelpers() }
         .onAppear {
             space = store.client.config.lastJiraSpace
             summaryFocused = true
         }
+    }
+
+    /// Asks the chosen machine for its helpers; the toggle starts at its
+    /// default.
+    private func loadHelpers() async {
+        guard previewHelpers == nil else {
+            useHelpers = previewHelpers?.ready ?? false
+            return
+        }
+        helpers = try? await store.client.helpers(node: node.isEmpty ? nil : node)
+        useHelpers = helpers?.ready ?? false
     }
 
     private func create() {
@@ -126,7 +146,8 @@ struct NewWorkSheet: View {
                 try await store.create(summary: summary.trimmingCharacters(in: .whitespacesAndNewlines),
                                        jiraSpace: keysFound ? "" : space.trimmingCharacters(in: .whitespaces),
                                        node: node.isEmpty ? nil : node,
-                                       images: images.map { ($0.name, $0.data) })
+                                       images: images.map { ($0.name, $0.data) },
+                                       helpers: helpers?.tool("brigade")?.installed == true ? useHelpers : nil)
                 dismiss()
             } catch {
                 self.error = error.localizedDescription
@@ -222,5 +243,28 @@ struct RoomChip<Content: View>: View {
                 .foregroundStyle(Palette.muted)
             }
         }
+    }
+}
+
+/// New work's helpers switch: other models the work's agent may hand tasks
+/// to through brigade, named.
+struct HelpersToggle: View {
+    let helpers: Helpers
+    @Binding var on: Bool
+
+    var body: some View {
+        let names = helpers.roster.map(\.name).filter { ModelsSettings.allowed($0, helpers.allowed) }
+        HStack(alignment: .top, spacing: 10) {
+            Image(systemName: "sparkles").foregroundStyle(Palette.primary).padding(.top, 2)
+            VStack(alignment: .leading, spacing: 2) {
+                Text("Helpers").font(.system(size: 13, weight: .medium)).foregroundStyle(Palette.text)
+                Text(names.isEmpty ? "Other models through brigade" : "Claude can hand tasks to " + names.joined(separator: ", "))
+                    .font(.system(size: 12)).foregroundStyle(Palette.muted).lineLimit(2)
+            }
+            Spacer()
+            Toggle("", isOn: $on).toggleStyle(.switch).labelsHidden().controlSize(.small)
+        }
+        .padding(10)
+        .surface(Palette.canvas, radius: 10)
     }
 }

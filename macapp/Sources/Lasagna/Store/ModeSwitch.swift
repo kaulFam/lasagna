@@ -44,11 +44,41 @@ enum ModeSwitch {
     }
 }
 
+/// A model the model chip offers: what `/model` is sent, and its label.
+struct ModelChoice: Hashable, Identifiable {
+    var id: String
+    var label: String
+}
+
 /// Claude models as the app shows them, and the aliases /model takes.
 enum ModelName {
     static let aliases: [(alias: String, label: String)] = [
-        ("opus", "Opus"), ("sonnet", "Sonnet"), ("haiku", "Haiku"), ("default", "Default"),
+        ("fable", "Fable"), ("opus", "Opus"), ("sonnet", "Sonnet"), ("haiku", "Haiku"), ("default", "Default"),
     ]
+
+    /// What the model chip offers: Claude Code's aliases, then the models
+    /// the user's Claude settings name, then the model the agent is on
+    /// now, each once. A model id reads by its short name ("Opus 5.5").
+    static func choices(current: String?, settings: ClaudeModels = .read()) -> [ModelChoice] {
+        var out = aliases.map { ModelChoice(id: $0.alias, label: $0.label) }
+        var seen = Set(out.map(\.id))
+        func add(_ id: String?) {
+            guard let id = id?.trimmingCharacters(in: .whitespaces), !id.isEmpty, !seen.contains(id) else { return }
+            seen.insert(id)
+            out.append(ModelChoice(id: id, label: aliases.first { $0.alias == id }?.label ?? short(id)))
+        }
+        add(settings.model)
+        settings.available.forEach { add($0) }
+        add(current)
+        return out
+    }
+
+    /// Whether choice is the model the agent is on.
+    static func isCurrent(_ choice: ModelChoice, current: String?) -> Bool {
+        guard let current, !current.isEmpty else { return false }
+        if choice.id == current { return true }
+        return aliases.contains { $0.alias == choice.id } && short(current).lowercased().hasPrefix(choice.id)
+    }
 
     /// "claude-opus-5-5" reads "Opus 5.5"; a date at its end is dropped.
     static func short(_ model: String?) -> String {
@@ -60,5 +90,25 @@ enum ModelName {
         guard let family = parts.first else { return model ?? "Model" }
         let version = parts.dropFirst().filter { Int($0) != nil }.joined(separator: ".")
         return family.prefix(1).uppercased() + family.dropFirst() + (version.isEmpty ? "" : " " + version)
+    }
+}
+
+/// The models the user's Claude settings name: its `model` and any
+/// available-models list (`availableModels`), read from
+/// ~/.claude/settings.json and never written.
+struct ClaudeModels: Equatable {
+    var model: String?
+    var available: [String] = []
+
+    static func read(_ url: URL = FileManager.default.homeDirectoryForCurrentUser
+        .appendingPathComponent(".claude/settings.json")) -> ClaudeModels {
+        guard let data = try? Data(contentsOf: url) else { return ClaudeModels() }
+        return parse(data)
+    }
+
+    static func parse(_ data: Data) -> ClaudeModels {
+        guard let obj = (try? JSONSerialization.jsonObject(with: data)) as? [String: Any] else { return ClaudeModels() }
+        let available = (obj["availableModels"] as? [Any])?.compactMap { $0 as? String } ?? []
+        return ClaudeModels(model: obj["model"] as? String, available: available)
     }
 }
