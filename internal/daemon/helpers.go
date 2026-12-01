@@ -70,6 +70,7 @@ func (s *Server) HelpersStatus() api.Helpers {
 		if h.Roster == nil {
 			h.Roster = []api.HelperAgent{}
 		}
+		h.Roster = helpers.WithStatus(h.Roster, h.Tools)
 		h.Ready = h.Enabled
 	}
 	return h

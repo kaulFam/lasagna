@@ -170,11 +170,14 @@ enum SampleData {
                 HelperTool(name: "codex", title: "Codex CLI", installed: true, loggedIn: true, path: "/opt/tools/codex"),
                 HelperTool(name: "agy", title: "Antigravity CLI", installed: false)],
         roster: [HelperAgent(name: "sol", description: "GPT-6.2 Sol", bestFor: "efficient everyday work", harness: "codex",
-                             product: "Codex", model: "gpt-6.2-sol", free: true, state: "free"),
+                             product: "Codex", model: "gpt-6.2-sol", free: true, state: "free", running: 1, costPerTask: 1.01,
+                             status: "ready", detail: "1 running"),
                  HelperAgent(name: "astra", description: "GPT-6.2 Astra", bestFor: "hard reasoning and reviews", harness: "codex",
-                             product: "Codex", model: "gpt-6.2-astra", free: true, state: "free"),
+                             product: "Codex", model: "gpt-6.2-astra", free: false, state: "limited until 15:00", costPerTask: 3.4,
+                             status: "limited", detail: "until 15:00"),
                  HelperAgent(name: "neon", description: "Gemini 4 Neon", bestFor: "long research across many sources", harness: "agy",
-                             product: "Antigravity", model: "gemini-4-neon", free: false, state: "unset_var")],
+                             product: "Antigravity", model: "gemini-4-neon", free: false, state: "unset_var", costPerTask: 0.62,
+                             status: "not_installed")],
         enabled: true, allowed: [], ready: true)
 
     /// A tool group in which the agent asked two helpers: one done, one

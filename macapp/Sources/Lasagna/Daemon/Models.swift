@@ -374,6 +374,12 @@ struct HelperAgent: Codable, Hashable, Identifiable {
     var model: String?
     var free: Bool
     var state: String?
+    var running: Int?
+    var costPerTask: Double?
+    /// ready, busy, limited, not_installed or not_signed_in, from the
+    /// daemon; older daemons leave it out.
+    var status: String?
+    var detail: String?
 
     var id: String { name }
 }

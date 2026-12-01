@@ -8,6 +8,7 @@ package helpers
 import (
 	"context"
 	"encoding/json"
+	"fmt"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -96,11 +97,15 @@ func ParseRoster(b []byte) ([]api.HelperAgent, error) {
 			Description string `json:"description"`
 			BestFor     string `json:"best_for"`
 			Free        bool   `json:"free"`
-			Routes      []struct {
+			Benchmark   struct {
+				CostPerTask float64 `json:"cost_per_task"`
+			} `json:"benchmark"`
+			Routes []struct {
 				Harness string `json:"harness"`
 				Product string `json:"product"`
 				Model   string `json:"model"`
 				State   string `json:"state"`
+				Running int    `json:"running"`
 			} `json:"routes"`
 		} `json:"agents"`
 	}
@@ -109,10 +114,11 @@ func ParseRoster(b []byte) ([]api.HelperAgent, error) {
 	}
 	out := make([]api.HelperAgent, 0, len(report.Agents))
 	for _, a := range report.Agents {
-		h := api.HelperAgent{Name: a.Name, Description: a.Description, BestFor: a.BestFor, Free: a.Free}
+		h := api.HelperAgent{Name: a.Name, Description: a.Description, BestFor: a.BestFor, Free: a.Free,
+			CostPerTask: a.Benchmark.CostPerTask}
 		if len(a.Routes) > 0 {
 			r := a.Routes[0]
-			h.Harness, h.Product, h.Model, h.State = r.Harness, r.Product, r.Model, r.State
+			h.Harness, h.Product, h.Model, h.State, h.Running = r.Harness, r.Product, r.Model, r.State, r.Running
 		}
 		out = append(out, h)
 	}
@@ -156,4 +162,51 @@ func Instructions(names []string) string {
 		"call `run` with the agent and the whole task, then `wait` for its reply. " +
 		"Runs are read-only unless you pass `write`; give a writing run its own `worktree`. " +
 		"The rules for this work still hold for what they change, and you check their work before you rely on it.\n"
+}
+
+// toolFor is the CLI a brigade harness runs in; claude needs nothing
+// extra, since Lasagna already needs Claude Code.
+func toolFor(harness string) string {
+	switch harness {
+	case "codex":
+		return Codex
+	case "agy", "antigravity":
+		return Agy
+	}
+	return ""
+}
+
+// WithStatus sets each helper's Status from its CLI (installed, signed in)
+// and brigade's own state: brigade says "free" for a CLI it can't run, so
+// the CLI is checked first.
+func WithStatus(roster []api.HelperAgent, tools []api.HelperTool) []api.HelperAgent {
+	byName := map[string]api.HelperTool{}
+	for _, t := range tools {
+		byName[t.Name] = t
+	}
+	out := make([]api.HelperAgent, len(roster))
+	for i, a := range roster {
+		a.Status, a.Detail = api.HelperReady, ""
+		if name := toolFor(a.Harness); name != "" {
+			t := byName[name]
+			switch {
+			case !t.Installed:
+				a.Status = api.HelperNotInstalled
+			case t.LoggedIn != nil && !*t.LoggedIn:
+				a.Status = api.HelperNotSignedIn
+			}
+		}
+		if a.Status == api.HelperReady && !a.Free {
+			if a.State == "full" || a.State == "busy" {
+				a.Status = api.HelperBusy
+			} else {
+				a.Status, a.Detail = api.HelperLimited, a.State
+			}
+		}
+		if a.Status == api.HelperReady && a.Running > 0 {
+			a.Detail = fmt.Sprintf("%d running", a.Running)
+		}
+		out[i] = a
+	}
+	return out
 }

@@ -60,36 +60,38 @@ struct ModelsSettings: View {
         Form {
             if let h = helpers ?? preview {
                 Section {
+                    Toggle(isOn: Binding(get: { h.enabled }, set: { save(enabled: $0, allowed: h.allowed ?? []) })) {
+                        VStack(alignment: .leading, spacing: 3) {
+                            Text("Let Claude hand tasks to other models")
+                            Text("Claude stays in charge of each work, and can ask the models switched on below for help: a second opinion, a review, some research. You can still turn this off for one work when you create it.")
+                                .font(Theme.meta).foregroundStyle(.secondary)
+                                .fixedSize(horizontal: false, vertical: true)
+                        }
+                    }
+                    .disabled(busy || preview != nil || h.tool("brigade")?.installed != true)
+                    if h.tool("brigade")?.installed != true {
+                        Text("Install brigade (below) to see the models.").foregroundStyle(.secondary)
+                    } else if h.roster.isEmpty {
+                        Text(h.error ?? "brigade lists no models.").foregroundStyle(.secondary)
+                    } else {
+                        RosterTable(roster: h.roster, enabled: h.enabled && !busy && preview == nil,
+                                    allowed: { Self.allowed($0, h.allowed) },
+                                    setAllowed: { name, on in save(enabled: h.enabled, allowed: Self.toggle(name, on, h)) })
+                    }
+                } header: {
+                    Text("Models")
+                } footer: {
+                    Text("Cost is brigade's rough estimate per task.").font(Theme.meta).foregroundStyle(.secondary)
+                }
+                Section {
                     ForEach(h.tools, id: \.name) { t in ToolRow(tool: t) }
                     HStack {
-                        Text("Claude leads each work and hands tasks to these models through brigade.")
-                            .font(Theme.meta).foregroundStyle(.secondary)
                         Spacer()
                         Button("Check again") { Task { await load() } }
                             .disabled(preview != nil)
                     }
                 } header: {
-                    Text("Set up")
-                }
-                Section("Who does what") {
-                    if h.tool("brigade")?.installed != true {
-                        Text("Install brigade to see its helpers.").foregroundStyle(.secondary)
-                    } else if h.roster.isEmpty {
-                        Text(h.error ?? "brigade lists no helpers.").foregroundStyle(.secondary)
-                    } else {
-                        RosterTable(roster: h.roster)
-                    }
-                }
-                Section("Use") {
-                    Toggle("Works use helpers by default", isOn: Binding(get: { h.enabled }, set: { save(enabled: $0, allowed: h.allowed ?? []) }))
-                        .disabled(busy || preview != nil)
-                    ForEach(h.roster) { a in
-                        Toggle(a.name, isOn: Binding(get: { Self.allowed(a.name, h.allowed) },
-                                                     set: { save(enabled: h.enabled, allowed: Self.toggle(a.name, $0, h)) }))
-                            .disabled(busy || !h.enabled || preview != nil)
-                    }
-                    Text("A new work can turn them off for itself in New work.")
-                        .font(Theme.meta).foregroundStyle(.secondary)
+                    Text("What this needs")
                 }
             } else if error == nil {
                 ProgressView()
@@ -173,31 +175,104 @@ struct ToolRow: View {
     }
 }
 
-/// brigade's roster: each helper, the CLI and model it runs on, what it's
-/// best for, and whether it could take a run now.
+/// The models Claude can hand tasks to, one row each: whether Claude may
+/// use it, which model and where it runs, what it's good for, whether it
+/// could take a task now, and its rough cost.
 struct RosterTable: View {
     let roster: [HelperAgent]
+    var enabled = true
+    var allowed: (String) -> Bool = { _ in true }
+    var setAllowed: (String, Bool) -> Void = { _, _ in }
 
     var body: some View {
-        Grid(alignment: .leading, horizontalSpacing: 14, verticalSpacing: 8) {
+        Grid(alignment: .leading, horizontalSpacing: 14, verticalSpacing: 10) {
             GridRow {
-                ForEach(["Helper", "Runs in", "Model", "Best for", "Now"], id: \.self) {
+                ForEach(["Use", "Model", "Good for", "Status", "Cost"], id: \.self) {
                     Text($0).font(.system(size: 11, weight: .semibold)).foregroundStyle(.secondary)
                 }
             }
             ForEach(roster) { a in
-                GridRow {
-                    Text(a.name).fontWeight(.medium)
-                    Text(a.product ?? HelperRunGroup.harness(a.harness) ?? "").foregroundStyle(.secondary)
-                    Text(a.model ?? "").font(Theme.mono).foregroundStyle(.secondary).lineLimit(1)
+                GridRow(alignment: .firstTextBaseline) {
+                    Toggle("", isOn: Binding(get: { allowed(a.name) }, set: { setAllowed(a.name, $0) }))
+                        .labelsHidden()
+                        .toggleStyle(.switch)
+                        .controlSize(.mini)
+                        .disabled(!enabled)
+                    VStack(alignment: .leading, spacing: 1) {
+                        Text(a.name).fontWeight(.medium)
+                        Text([a.product ?? HelperRunGroup.harness(a.harness), a.model].compactMap { $0 }.joined(separator: " · "))
+                            .font(.system(size: 11)).foregroundStyle(.secondary).lineLimit(1)
+                    }
                     Text(a.bestFor ?? a.description ?? "").foregroundStyle(.secondary).lineLimit(2)
                     HStack(spacing: 5) {
-                        Circle().fill(a.free ? Palette.success : Palette.warning).frame(width: 6, height: 6)
-                        Text(a.free ? "Free" : ToolName.state(a.state))
+                        Circle().fill(HelperStatus.color(a)).frame(width: 6, height: 6)
+                        Text(HelperStatus.label(a))
                     }
                     .foregroundStyle(.secondary)
+                    .help(a.detail ?? "")
+                    Text(HelperStatus.cost(a)).font(Theme.mono).foregroundStyle(.secondary)
                 }
                 .font(.system(size: 12))
+            }
+        }
+    }
+}
+
+/// A helper's status as the roster shows it: whether a run could start
+/// now, or what stands in the way, with brigade's cost estimate.
+enum HelperStatus {
+    static func label(_ a: HelperAgent) -> String {
+        switch a.status {
+        case "ready"?: return a.detail.map { "Ready · \($0)" } ?? "Ready"
+        case "busy"?: return "Busy"
+        case "limited"?: return a.detail.map { "Limited · \($0)" } ?? "Limited"
+        case "not_installed"?: return "Not installed"
+        case "not_signed_in"?: return "Not signed in"
+        default: return a.free ? "Ready" : ToolName.state(a.state)
+        }
+    }
+
+    static func color(_ a: HelperAgent) -> Color {
+        switch a.status ?? (a.free ? "ready" : "limited") {
+        case "ready": return Palette.success
+        case "busy", "limited", "not_signed_in": return Palette.warning
+        default: return Palette.faint
+        }
+    }
+
+    /// "$1.01/task", or a dash when brigade has no estimate.
+    static func cost(_ a: HelperAgent) -> String {
+        guard let c = a.costPerTask, c > 0 else { return "–" }
+        return String(format: "$%.2f/task", c)
+    }
+}
+
+/// One model Claude can call on: its name, where it runs and on which
+/// model, what it's good at, whether it could take a task now and its
+/// cost, and whether Claude may use it.
+struct HelperRow: View {
+    let agent: HelperAgent
+    @Binding var allowed: Bool
+
+    var body: some View {
+        Toggle(isOn: $allowed) {
+            VStack(alignment: .leading, spacing: 3) {
+                HStack(spacing: 6) {
+                    Text(agent.name).fontWeight(.semibold)
+                    Text([agent.product ?? HelperRunGroup.harness(agent.harness), agent.model].compactMap { $0 }.joined(separator: " · "))
+                        .font(Theme.meta).foregroundStyle(.secondary)
+                }
+                if let best = agent.bestFor ?? agent.description {
+                    Text("Good for " + best).font(Theme.meta).foregroundStyle(.secondary)
+                }
+                HStack(spacing: 5) {
+                    Circle().fill(HelperStatus.color(agent)).frame(width: 6, height: 6)
+                    Text(HelperStatus.label(agent))
+                    if HelperStatus.cost(agent) != "–" {
+                        Text("· about " + HelperStatus.cost(agent)).foregroundStyle(.secondary)
+                    }
+                }
+                .font(Theme.meta)
             }
         }
     }

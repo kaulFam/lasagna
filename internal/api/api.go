@@ -411,7 +411,26 @@ type HelperAgent struct {
 	Model       string `json:"model,omitempty"`
 	Free        bool   `json:"free"`
 	State       string `json:"state,omitempty"`
+	// Running is how many runs it has going now.
+	Running int `json:"running,omitempty"`
+	// CostPerTask is brigade's benchmark estimate in US dollars, 0 when
+	// unknown.
+	CostPerTask float64 `json:"cost_per_task,omitempty"`
+	// Status sums up whether a run could start now: ready, busy, limited,
+	// not_installed (its CLI isn't here) or not_signed_in (its CLI is
+	// logged out). Detail says more for busy and limited.
+	Status string `json:"status,omitempty"`
+	Detail string `json:"detail,omitempty"`
 }
+
+// Helper statuses.
+const (
+	HelperReady        = "ready"
+	HelperBusy         = "busy"
+	HelperLimited      = "limited"
+	HelperNotInstalled = "not_installed"
+	HelperNotSignedIn  = "not_signed_in"
+)
 
 // SetHelpers is POST /helpers.
 type SetHelpers struct {

@@ -40,3 +40,18 @@ final class HelpersTests: XCTestCase {
         XCTAssertEqual(ToolName.state("unset_var"), "Needs setup")
     }
 }
+
+final class HelperStatusTests: XCTestCase {
+    func testLabels() {
+        func agent(_ status: String?, _ detail: String? = nil, free: Bool = true, cost: Double? = nil) -> HelperAgent {
+            HelperAgent(name: "x", free: free, costPerTask: cost, status: status, detail: detail)
+        }
+        XCTAssertEqual(HelperStatus.label(agent("ready")), "Ready")
+        XCTAssertEqual(HelperStatus.label(agent("ready", "2 running")), "Ready · 2 running")
+        XCTAssertEqual(HelperStatus.label(agent("not_installed")), "Not installed")
+        XCTAssertEqual(HelperStatus.label(agent("not_signed_in")), "Not signed in")
+        XCTAssertEqual(HelperStatus.label(agent("limited", "until 15:00")), "Limited · until 15:00")
+        XCTAssertEqual(HelperStatus.cost(agent("ready", cost: 1.01)), "$1.01/task")
+        XCTAssertEqual(HelperStatus.cost(agent("ready")), "–")
+    }
+}
