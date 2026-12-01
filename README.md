@@ -4,7 +4,7 @@
 
 You've got five things on the go: a bug, two PRs waiting on review, a ticket nobody's started and a question for the platform team. Lasagna gives each one its own Claude, its own git worktrees and its own branch, then keeps the tickets, PRs, docs and screenshots for each in one place. One glance tells you which agent is working, which one is done, and which one is sitting there waiting for you to say yes.
 
-It runs in your terminal (tmux), in a browser, on your phone, and as a Mac app. It can spread the work over more than one Mac.
+It runs in your terminal (tmux), in a browser, on your phone, and as a Mac app. Run out of room? Add your other Macs (a Mac mini, a Studio, an old laptop) as Lasagna machines and send work to whichever has room, all from the one window.
 
 ![Lasagna for Mac](docs/images/mac-app-dark.png)
 
@@ -48,6 +48,8 @@ lasagna
 
 **5. Start your first work.** Press `n` (⌘N in the app), say what the work is, press Enter. A Claude starts on it straight away.
 
+**6. Add more machines (optional).** Got another Mac? Install Lasagna on it too, then join it to this one in two commands. Its agents show up next to yours, and new work can run on whichever machine has room. See [More than one Mac](#more-than-one-mac).
+
 ## What it does
 
 **Each piece of work gets its own agent.** A *work* is a summary you can edit, a folder with one Claude in it, and any number of tickets, repos, PRs and docs. Agents never step on each other: the first time Claude edits a repo, Lasagna gives that work its own worktree and branch, and refuses edits and git commands aimed at your main checkouts.
@@ -63,6 +65,8 @@ lasagna
 **Agents can hand work off.** Tell Claude "make a new lasagna work for the flaky test" and it spins off a queued work with a handoff note. Press Enter on it when you're ready.
 
 **Finishing is tidy.** Complete a work and its agent stops, its worktrees and local branches go, and a record of its summary, tickets, PRs and docs stays in History. If a branch holds work that isn't pushed anywhere, Lasagna says so and doesn't complete it.
+
+**More machines, more agents.** Add your other Macs as Lasagna machines and drive all their agents from one place. The Machines view (⇧⌘M) shows each one's CPU, memory and disk, and roughly how many more agents it has room for, so you know where to send the next piece of work. If a machine drops off, its agents keep running there and catch up when it's back.
 
 **Nothing gets lost when you walk away.** Quit the UI and the agents keep going. Reboot, run `lasagna`, press Enter on a work and its Claude picks up the same conversation.
 
