@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"encoding/json"
 	"flag"
+	"io"
 	"os"
 	"path/filepath"
 	"strings"
@@ -16,9 +17,12 @@ import (
 var update = flag.Bool("update", false, "rewrite the golden files")
 
 // Each testdata/*.jsonl is a real transcript, trimmed and anonymised, and
-// its .golden.json the items it reads as.
+// its .golden.json the items it reads as. testdata/*/session.jsonl are
+// made-up sessions with their subagents beside them.
 func TestParseGolden(t *testing.T) {
 	files, _ := filepath.Glob("testdata/*.jsonl")
+	more, _ := filepath.Glob("testdata/*/session.jsonl")
+	files = append(files, more...)
 	if len(files) == 0 {
 		t.Fatal("no transcripts in testdata")
 	}
@@ -172,5 +176,117 @@ func TestPage(t *testing.T) {
 		if got := ids(chat.Page(items, c.after, c.limit)); got != c.want {
 			t.Errorf("Page(after %q, %d) = %s, want %s", c.after, c.limit, got, c.want)
 		}
+	}
+}
+
+// A file edit's call carries its file and the lines it added and removed,
+// from the patch Claude Code kept; a failed edit counts nothing. The model
+// is the latest real one.
+func TestEditsAndModel(t *testing.T) {
+	f, err := os.Open("testdata/edits/session.jsonl")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer f.Close()
+	p := chat.NewParser()
+	data, _ := io.ReadAll(f)
+	for _, l := range bytes.SplitAfter(data, []byte("\n")) {
+		p.Line(l)
+	}
+	edits := map[string][2]int{}
+	for _, it := range p.Items() {
+		for _, c := range it.Calls {
+			if c.Path != "" {
+				edits[filepath.Base(c.Path)] = [2]int{c.Added, c.Removed}
+			}
+			if c.At == "" {
+				t.Errorf("call %s has no time", c.Tool)
+			}
+		}
+	}
+	want := map[string][2]int{"limit.go": {4, 0}, "routes.go": {2, 1}, "README.md": {0, 0}}
+	for k, v := range want {
+		if edits[k] != v {
+			t.Errorf("%s: +%d -%d, want +%d -%d", k, edits[k][0], edits[k][1], v[0], v[1])
+		}
+	}
+	if got := p.Model(); got != "claude-sonnet-5-5" {
+		t.Errorf("model %q, want claude-sonnet-5-5", got)
+	}
+}
+
+// A subagent's own transcript reads as its calls and how long it ran, and
+// lands on the Agent call that started it, whichever is read first.
+func TestAgents(t *testing.T) {
+	agents := chat.NewAgents()
+	runs := agents.Read("testdata/edits/session.jsonl")
+	run, ok := runs["toolu_e_agent"]
+	if !ok {
+		t.Fatalf("no run for the Agent call: %v", runs)
+	}
+	if run.Type != "general-purpose" || run.Description != "Check the search tests" || run.Running {
+		t.Errorf("run = %+v", run)
+	}
+	if len(run.Calls) != 2 || run.Calls[0].Tool != "Grep" || run.Calls[1].Tool != "Bash" || !run.Calls[1].OK {
+		t.Errorf("calls = %+v", run.Calls)
+	}
+	if run.TookMS != 26000 {
+		t.Errorf("took %dms, want 26000", run.TookMS)
+	}
+	if again := agents.Read("testdata/edits/session.jsonl"); len(again) != 0 {
+		t.Errorf("nothing changed, but read %v", again)
+	}
+
+	data, _ := os.ReadFile("testdata/edits/session.jsonl")
+	lines := bytes.SplitAfter(data, []byte("\n"))
+	find := func(p *chat.Parser) *api.ChatAgent {
+		for _, it := range p.Items() {
+			for _, c := range it.Calls {
+				if c.Tool == "Agent" {
+					return c.Agent
+				}
+			}
+		}
+		return nil
+	}
+	// Told before the call is read.
+	early := chat.NewParser()
+	early.SetAgent("toolu_e_agent", run)
+	for _, l := range lines {
+		early.Line(l)
+	}
+	if a := find(early); a == nil || len(a.Calls) != 2 {
+		t.Errorf("told early: agent %+v", a)
+	}
+	// Told after: the group changes.
+	late := chat.NewParser()
+	for _, l := range lines {
+		late.Line(l)
+	}
+	late.Changed()
+	late.SetAgent("toolu_e_agent", run)
+	if ch := late.Changed(); len(ch) != 1 || ch[0].Kind != api.ChatTools {
+		t.Errorf("changed after SetAgent: %+v", ch)
+	}
+	late.SetAgent("toolu_e_agent", run)
+	if ch := late.Changed(); len(ch) != 0 {
+		t.Errorf("the same run again changed %d items", len(ch))
+	}
+	if a := find(late); a == nil || a.Description != "Check the search tests" {
+		t.Errorf("told late: agent %+v", a)
+	}
+
+	// The chat as the daemon serves it, subagent and all: the Mac app's
+	// tests decode it.
+	got, _ := json.MarshalIndent(late.Items(), "", "  ")
+	got = append(got, '\n')
+	golden := "testdata/edits/chat.golden.json"
+	if *update {
+		if err := os.WriteFile(golden, got, 0o644); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if want, err := os.ReadFile(golden); err != nil || !bytes.Equal(got, want) {
+		t.Fatalf("chat differs from %s (go test ./internal/chat -update rewrites it):\n%s", golden, got)
 	}
 }

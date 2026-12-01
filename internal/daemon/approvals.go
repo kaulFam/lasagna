@@ -229,9 +229,23 @@ func (s *Server) OpenPR(id string, req api.NewPR) (api.OpenedPR, error) {
 	if req.Draft {
 		draft = " draft"
 	}
+	commit := strings.TrimSpace(req.Commit)
 	summary := fmt.Sprintf("Open a%s PR in %s from %s: %q", draft, repo.Name, repo.Branch, title)
+	if commit != "" {
+		summary = fmt.Sprintf("Commit the changes in %s (%q), push %s and open a%s PR: %q", repo.Name, commit, repo.Branch, draft, title)
+	}
 	if err := s.Ask(id, api.ApprovalPR, summary, "needs your OK: open PR in "+repo.Name); err != nil {
 		return api.OpenedPR{}, err
+	}
+	if commit != "" {
+		if out, err := run(repo.Worktree, "git", "status", "--porcelain"); err == nil && strings.TrimSpace(out) != "" {
+			if out, err := run(repo.Worktree, "git", "add", "-A"); err != nil {
+				return api.OpenedPR{}, fmt.Errorf("git add: %w: %s", err, out)
+			}
+			if out, err := run(repo.Worktree, "git", "commit", "-q", "-m", commit); err != nil {
+				return api.OpenedPR{}, fmt.Errorf("git commit: %w: %s", err, out)
+			}
+		}
 	}
 	if out, err := run(repo.Worktree, "git", "push", "-u", "origin", repo.Branch); err != nil {
 		return api.OpenedPR{}, fmt.Errorf("git push: %w: %s", err, out)

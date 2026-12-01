@@ -45,6 +45,16 @@ type Parser struct {
 	questions map[string][]*entry
 	// changed are the items made or changed since the last Changed.
 	changed map[*entry]bool
+	// sidechain reads a subagent's own transcript, whose lines are all
+	// sidechain lines.
+	sidechain bool
+	// model is the model the latest assistant message came from.
+	model string
+	// first and last are the times of the first and latest line read.
+	first, last time.Time
+	// agents are subagents told before the call that started them was
+	// read, by that call's tool_use id.
+	agents map[string]api.ChatAgent
 }
 
 type entry struct {
@@ -63,7 +73,15 @@ type callRef struct {
 
 // NewParser returns a parser with nothing read yet.
 func NewParser() *Parser {
-	return &Parser{calls: map[string]callRef{}, questions: map[string][]*entry{}, changed: map[*entry]bool{}}
+	return &Parser{calls: map[string]callRef{}, questions: map[string][]*entry{}, changed: map[*entry]bool{},
+		agents: map[string]api.ChatAgent{}}
+}
+
+// NewAgentParser returns a parser for a subagent's own transcript.
+func NewAgentParser() *Parser {
+	p := NewParser()
+	p.sidechain = true
+	return p
 }
 
 // line is the part of a transcript line the parser reads.
@@ -79,8 +97,12 @@ type line struct {
 	Message          struct {
 		ID      string          `json:"id"`
 		Role    string          `json:"role"`
+		Model   string          `json:"model"`
 		Content json.RawMessage `json:"content"`
 	} `json:"message"`
+	// ToolUseResult is what Claude Code kept of a tool's result: for a file
+	// edit, its patch.
+	ToolUseResult json.RawMessage `json:"toolUseResult"`
 }
 
 type block struct {
@@ -101,11 +123,19 @@ func (p *Parser) Line(b []byte) {
 		return
 	}
 	// A subagent's own lines belong to the call that started it, which is
-	// already one call of its group.
-	if l.IsSidechain {
+	// already one call of its group. Its own transcript is read apart.
+	if l.IsSidechain != p.sidechain {
 		return
 	}
 	at, _ := time.Parse(time.RFC3339Nano, l.Timestamp)
+	if !at.IsZero() {
+		if p.first.IsZero() {
+			p.first = at
+		}
+		if at.After(p.last) {
+			p.last = at
+		}
+	}
 	switch l.Type {
 	case "system":
 		if l.Subtype == "compact_boundary" {
@@ -130,6 +160,9 @@ func (p *Parser) note(id string, at time.Time, text string) {
 }
 
 func (p *Parser) assistant(l line, at time.Time) {
+	if m := l.Message.Model; m != "" && !strings.HasPrefix(m, "<") {
+		p.model = m
+	}
 	var blocks []block
 	if json.Unmarshal(l.Message.Content, &blocks) != nil {
 		return
@@ -161,7 +194,12 @@ func (p *Parser) assistant(l line, at time.Time) {
 					first: at, last: at})
 			}
 			g := p.open
-			g.item.Calls = append(g.item.Calls, api.ChatCall{Tool: b.Name, Summary: Summary(b.Name, b.Input), Running: true})
+			call := api.ChatCall{Tool: b.Name, Summary: Summary(b.Name, b.Input), Running: true, At: stamp(at), Path: editPath(b.Name, b.Input)}
+			if a, ok := p.agents[b.ID]; ok {
+				call.Agent = &a
+				delete(p.agents, b.ID)
+			}
+			g.item.Calls = append(g.item.Calls, call)
 			p.calls[b.ID] = callRef{e: g, n: len(g.item.Calls) - 1}
 			p.changed[g] = true
 		}
@@ -229,6 +267,12 @@ func (p *Parser) user(l line, at time.Time) {
 		if json.Unmarshal(l.Message.Content, &blocks) != nil {
 			return
 		}
+		results := 0
+		for _, b := range blocks {
+			if b.Type == "tool_result" {
+				results++
+			}
+		}
 		for _, b := range blocks {
 			switch b.Type {
 			case "text":
@@ -236,7 +280,12 @@ func (p *Parser) user(l line, at time.Time) {
 			case "image":
 				images++
 			case "tool_result":
-				p.result(b, at)
+				// The line's toolUseResult is its one result's.
+				var kept json.RawMessage
+				if results == 1 {
+					kept = l.ToolUseResult
+				}
+				p.result(b, kept, at)
 			}
 		}
 	}
@@ -270,7 +319,8 @@ func (p *Parser) user(l line, at time.Time) {
 }
 
 // result records a tool call's result on its call, or a question's answer.
-func (p *Parser) result(b block, at time.Time) {
+// kept is what Claude Code kept of the result, if known.
+func (p *Parser) result(b block, kept json.RawMessage, at time.Time) {
 	if qs, ok := p.questions[b.ToolUseID]; ok {
 		for _, q := range qs {
 			q.item.Answered = true
@@ -284,6 +334,9 @@ func (p *Parser) result(b block, at time.Time) {
 	}
 	c := &ref.e.item.Calls[ref.n]
 	c.OK, c.Running = !b.IsError, false
+	if c.Path != "" && c.OK {
+		c.Added, c.Removed = editLines(kept)
+	}
 	if at.After(ref.e.last) {
 		ref.e.last = at
 	}
@@ -315,6 +368,103 @@ func (p *Parser) Changed() []api.ChatItem {
 
 // Len is how many items were read.
 func (p *Parser) Len() int { return len(p.items) }
+
+// Model is the model the latest assistant message came from, or "".
+func (p *Parser) Model() string { return p.model }
+
+// SetAgent puts a subagent's run on the Task or Agent call that started
+// it, by that call's tool_use id. A call not read yet gets it when it is.
+func (p *Parser) SetAgent(toolUseID string, a api.ChatAgent) {
+	ref, ok := p.calls[toolUseID]
+	if !ok {
+		p.agents[toolUseID] = a
+		return
+	}
+	c := &ref.e.item.Calls[ref.n]
+	if c.Agent != nil && agentEqual(*c.Agent, a) {
+		return
+	}
+	c.Agent = &a
+	p.changed[ref.e] = true
+}
+
+func agentEqual(a, b api.ChatAgent) bool {
+	x, _ := json.Marshal(a)
+	y, _ := json.Marshal(b)
+	return string(x) == string(y)
+}
+
+// Agent is a subagent's run as its own transcript tells it so far: every
+// tool call it made (the latest api.MaxAgentCalls), and from its first line
+// to its latest. Running is set while one of its calls has no result.
+func (p *Parser) Agent() api.ChatAgent {
+	a := api.ChatAgent{Calls: []api.ChatCall{}}
+	for _, e := range p.items {
+		for _, c := range e.item.Calls {
+			c.Agent = nil
+			a.Calls = append(a.Calls, c)
+			if c.Running {
+				a.Running = true
+			}
+		}
+	}
+	if n := len(a.Calls); n > api.MaxAgentCalls {
+		a.More = n - api.MaxAgentCalls
+		a.Calls = a.Calls[a.More:]
+	}
+	if !p.first.IsZero() {
+		a.TookMS = p.last.Sub(p.first).Milliseconds()
+	}
+	return a
+}
+
+// editPath is the file a tool call edits, or "" for a call that edits
+// none.
+func editPath(tool string, input json.RawMessage) string {
+	switch tool {
+	case "Edit", "MultiEdit", "Write", "NotebookEdit":
+	default:
+		return ""
+	}
+	var in struct {
+		FilePath     string `json:"file_path"`
+		NotebookPath string `json:"notebook_path"`
+	}
+	_ = json.Unmarshal(input, &in)
+	if in.FilePath != "" {
+		return in.FilePath
+	}
+	return in.NotebookPath
+}
+
+// editLines counts the lines a file edit added and removed, from the patch
+// Claude Code kept of it, or for a new file, its content.
+func editLines(kept json.RawMessage) (added, removed int) {
+	var r struct {
+		Type    string `json:"type"`
+		Content string `json:"content"`
+		Patch   []struct {
+			Lines []string `json:"lines"`
+		} `json:"structuredPatch"`
+	}
+	if json.Unmarshal(kept, &r) != nil {
+		return 0, 0
+	}
+	for _, h := range r.Patch {
+		for _, l := range h.Lines {
+			switch {
+			case strings.HasPrefix(l, "+"):
+				added++
+			case strings.HasPrefix(l, "-"):
+				removed++
+			}
+		}
+	}
+	if len(r.Patch) == 0 && r.Type == "create" && r.Content != "" {
+		added = strings.Count(strings.TrimSuffix(r.Content, "\n"), "\n") + 1
+	}
+	return added, removed
+}
 
 // Page is the limit items before the one with id after (the newest limit
 // when after is empty), oldest first, and the cursor for the page before

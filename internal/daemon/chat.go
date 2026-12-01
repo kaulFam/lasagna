@@ -31,6 +31,10 @@ type chatLog struct {
 	// rest is a line not yet ended when the file was last read.
 	rest []byte
 	p    *chat.Parser
+	// agents reads the transcript's subagents.
+	agents *chat.Agents
+	// model is the model the agent last answered with.
+	model string
 }
 
 // chatState is a server's chat logs by work id, and the dialogs last told
@@ -45,13 +49,16 @@ type chatState struct {
 	gen   map[string]int
 	// answering serializes answers to one work's dialogs.
 	answering map[string]*sync.Mutex
+	// working are the works whose transcript is read every chatPoll while
+	// their agent works.
+	working map[string]bool
 }
 
 var chatStates sync.Map // *Server -> *chatState
 
 func (s *Server) chats() *chatState {
 	v, _ := chatStates.LoadOrStore(s, &chatState{logs: map[string]*chatLog{}, shown: map[string]string{},
-		gen: map[string]int{}, answering: map[string]*sync.Mutex{}})
+		gen: map[string]int{}, answering: map[string]*sync.Mutex{}, working: map[string]bool{}})
 	return v.(*chatState)
 }
 
@@ -75,6 +82,7 @@ func (s *Server) forgetChat(id string) {
 	delete(cs.logs, id)
 	delete(cs.shown, id)
 	delete(cs.gen, id)
+	delete(cs.working, id)
 	cs.mu.Unlock()
 }
 
@@ -127,7 +135,7 @@ func (s *Server) readChat(w api.Work) (changed, all []api.ChatItem, fresh bool, 
 	}
 	if path != l.path || info.Size() < l.off || l.p == nil {
 		// A new transcript (/clear, a resume), or one rewritten: from the top.
-		l.path, l.off, l.rest, l.p, fresh = path, 0, nil, chat.NewParser(), true
+		l.path, l.off, l.rest, l.p, l.agents, fresh = path, 0, nil, chat.NewParser(), chat.NewAgents(), true
 	}
 	if info.Size() > l.off {
 		// Line by line, so a long transcript read for the first time is
@@ -153,6 +161,10 @@ func (s *Server) readChat(w api.Work) (changed, all []api.ChatItem, fresh bool, 
 			l.p.Line(line)
 		}
 	}
+	for call, run := range l.agents.Read(path) {
+		l.p.SetAgent(call, run)
+	}
+	l.model = l.p.Model()
 	return l.p.Changed(), l.p.Items(), fresh, nil
 }
 
@@ -189,10 +201,48 @@ func (s *Server) hookChat(h api.Hook) {
 		_, _ = s.Store.SetTranscript(h.Work, path)
 	}
 	switch h.Event {
-	case "Stop", "PostToolUse", "UserPromptSubmit", "Notification":
+	case "Stop", "PreToolUse", "PostToolUse", "UserPromptSubmit", "Notification":
 		go s.chatNews(h.Work)
 		time.AfterFunc(chatLate, func() { s.chatNews(h.Work) })
 	}
+}
+
+// chatPoll is how often a working agent's transcript is read: text and a
+// long tool call show as they are written, not only when a hook comes.
+var chatPoll = time.Second
+
+// followChat reads a work's transcript every chatPoll while its status is
+// working, from the status change that starts it to the one that ends it.
+func (s *Server) followChat(id, status string) {
+	cs := s.chats()
+	cs.mu.Lock()
+	defer cs.mu.Unlock()
+	if status != api.StatusWorking {
+		delete(cs.working, id)
+		return
+	}
+	if cs.working[id] {
+		return
+	}
+	cs.working[id] = true
+	go func() {
+		t := time.NewTicker(chatPoll)
+		defer t.Stop()
+		for range t.C {
+			cs.mu.Lock()
+			on := cs.working[id]
+			cs.mu.Unlock()
+			if !on {
+				return
+			}
+			if _, err := s.Store.Get(id); err != nil {
+				// Gone, or the daemon is closing.
+				s.followChat(id, "")
+				return
+			}
+			s.chatNews(id)
+		}
+	}()
 }
 
 // chatHandler is GET /works/{id}/chat?after=<id>&limit=200: the newest
@@ -220,6 +270,29 @@ func (s *Server) chatHandler(w http.ResponseWriter, r *http.Request) {
 		s.mu.Unlock()
 	}
 	writeJSON(w, http.StatusOK, chat.Page(all, r.URL.Query().Get("after"), limit))
+}
+
+// modeHandler is GET /works/{id}/mode: the model the agent last answered
+// with and the permission mode its screen shows.
+func (s *Server) modeHandler(w http.ResponseWriter, r *http.Request) {
+	wk, err := s.Store.Get(r.PathValue("id"))
+	if err != nil {
+		reply(w, 0, nil, err)
+		return
+	}
+	var st api.AgentState
+	if _, _, _, err := s.readChat(wk); err == nil {
+		l := s.chatLog(wk.ID)
+		l.mu.Lock()
+		st.Model = l.model
+		l.mu.Unlock()
+	}
+	if pane, err := s.agentPane(wk); err == nil {
+		if f, err := s.capture(pane); err == nil {
+			st.Mode = chat.ReadMode(f.Text)
+		}
+	}
+	writeJSON(w, http.StatusOK, st)
 }
 
 // ---- dialogs ----

@@ -174,3 +174,46 @@ func TestDialogGolden(t *testing.T) {
 		}
 	}
 }
+
+// The permission mode is read from the footer under the input box, and
+// not at all while a dialog covers it.
+func TestReadMode(t *testing.T) {
+	read := func(name string) []string {
+		b, err := os.ReadFile(filepath.Join("testdata", "screens", name))
+		if err != nil {
+			t.Fatal(err)
+		}
+		return strings.Split(strings.TrimRight(string(b), "\n"), "\n")
+	}
+	if got := chat.ReadMode(read("idle.txt")); got != api.ModePlan {
+		t.Errorf("idle.txt: mode %q, want plan", got)
+	}
+	if got := chat.ReadMode(read("working.txt")); got != api.ModePlan {
+		t.Errorf("working.txt: mode %q, want plan", got)
+	}
+	files, _ := filepath.Glob("testdata/screens/*.txt")
+	for _, f := range files {
+		name := filepath.Base(f)
+		if name == "idle.txt" || name == "working.txt" {
+			continue
+		}
+		if got := chat.ReadMode(read(name)); got != "" {
+			t.Errorf("%s shows a dialog, but read mode %q", name, got)
+		}
+	}
+	// The same screen with each footer.
+	idle := read("idle.txt")
+	for footer, want := range map[string]string{
+		"  -- INSERT --":    api.ModeDefault,
+		"  ? for shortcuts": api.ModeDefault,
+		"  ⏵⏵ accept edits on (shift+tab to cycle)":       api.ModeAcceptEdits,
+		"  ⏵⏵ auto-accept edits on (shift+tab to cycle)":  api.ModeAcceptEdits,
+		"  ⏵⏵ auto mode on (shift+tab to cycle)":          api.ModeAuto,
+		"  ⏵⏵ bypass permissions on (shift+tab to cycle)": api.ModeBypass,
+	} {
+		screen := append(append([]string{}, idle[:len(idle)-1]...), footer)
+		if got := chat.ReadMode(screen); got != want {
+			t.Errorf("footer %q: mode %q, want %q", footer, got, want)
+		}
+	}
+}

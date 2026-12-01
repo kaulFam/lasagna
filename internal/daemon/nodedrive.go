@@ -399,6 +399,8 @@ func (s *Server) mainMux() *http.ServeMux {
 	mux.HandleFunc("POST /works/{id}/keys", s.keysHandler)
 	mux.HandleFunc("GET /works/{id}/chat", s.chatHandler)
 	mux.HandleFunc("GET /works/{id}/prompt", s.promptHandler)
+	mux.HandleFunc("GET /works/{id}/mode", s.modeHandler)
+	mux.HandleFunc("GET /works/{id}/diff", s.diffHandler)
 	mux.HandleFunc("POST /works/{id}/prompt", s.answerHandler)
 	return mux
 }
