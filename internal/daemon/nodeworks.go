@@ -290,20 +290,12 @@ func (s *Server) keepNodeWork(n api.Node, w api.Work) {
 const worksChangedDelay = 200 * time.Millisecond
 
 // pushWorks sends the main this machine's works whenever they change,
-// until ctx ends.
-func (s *Server) pushWorks(ctx context.Context, c *websocket.Conn) {
-	ch := make(chan api.Event, 64)
-	s.mu.Lock()
-	if s.subs == nil {
-		s.subs = map[chan api.Event]struct{}{}
-	}
-	s.subs[ch] = struct{}{}
-	s.mu.Unlock()
-	defer func() {
-		s.mu.Lock()
-		delete(s.subs, ch)
-		s.mu.Unlock()
-	}()
+// until ctx ends. Once chatOn closes (the main asked), it also sends its
+// works' chat and prompt events as they come.
+func (s *Server) pushWorks(ctx context.Context, c *websocket.Conn, chatOn <-chan struct{}) {
+	ch, _, cancel := s.subscribe(false)
+	defer cancel()
+	var chats chan api.Event
 	var fire <-chan time.Time
 	for {
 		select {
@@ -315,13 +307,17 @@ func (s *Server) pushWorks(ctx context.Context, c *websocket.Conn) {
 				if fire == nil {
 					fire = time.After(worksChangedDelay)
 				}
-			case "chat", "prompt":
-				// A work's chat and dialogs go to the main as they come; a
-				// main that doesn't know them skips them.
-				body, _ := json.Marshal(ev)
-				if err := wsjson.Write(ctx, c, api.NodeMsg{Type: "event", Method: "work.event", Body: body}); err != nil {
-					return
-				}
+			}
+		case <-chatOn:
+			chatOn = nil
+			var stop func()
+			chats, stop = s.subscribeChat()
+			defer stop()
+		case ev := <-chats:
+			// A work's chat and dialogs go to the main as they come.
+			body, _ := json.Marshal(ev)
+			if err := wsjson.Write(ctx, c, api.NodeMsg{Type: "event", Method: "work.event", Body: body}); err != nil {
+				return
 			}
 		case <-fire:
 			fire = nil

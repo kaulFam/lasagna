@@ -209,6 +209,25 @@ struct CreateWork: Codable {
     var node: String?
 }
 
+struct WebStatus: Codable, Hashable {
+    var enabled: Bool
+    var listening: String?
+    var urlLocal: String?
+    var urlTailnet: String?
+    var error: String?
+
+    /// The link to give a browser: the tailnet one when it is served.
+    var url: String { (urlTailnet?.isEmpty == false ? urlTailnet : urlLocal) ?? "" }
+}
+
+struct NodeInvite: Codable, Hashable {
+    var code: String
+    var main: String
+    var command: String
+    var expires: Int64?
+    var warning: String?
+}
+
 struct Unsaved: Codable, Hashable {
     var repo: String
     var branch: String

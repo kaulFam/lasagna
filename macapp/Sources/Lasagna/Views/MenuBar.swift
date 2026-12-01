@@ -1,0 +1,50 @@
+import SwiftUI
+
+/// The menu bar item: how many works wait on the user.
+struct MenuBarLabel: View {
+    let count: Int
+
+    var body: some View {
+        if count > 0 {
+            Label("\(count)", systemImage: "square.stack.3d.up.fill")
+                .labelStyle(.titleAndIcon)
+        } else {
+            Image(systemName: "square.stack.3d.up")
+        }
+    }
+}
+
+/// Its menu: the works waiting on the user, then Open, New work and Quit.
+struct MenuBarContent: View {
+    @Environment(AppStore.self) private var store
+
+    var body: some View {
+        let waiting = store.waiting
+        if waiting.isEmpty {
+            Text("Nothing waits on you")
+        } else {
+            ForEach(waiting) { w in
+                Button {
+                    store.bringForward()
+                    store.select(w.id)
+                } label: {
+                    Text("\(MenuBarContent.pill(w))  \(w.summary)")
+                }
+            }
+        }
+        Divider()
+        Button("Open Lasagna") { store.bringForward() }
+        Button("New Work…") {
+            store.bringForward()
+            store.sheet = .newWork
+        }
+        Divider()
+        Button("Quit Lasagna") { NSApp.terminate(nil) }
+            .keyboardShortcut("q")
+    }
+
+    /// The pill's word, as a menu item can't hold the pill itself.
+    static func pill(_ w: Work) -> String {
+        (w.approvals ?? []).isEmpty ? "Asked" : "Approval"
+    }
+}

@@ -1,6 +1,7 @@
 package daemon
 
 import (
+	"bufio"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -129,23 +130,27 @@ func (s *Server) readChat(w api.Work) (changed, all []api.ChatItem, fresh bool, 
 		l.path, l.off, l.rest, l.p, fresh = path, 0, nil, chat.NewParser(), true
 	}
 	if info.Size() > l.off {
+		// Line by line, so a long transcript read for the first time is
+		// never all in memory at once. Only a line not yet ended is kept.
 		if _, err := f.Seek(l.off, io.SeekStart); err != nil {
 			return nil, nil, fresh, err
 		}
-		buf, err := io.ReadAll(io.LimitReader(f, info.Size()-l.off))
-		if err != nil {
-			return nil, nil, fresh, err
-		}
-		l.off += int64(len(buf))
-		buf = append(l.rest, buf...)
-		end := strings.LastIndexByte(string(buf), '\n')
-		if end < 0 {
-			l.rest = buf
-		} else {
-			for _, line := range strings.Split(string(buf[:end]), "\n") {
-				l.p.Line([]byte(line))
+		r := bufio.NewReaderSize(io.LimitReader(f, info.Size()-l.off), 64<<10)
+		for {
+			line, err := r.ReadBytes('\n')
+			l.off += int64(len(line))
+			if err != nil {
+				l.rest = append(l.rest, line...)
+				if errors.Is(err, io.EOF) {
+					break
+				}
+				return nil, nil, fresh, err
 			}
-			l.rest = append([]byte(nil), buf[end+1:]...)
+			if len(l.rest) > 0 {
+				line = append(l.rest, line...)
+				l.rest = nil
+			}
+			l.p.Line(line)
 		}
 	}
 	return l.p.Changed(), l.p.Items(), fresh, nil

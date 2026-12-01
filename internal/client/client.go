@@ -309,7 +309,16 @@ func (c *Client) dial(ctx context.Context, path string) (*websocket.Conn, error)
 
 // Events calls fn for every event until ctx ends or the stream breaks.
 func (c *Client) Events(ctx context.Context, fn func(api.Event)) error {
-	conn, err := c.dial(ctx, "/events")
+	return c.events(ctx, "/events", fn)
+}
+
+// ChatEvents is Events with works' chat and prompt events too.
+func (c *Client) ChatEvents(ctx context.Context, fn func(api.Event)) error {
+	return c.events(ctx, "/events?chat=1", fn)
+}
+
+func (c *Client) events(ctx context.Context, path string, fn func(api.Event)) error {
+	conn, err := c.dial(ctx, path)
 	if err != nil {
 		return err
 	}

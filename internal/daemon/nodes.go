@@ -276,6 +276,14 @@ func (s *Server) nodeEvent(n api.Node, nc *nodeConn, m api.NodeMsg) {
 		_ = s.Store.SeenNode(n.ID, info.Version, time.Now().Unix())
 		s.warnVersion(n.Name, info.Version)
 		s.nodesChanged()
+		// Ask for its works' chat and dialogs, for this daemon's chat
+		// subscribers. A node from before them says it doesn't know the
+		// request, which changes nothing.
+		go func() {
+			ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+			defer cancel()
+			_, _ = s.Call(ctx, n.ID, "events.chat", nil)
+		}()
 	case "logins":
 		var info api.NodeInfo
 		if json.Unmarshal(m.Body, &info) != nil {

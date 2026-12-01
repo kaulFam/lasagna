@@ -64,7 +64,9 @@ final class EventStream: @unchecked Sendable {
         while !Task.isCancelled {
             await onState(.connecting)
             let c = client()
-            let task = c.webSocket("/events")
+            // ?chat=1: works' chat and dialogs come too, on a queue of
+            // their own at the daemon.
+            let task = c.webSocket("/events?chat=1")
             task.maximumMessageSize = 64 << 20
             task.resume()
             var why = "the connection closed"

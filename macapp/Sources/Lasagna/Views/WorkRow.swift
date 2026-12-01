@@ -1,37 +1,66 @@
 import SwiftUI
 
+/// One work in the sidebar, laid out like a thread in T3 Code: its repo and
+/// status on top, the summary, then its branch or ticket and age.
 struct WorkRow: View {
     let work: Work
     var lastActive: Date?
+    var selected = false
+    @State private var hovering = false
 
     var body: some View {
-        HStack(alignment: .top, spacing: 8) {
-            VStack(alignment: .leading, spacing: 3) {
-                HStack(spacing: 4) {
-                    ForEach(work.repos ?? [], id: \.name) { r in
-                        Text(Self.initials(r.name))
-                            .font(.system(size: 9, weight: .semibold, design: .monospaced))
-                            .padding(.horizontal, 3)
-                            .padding(.vertical, 1)
-                            .background(.quaternary, in: RoundedRectangle(cornerRadius: 3))
-                    }
-                    Text(work.summary)
+        VStack(alignment: .leading, spacing: 4) {
+            HStack(spacing: 6) {
+                if let first = work.repos?.first {
+                    RepoBadge(name: first.name)
+                    Text(Self.repoLine(work))
                         .lineLimit(1)
-                        .truncationMode(.tail)
+                        .foregroundStyle(Palette.muted)
+                } else {
+                    Text(work.isRemote ? (work.node ?? "") : "No repo yet")
+                        .foregroundStyle(Palette.faint)
                 }
-                HStack(spacing: 6) {
-                    Text(Self.secondLine(work))
-                        .lineLimit(1)
-                        .foregroundStyle(.secondary)
-                    Spacer(minLength: 4)
-                    Text(Self.age(work, last: lastActive))
-                        .foregroundStyle(.tertiary)
-                }
-                .font(.caption)
+                Spacer(minLength: 6)
+                StatusPill(work: work, age: Self.age(work, last: lastActive))
             }
-            StatusPill(work: work)
+            .font(.system(size: 12))
+
+            Text(work.summary)
+                .font(.system(size: 14, weight: selected ? .medium : .regular))
+                .foregroundStyle(work.isOffline ? Palette.muted : Palette.text)
+                .lineLimit(1)
+                .truncationMode(.tail)
+
+            HStack(spacing: 5) {
+                Image(systemName: work.isRemote ? "desktopcomputer" : (work.tickets?.isEmpty == false ? "ticket" : "arrow.triangle.branch"))
+                    .font(.system(size: 10, weight: .medium))
+                Text(Self.secondLine(work))
+                    .lineLimit(1)
+                    .truncationMode(.tail)
+            }
+            .font(.system(size: 12))
+            .foregroundStyle(work.isRemote ? Palette.node : Palette.faint)
         }
-        .padding(.vertical, 2)
+        .padding(.horizontal, 10)
+        .padding(.vertical, 9)
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .background {
+            RoundedRectangle(cornerRadius: 10, style: .continuous)
+                .fill(selected ? Palette.selected : hovering ? Palette.hover : .clear)
+            if selected {
+                RoundedRectangle(cornerRadius: 10, style: .continuous).strokeBorder(Palette.border)
+            }
+        }
+        .opacity(work.isOffline ? 0.6 : 1)
+        .contentShape(Rectangle())
+        .onHover { hovering = $0 }
+    }
+
+    /// The repos line: the first repo's name, and "+1" for more.
+    static func repoLine(_ w: Work) -> String {
+        let repos = w.repos ?? []
+        guard let first = repos.first else { return "" }
+        return repos.count > 1 ? "\(first.name) +\(repos.count - 1)" : first.name
     }
 
     /// A repo's two-letter badge: the initials of its name's words, or its
@@ -45,7 +74,7 @@ struct WorkRow: View {
     }
 
     static func secondLine(_ w: Work) -> String {
-        if w.isRemote { return "⇢ \(w.node ?? "")" }
+        if w.isRemote { return "on \(w.node ?? "")" }
         if let t = w.tickets?.first { return t.key + (t.title.map { " · " + $0 } ?? "") }
         if let b = w.repos?.first?.branch, !b.isEmpty { return b }
         return w.statusDetail ?? ""
@@ -66,10 +95,11 @@ struct WorkRow: View {
     }
 }
 
-/// The status pill: amber when the work waits on the user, a spinner while
-/// it works, green when done, red on an error, grey when offline.
+/// The status at a row's top right: an icon and word when the work wants
+/// something or changed state, else how long ago it last did something.
 struct StatusPill: View {
     let work: Work
+    var age = ""
 
     enum Kind: Equatable { case asked, working, done, error, offline, other }
 
@@ -86,27 +116,35 @@ struct StatusPill: View {
     var body: some View {
         switch Self.kind(work) {
         case .asked:
-            pill(work.approvals?.isEmpty == false ? "Approval" : "Asked", .orange)
+            label(work.approvals?.isEmpty == false || work.statusDetail?.hasPrefix("asks permission") == true
+                ? "Approval" : "Asked",
+                symbol: work.approvals?.isEmpty == false || work.statusDetail?.hasPrefix("asks permission") == true
+                ? "checkmark.shield" : "questionmark.circle", Palette.warning)
         case .working:
-            ProgressView().controlSize(.mini)
+            HStack(spacing: 5) {
+                ProgressView().controlSize(.mini).scaleEffect(0.8)
+                Text(age).foregroundStyle(Palette.faint)
+            }
         case .done:
-            pill("Done", .green)
+            HStack(spacing: 6) {
+                Text(age).foregroundStyle(Palette.faint)
+                Circle().fill(Palette.success).frame(width: 6, height: 6)
+            }
         case .error:
-            pill(work.status == Status.ended ? "Ended" : "Error", .red)
+            label(work.status == Status.ended ? "Ended" : "Error", symbol: "exclamationmark.circle", Palette.danger)
                 .help(work.error ?? "The agent ended")
         case .offline:
-            pill("Offline", .gray)
+            label("Offline", symbol: "wifi.slash", Palette.faint)
         case .other:
-            pill(work.status.capitalized, .secondary)
+            Text(work.status.capitalized).foregroundStyle(Palette.faint)
         }
     }
 
-    private func pill(_ text: String, _ color: Color) -> some View {
-        Text(text)
-            .font(.caption2.weight(.semibold))
-            .padding(.horizontal, 6)
-            .padding(.vertical, 2)
-            .foregroundStyle(color)
-            .background(color.opacity(0.15), in: Capsule())
+    private func label(_ text: String, symbol: String, _ color: Color) -> some View {
+        HStack(spacing: 4) {
+            Image(systemName: symbol).font(.system(size: 11, weight: .semibold))
+            Text(text).font(.system(size: 12, weight: .medium))
+        }
+        .foregroundStyle(color)
     }
 }

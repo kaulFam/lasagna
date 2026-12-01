@@ -1,7 +1,8 @@
 import SwiftUI
 
 /// The centre of the window for one work: its header, then its chat or its
-/// terminal, with the pending dialog and the composer under the chat.
+/// terminal, with the pending dialog and the composer under the chat, all
+/// in one centred column.
 struct WorkView: View {
     @Environment(AppStore.self) private var store
     let work: Work
@@ -9,26 +10,36 @@ struct WorkView: View {
     var body: some View {
         VStack(spacing: 0) {
             WorkHeader(work: work)
-            Divider()
             if store.showTerminal {
                 TerminalPane(work: work)
+                    .padding(.horizontal, 12)
+                    .padding(.bottom, 12)
             } else {
                 ChatView(work: work)
-                if let p = store.prompt(work.id) {
-                    PromptCard(work: work, prompt: p)
+                VStack(spacing: 10) {
+                    if let p = store.prompt(work.id) {
+                        PromptCard(work: work, prompt: p)
+                    }
+                    ForEach(work.approvals ?? []) { a in
+                        ApprovalCard(approval: a)
+                    }
+                    Composer(work: work, blocked: store.prompt(work.id) != nil)
                 }
-                ForEach(work.approvals ?? []) { a in
-                    ApprovalCard(approval: a)
-                }
-                Composer(work: work, blocked: store.prompt(work.id) != nil)
+                .frame(maxWidth: Theme.chatWidth)
+                .padding(.horizontal, 24)
+                .padding(.bottom, 18)
             }
             if let e = store.error {
                 ErrorBar(message: e) { store.error = nil }
             }
         }
+        .frame(maxWidth: .infinity)
+        .background(Palette.canvas)
     }
 }
 
+/// The breadcrumb (repo / summary), and the chat-terminal switch, the
+/// details toggle and the work's menu on the right.
 struct WorkHeader: View {
     @Environment(AppStore.self) private var store
     let work: Work
@@ -36,10 +47,22 @@ struct WorkHeader: View {
     @FocusState private var editing: Bool
 
     var body: some View {
-        HStack(spacing: 10) {
+        HStack(spacing: 8) {
+            if let r = work.repos?.first {
+                RepoBadge(name: r.name)
+                Text(WorkRow.repoLine(work))
+                    .foregroundStyle(Palette.muted)
+                    .lineLimit(1)
+                    .layoutPriority(-1)
+                Text("/").foregroundStyle(Palette.faint)
+            }
             if store.editingSummary {
                 TextField("Summary", text: $draft)
-                    .textFieldStyle(.roundedBorder)
+                    .textFieldStyle(.plain)
+                    .font(Theme.title)
+                    .padding(.horizontal, 6)
+                    .frame(height: 26)
+                    .surface(Palette.card, radius: 6, stroke: Palette.input)
                     .focused($editing)
                     .onSubmit { store.setSummary(work.id, draft) }
                     .onExitCommand { store.editingSummary = false }
@@ -49,26 +72,37 @@ struct WorkHeader: View {
                     }
             } else {
                 Text(work.summary)
-                    .font(.headline)
+                    .font(Theme.title)
+                    .foregroundStyle(Palette.text)
                     .lineLimit(1)
                     .onTapGesture(count: 2) { if !work.isOffline { store.editingSummary = true } }
                     .help("Double-click or ⌘E to edit")
             }
             if work.isRemote {
-                Text("⇢ \(work.node ?? "")")
-                    .font(.caption)
-                    .padding(.horizontal, 6)
-                    .padding(.vertical, 2)
-                    .background(.quaternary, in: Capsule())
+                HStack(spacing: 4) {
+                    Image(systemName: "desktopcomputer").font(.system(size: 10, weight: .medium))
+                    Text(work.node ?? "")
+                }
+                .font(.system(size: 12, weight: .medium))
+                .foregroundStyle(Palette.node)
+                .padding(.horizontal, 7)
+                .frame(height: 20)
+                .background(Palette.node.opacity(0.12), in: Capsule())
             }
-            Spacer()
-            Picker("", selection: Binding(get: { store.showTerminal }, set: { store.showTerminal = $0 })) {
-                Text("Chat").tag(false)
-                Text("Terminal").tag(true)
+            Spacer(minLength: 12)
+            HStack(spacing: 2) {
+                IconButton(symbol: "bubble.left.and.text.bubble.right", help: "Chat", active: !store.showTerminal) {
+                    store.showTerminal = false
+                }
+                IconButton(symbol: "terminal", help: "Terminal (⌘T)", active: store.showTerminal) {
+                    store.showTerminal = true
+                }
             }
-            .pickerStyle(.segmented)
-            .frame(width: 150)
-            .help("⌘T")
+            .padding(2)
+            .surface(Palette.sidebar, radius: 9)
+            IconButton(symbol: "sidebar.right", help: "Details (⌥⌘0)", active: store.showDetails) {
+                store.showDetails.toggle()
+            }
             Menu {
                 Button("Resume") { store.resume(work.id) }
                     .disabled(work.status != Status.ended || work.isOffline)
@@ -78,13 +112,19 @@ struct WorkHeader: View {
                 Button("Complete…") { store.sheet = .complete(work.id) }
                     .disabled(work.isOffline)
             } label: {
-                Image(systemName: "ellipsis.circle")
+                Image(systemName: "ellipsis")
+                    .font(.system(size: 13, weight: .medium))
+                    .foregroundStyle(Palette.muted)
+                    .frame(width: 28, height: 28)
             }
             .menuStyle(.borderlessButton)
+            .menuIndicator(.hidden)
             .fixedSize()
         }
-        .padding(.horizontal, 14)
-        .padding(.vertical, 8)
+        .font(.system(size: 13))
+        .padding(.leading, 20)
+        .padding(.trailing, 12)
+        .frame(height: Theme.topBar)
     }
 }
 
@@ -99,7 +139,7 @@ struct ChatView: View {
         ScrollViewReader { proxy in
             ZStack(alignment: .bottom) {
                 ScrollView {
-                    LazyVStack(alignment: .leading, spacing: 12) {
+                    LazyVStack(alignment: .leading, spacing: 18) {
                         if thread.cursor != nil {
                             ProgressView()
                                 .controlSize(.small)
@@ -111,15 +151,19 @@ struct ChatView: View {
                                 .id(item.id)
                         }
                         if let e = thread.error {
-                            Label(e, systemImage: "exclamationmark.triangle")
-                                .foregroundStyle(.secondary)
-                            Button("Show the terminal") { store.showTerminal = true }
+                            VStack(spacing: 12) {
+                                EmptyNote(symbol: "exclamationmark.bubble", title: "Can't read this chat", detail: e)
+                                Button("Show the terminal") { store.showTerminal = true }
+                                    .buttonStyle(LasagnaButton())
+                            }
+                            .frame(maxWidth: .infinity)
                         } else if !thread.loaded {
-                            ProgressView().frame(maxWidth: .infinity)
-                        } else if thread.items.isEmpty {
-                            Text("Nothing said yet.")
-                                .foregroundStyle(.secondary)
-                                .frame(maxWidth: .infinity)
+                            VStack(spacing: 10) {
+                                ProgressView().controlSize(.small)
+                                Text("Loading the conversation…").font(Theme.meta).foregroundStyle(Palette.muted)
+                            }
+                            .frame(maxWidth: .infinity)
+                            .padding(.top, 80)
                         }
                         Color.clear.frame(height: 1).id("bottom")
                             .onAppear {
@@ -128,7 +172,19 @@ struct ChatView: View {
                             }
                             .onDisappear { atBottom = false }
                     }
-                    .padding(16)
+                    .frame(maxWidth: Theme.chatWidth)
+                    .padding(.horizontal, 32)
+                    .padding(.top, 8)
+                    .padding(.bottom, 12)
+                    .frame(maxWidth: .infinity)
+                }
+                .scrollIndicators(.automatic)
+                .defaultScrollAnchor(.bottom)
+                .overlay {
+                    if thread.loaded && thread.error == nil && thread.items.isEmpty {
+                        EmptyNote(symbol: "bubble.left.and.bubble.right", title: "Nothing said yet",
+                                  detail: "The agent's conversation shows here as it goes.")
+                    }
                 }
                 .onAppear { proxy.scrollTo("bottom", anchor: .bottom) }
                 .onChange(of: thread.items.last) { old, new in
@@ -146,8 +202,8 @@ struct ChatView: View {
                     } label: {
                         Label("New messages", systemImage: "arrow.down")
                     }
-                    .buttonStyle(.borderedProminent)
-                    .controlSize(.small)
+                    .buttonStyle(LasagnaButton(kind: .secondary))
+                    .shadow(color: .black.opacity(0.2), radius: 8, y: 2)
                     .padding(.bottom, 10)
                 }
             }
@@ -160,14 +216,15 @@ struct ErrorBar: View {
     let dismiss: () -> Void
 
     var body: some View {
-        HStack {
-            Image(systemName: "exclamationmark.triangle.fill").foregroundStyle(.orange)
-            Text(message).lineLimit(3).textSelection(.enabled)
+        HStack(spacing: 10) {
+            Image(systemName: "exclamationmark.triangle.fill").foregroundStyle(Palette.warning)
+            Text(message).lineLimit(3).textSelection(.enabled).foregroundStyle(Palette.text)
             Spacer()
-            Button("Dismiss", action: dismiss).buttonStyle(.borderless)
+            Button("Dismiss", action: dismiss).buttonStyle(LasagnaButton(kind: .quiet))
         }
-        .font(.callout)
-        .padding(10)
-        .background(.orange.opacity(0.12))
+        .font(.system(size: 13))
+        .padding(.horizontal, 16)
+        .padding(.vertical, 8)
+        .background(Palette.warning.opacity(0.1))
     }
 }

@@ -28,10 +28,10 @@ for b in "$bin"/*.bundle; do
     [ -e "$b" ] && cp -R "$b" "$app/Contents/Resources/"
 done
 
-# A placeholder icon, drawn at build time.
+# The icon, built from the one SVG in Resources.
 tmp="$(mktemp -d)"
 trap 'rm -rf "$tmp"' EXIT
-swift "$here/scripts/icon.swift" "$tmp/icon.png"
+swift "$here/scripts/icon.swift" "$here/Resources/AppIcon.svg" "$tmp/icon.png"
 mkdir "$tmp/AppIcon.iconset"
 for size in 16 32 128 256 512; do
     sips -z "$size" "$size" "$tmp/icon.png" --out "$tmp/AppIcon.iconset/icon_${size}x${size}.png" >/dev/null

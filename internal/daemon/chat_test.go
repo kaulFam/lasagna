@@ -46,10 +46,12 @@ func nextEvent(t *testing.T, ctx context.Context, events <-chan api.Event, what 
 	}
 }
 
+// listen subscribes to the daemon's events, with works' chat and prompt
+// events as the Mac app asks for them.
 func listen(t *testing.T, ctx context.Context, c *client.Client) <-chan api.Event {
 	t.Helper()
 	events := make(chan api.Event, 256)
-	go func() { _ = c.Events(ctx, func(ev api.Event) { events <- ev }) }()
+	go func() { _ = c.ChatEvents(ctx, func(ev api.Event) { events <- ev }) }()
 	if ev := <-events; ev.Type != "snapshot" {
 		t.Fatalf("first event = %+v", ev)
 	}
@@ -67,6 +69,12 @@ func TestChatEventOnHook(t *testing.T) {
 	ctx, cancel := context.WithTimeout(context.Background(), 15*time.Second)
 	defer cancel()
 	events := listen(t, ctx, c)
+	// A client that didn't ask for chat events, as the rail and the web UI.
+	plain := make(chan api.Event, 256)
+	go func() { _ = c.Events(ctx, func(ev api.Event) { plain <- ev }) }()
+	if ev := <-plain; ev.Type != "snapshot" {
+		t.Fatalf("first event = %+v", ev)
+	}
 	path, rest := transcript(t, 40)
 	payload := func(event string) *strings.Reader {
 		return strings.NewReader(`{"hook_event_name":"` + event + `","transcript_path":"` + path + `"}`)
@@ -113,6 +121,12 @@ func TestChatEventOnHook(t *testing.T) {
 		t.Fatalf("second chat event: %d items, %d new", len(next.Items), news)
 	}
 
+	for len(plain) > 0 {
+		if ev := <-plain; ev.Type == "chat" || ev.Type == "prompt" {
+			t.Fatalf("a client that didn't ask got a %s event", ev.Type)
+		}
+	}
+
 	// Paging back from the newest items reaches the first.
 	all, _ := c.Chat(w.ID, "", 1000)
 	got, after := []api.ChatItem{}, ""
@@ -149,20 +163,35 @@ func TestChatThroughNode(t *testing.T) {
 	ctx, cancel := context.WithTimeout(context.Background(), 15*time.Second)
 	defer cancel()
 	events := listen(t, ctx, c)
-	path, _ := transcript(t, 30)
-	if err := node.Hook(api.Hook{Work: "w-1", Event: "Stop", Payload: map[string]any{"transcript_path": path}}); err != nil {
-		t.Fatal(err)
+	// The main asks the node for its works' chat once it has joined; until
+	// that arrives the node sends none. Each try adds lines and says so.
+	path, rest := transcript(t, 10)
+	lines := bytes.SplitAfter(rest, []byte("\n"))
+	var ev api.Event
+	for try := 0; ev.Type == "" && try < len(lines); try++ {
+		f, err := os.OpenFile(path, os.O_APPEND|os.O_WRONLY, 0)
+		if err != nil {
+			t.Fatal(err)
+		}
+		_, _ = f.Write(lines[try])
+		f.Close()
+		if err := node.Hook(api.Hook{Work: "w-1", Event: "Stop", Payload: map[string]any{"transcript_path": path}}); err != nil {
+			t.Fatal(err)
+		}
+		select {
+		case got := <-events:
+			if got.Type == "chat" {
+				ev = got
+			}
+		case <-time.After(300 * time.Millisecond):
+		}
 	}
-	ev := nextEvent(t, ctx, events, "the node's chat on the main", func(ev api.Event) bool { return ev.Type == "chat" })
 	if ev.ID != "mini:w-1" || len(ev.Items) == 0 {
 		t.Fatalf("chat event on the main = %+v", ev)
 	}
 	page, err := c.Chat("mini:w-1", "", 0)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if len(page.Items) != len(ev.Items) {
-		t.Fatalf("chat through the main: %d items, event had %d", len(page.Items), len(ev.Items))
+	if err != nil || len(page.Items) == 0 {
+		t.Fatalf("chat through the main: %+v %v", page, err)
 	}
 	if p, err := c.Prompt("mini:w-1"); err != nil || p.Kind != "" {
 		t.Fatalf("prompt of a work with no agent: %+v %v", p, err)

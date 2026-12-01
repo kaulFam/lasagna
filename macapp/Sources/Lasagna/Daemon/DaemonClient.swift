@@ -183,6 +183,21 @@ final class DaemonClient: @unchecked Sendable {
         try await callNoResult("POST", work(id) + "/prompt", a)
     }
 
+    // MARK: settings
+
+    struct Health: Decodable {
+        var version: String?
+        var latestVersion: String?
+    }
+
+    func healthInfo() async throws -> Health { try await get("/health") }
+    func web() async throws -> WebStatus { try await get("/web") }
+    func setWeb(_ on: Bool) async throws -> WebStatus { try await call("POST", "/web", ["enabled": on]) }
+    func invite() async throws -> NodeInvite { try await call("POST", "/nodes/invite", [String: String]()) }
+    func removeNode(_ idOrName: String) async throws {
+        _ = try await send(request("DELETE", "/nodes/" + Self.escape(idOrName)))
+    }
+
     // MARK: streams
 
     func webSocket(_ path: String) -> URLSessionWebSocketTask {
@@ -191,7 +206,9 @@ final class DaemonClient: @unchecked Sendable {
         let parts = config.addr.split(separator: ":", maxSplits: 1)
         comps.host = String(parts.first ?? "127.0.0.1")
         if parts.count > 1 { comps.port = Int(parts[1]) }
-        comps.percentEncodedPath = path
+        let pathAndQuery = path.split(separator: "?", maxSplits: 1)
+        comps.percentEncodedPath = String(pathAndQuery[0])
+        if pathAndQuery.count > 1 { comps.percentEncodedQuery = String(pathAndQuery[1]) }
         var req = URLRequest(url: comps.url!)
         req.setValue("Bearer \(config.token)", forHTTPHeaderField: "Authorization")
         return session.webSocketTask(with: req)

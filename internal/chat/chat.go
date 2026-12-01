@@ -20,12 +20,16 @@ import (
 // Parse reads a whole transcript into chat items, oldest first.
 func Parse(r io.Reader) []api.ChatItem {
 	p := NewParser()
-	sc := bufio.NewScanner(r)
-	sc.Buffer(make([]byte, 0, 64<<10), 64<<20)
-	for sc.Scan() {
-		p.Line(sc.Bytes())
+	br := bufio.NewReaderSize(r, 64<<10)
+	for {
+		line, err := br.ReadBytes('\n')
+		if len(line) > 0 {
+			p.Line(line)
+		}
+		if err != nil {
+			return p.Items()
+		}
 	}
-	return p.Items()
 }
 
 // Parser turns transcript lines into chat items as they come. An item can

@@ -84,6 +84,10 @@ internal: rail, workpane, dialog new|edit <id>|attach <id>, mockrail, hook, mcp
 `
 
 func main() {
+	// Run by the Mac app, launchd or a login item, lasagna gets a bare PATH
+	// (/usr/bin:/bin:/usr/sbin:/sbin). Add the usual tool folders, so the
+	// daemon, update and their agents find tmux, claude and the rest.
+	config.FillPath()
 	// Commands that start things move the first builds' state into place
 	// once. Commands run inside a session (hook, mcp, panes) never do.
 	if len(os.Args) < 2 || startsThings(os.Args[1]) {

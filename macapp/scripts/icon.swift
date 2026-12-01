@@ -1,25 +1,18 @@
-// Draws the app's placeholder icon, three layers on a rounded square, as a
-// 1024 pixel PNG: swift icon.swift out.png
+// Renders the app's icon from its SVG as a 1024 pixel PNG:
+//   swift icon.swift AppIcon.svg out.png
 import AppKit
 
+let args = CommandLine.arguments
+guard args.count == 3, let svg = NSImage(contentsOf: URL(fileURLWithPath: args[1])) else {
+    FileHandle.standardError.write("usage: icon.swift <icon.svg> <out.png>\n".data(using: .utf8)!)
+    exit(1)
+}
 let size = 1024
 let rep = NSBitmapImageRep(bitmapDataPlanes: nil, pixelsWide: size, pixelsHigh: size, bitsPerSample: 8,
                            samplesPerPixel: 4, hasAlpha: true, isPlanar: false, colorSpaceName: .deviceRGB,
                            bytesPerRow: 0, bitsPerPixel: 0)!
 NSGraphicsContext.saveGraphicsState()
 NSGraphicsContext.current = NSGraphicsContext(bitmapImageRep: rep)
-let s = CGFloat(size)
-NSColor(calibratedRed: 0.98, green: 0.95, blue: 0.88, alpha: 1).setFill()
-NSBezierPath(roundedRect: NSRect(x: s * 0.1, y: s * 0.1, width: s * 0.8, height: s * 0.8), xRadius: s * 0.18, yRadius: s * 0.18).fill()
-let layers: [NSColor] = [
-    NSColor(calibratedRed: 0.86, green: 0.62, blue: 0.24, alpha: 1),
-    NSColor(calibratedRed: 0.80, green: 0.22, blue: 0.16, alpha: 1),
-    NSColor(calibratedRed: 0.95, green: 0.84, blue: 0.48, alpha: 1),
-]
-for (i, c) in layers.enumerated() {
-    c.setFill()
-    let y = s * (0.28 + CGFloat(i) * 0.15)
-    NSBezierPath(roundedRect: NSRect(x: s * 0.22, y: y, width: s * 0.56, height: s * 0.11), xRadius: s * 0.04, yRadius: s * 0.04).fill()
-}
+svg.draw(in: NSRect(x: 0, y: 0, width: size, height: size))
 NSGraphicsContext.restoreGraphicsState()
-try! rep.representation(using: .png, properties: [:])!.write(to: URL(fileURLWithPath: CommandLine.arguments[1]))
+try! rep.representation(using: .png, properties: [:])!.write(to: URL(fileURLWithPath: args[2]))

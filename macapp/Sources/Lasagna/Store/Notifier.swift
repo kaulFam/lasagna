@@ -1,0 +1,94 @@
+import AppKit
+import Foundation
+import UserNotifications
+
+/// Posts the app's notifications and turns their actions into answers.
+/// Permission prompts get Allow and Decline, Lasagna's approvals Approve and
+/// Decline, the rest Open; clicking one opens its work.
+final class Notifier: NSObject, UNUserNotificationCenterDelegate, @unchecked Sendable {
+    enum Action {
+        case open(work: String)
+        case answer(work: String, seen: String, key: String)
+        case decide(approval: String, approve: Bool)
+    }
+
+    private let onAction: @MainActor (Action) -> Void
+    /// The center, or nil when the app runs outside its bundle (swift run,
+    /// tests), where macOS has no app to post for.
+    private let center: UNUserNotificationCenter?
+
+    init(onAction: @escaping @MainActor (Action) -> Void) {
+        self.onAction = onAction
+        center = Bundle.main.bundleIdentifier == nil ? nil : UNUserNotificationCenter.current()
+        super.init()
+        guard let center else { return }
+        center.delegate = self
+        let allow = UNNotificationAction(identifier: "ALLOW", title: "Allow")
+        let decline = UNNotificationAction(identifier: "DECLINE", title: "Decline", options: [.destructive])
+        let approve = UNNotificationAction(identifier: "APPROVE", title: "Approve")
+        let open = UNNotificationAction(identifier: "OPEN", title: "Open", options: [.foreground])
+        center.setNotificationCategories([
+            UNNotificationCategory(identifier: NoteCategory.permission, actions: [allow, decline], intentIdentifiers: []),
+            UNNotificationCategory(identifier: NoteCategory.approval, actions: [approve, decline], intentIdentifiers: []),
+            UNNotificationCategory(identifier: NoteCategory.open, actions: [open], intentIdentifiers: []),
+        ])
+    }
+
+    /// Asks once for permission to notify; macOS remembers the answer.
+    func requestPermission() {
+        center?.requestAuthorization(options: [.alert, .sound, .badge]) { _, _ in }
+    }
+
+    func apply(_ d: NoteDiff, settings: AppSettings) {
+        guard let center else { return }
+        if !d.remove.isEmpty {
+            center.removeDeliveredNotifications(withIdentifiers: d.remove)
+            center.removePendingNotificationRequests(withIdentifiers: d.remove)
+        }
+        for n in d.post where settings.notifies(n.kind) {
+            let c = UNMutableNotificationContent()
+            c.title = n.title
+            c.body = n.body
+            c.categoryIdentifier = n.category
+            c.threadIdentifier = n.workID ?? n.id
+            var info = n.info
+            info["work"] = n.workID ?? ""
+            c.userInfo = info
+            if n.kind == .prompt || n.kind == .approval { c.sound = .default }
+            // The same id replaces the notification about the same thing.
+            center.add(UNNotificationRequest(identifier: n.id, content: c, trigger: nil))
+        }
+    }
+
+    // Shown as a banner even while the app is active: the store already
+    // leaves out the work in front.
+    func userNotificationCenter(_ center: UNUserNotificationCenter, willPresent notification: UNNotification,
+                                withCompletionHandler done: @escaping (UNNotificationPresentationOptions) -> Void) {
+        done([.banner, .sound, .list])
+    }
+
+    func userNotificationCenter(_ center: UNUserNotificationCenter, didReceive response: UNNotificationResponse,
+                                withCompletionHandler done: @escaping () -> Void) {
+        let info = response.notification.request.content.userInfo as? [String: String] ?? [:]
+        let work = info["work"] ?? ""
+        let action: Action
+        switch response.actionIdentifier {
+        case "ALLOW":
+            action = .answer(work: work, seen: info["seen"] ?? "", key: info["allow"] ?? "")
+        case "DECLINE" where info["approval"] != nil:
+            action = .decide(approval: info["approval"]!, approve: false)
+        case "DECLINE":
+            action = .answer(work: work, seen: info["seen"] ?? "", key: info["decline"] ?? "")
+        case "APPROVE":
+            action = .decide(approval: info["approval"] ?? "", approve: true)
+        default:
+            action = .open(work: work)
+        }
+        center.removeDeliveredNotifications(withIdentifiers: [response.notification.request.identifier])
+        let run = onAction
+        Task { @MainActor in
+            run(action)
+            done()
+        }
+    }
+}

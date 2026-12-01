@@ -11,9 +11,26 @@ struct LasagnaApp: App {
             RootView()
                 .environment(store)
                 .frame(minWidth: 900, minHeight: 560)
-                .onAppear { store.connect() }
+                .onAppear {
+                    delegate.store = store
+                    store.launch()
+                }
         }
+        .windowStyle(.hiddenTitleBar)
+        .defaultSize(width: 1360, height: 860)
         .commands { LasagnaCommands(store: store) }
+
+        Settings {
+            SettingsView()
+                .environment(store)
+        }
+
+        MenuBarExtra {
+            MenuBarContent()
+                .environment(store)
+        } label: {
+            MenuBarLabel(count: store.waiting.count)
+        }
     }
 }
 
@@ -26,7 +43,20 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         Updater.finishStagedUpdate()
     }
 
-    func applicationShouldTerminateAfterLastWindowClosed(_ sender: NSApplication) -> Bool { true }
+    // The menu bar item stays when the window is closed.
+    func applicationShouldTerminateAfterLastWindowClosed(_ sender: NSApplication) -> Bool { false }
+
+    /// Set by the window when it first appears.
+    weak var store: AppStore?
+
+    /// Clicking the app in the Dock or opening it again from Finder brings
+    /// the window back after it was closed.
+    func applicationShouldHandleReopen(_ sender: NSApplication, hasVisibleWindows: Bool) -> Bool {
+        if !hasVisibleWindows {
+            MainActor.assumeIsolated { store?.openMainWindow?() }
+        }
+        return true
+    }
 }
 
 struct LasagnaCommands: Commands {
@@ -77,34 +107,16 @@ extension Notification.Name {
 
 struct RootView: View {
     @Environment(AppStore.self) private var store
+    @Environment(\.openWindow) private var openWindow
 
     var body: some View {
         @Bindable var store = store
-        Group {
-            if store.daemonDown {
-                OfflineView()
-            } else {
-                NavigationSplitView {
-                    Sidebar()
-                        .navigationSplitViewColumnWidth(280)
-                } detail: {
-                    HStack(spacing: 0) {
-                        if let w = store.selected {
-                            WorkView(work: w)
-                                .id(w.id)
-                            if store.showDetails {
-                                Divider()
-                                DetailsPanel(work: w)
-                                    .frame(width: 260)
-                            }
-                        } else {
-                            ContentUnavailableView("No work", systemImage: "square.stack.3d.up",
-                                                   description: Text("Make one with ⌘N."))
-                        }
-                    }
-                }
-            }
+        VStack(spacing: 0) {
+            content
         }
+        .background(Palette.canvas)
+        .ignoresSafeArea(.container, edges: .top)
+        .onAppear { store.openMainWindow = { openWindow(id: "main") } }
         .sheet(item: $store.sheet) { kind in
             switch kind {
             case .newWork: NewWorkSheet()
@@ -114,6 +126,59 @@ struct RootView: View {
             }
         }
     }
+
+    @ViewBuilder private var content: some View {
+        if store.daemonDown {
+            OfflineView()
+        } else {
+            HStack(spacing: 0) {
+                Sidebar()
+                    .frame(width: Theme.sidebarWidth)
+                Rectangle().fill(Palette.border).frame(width: 1)
+                if let w = store.selected {
+                    WorkView(work: w)
+                        .id(w.id)
+                    if store.showDetails {
+                        DetailsPanel(work: w)
+                            .frame(width: Theme.detailsWidth)
+                    }
+                } else {
+                    EmptyNote(symbol: "square.stack.3d.up", title: "No work open",
+                              detail: "Pick one on the left, or start one with ⌘N.")
+                        .frame(maxWidth: .infinity, maxHeight: .infinity)
+                }
+            }
+            .background(Palette.canvas)
+        }
+    }
+}
+
+/// "Lasagna vX is out · Update", while a newer release is known: a small
+/// card at the foot of the sidebar.
+struct UpdateBanner: View {
+    @Environment(AppStore.self) private var store
+    let version: String
+
+    var body: some View {
+        HStack(spacing: 8) {
+            Image(systemName: "arrow.down.circle.fill").foregroundStyle(Palette.primary)
+            VStack(alignment: .leading, spacing: 1) {
+                Text("Update available").font(.system(size: 12, weight: .semibold)).foregroundStyle(Palette.text)
+                Text("Lasagna \(version)").font(.system(size: 11)).foregroundStyle(Palette.muted)
+            }
+            Spacer()
+            if store.updating {
+                ProgressView().controlSize(.small)
+            } else {
+                Button("Update") { store.installUpdate() }
+                    .buttonStyle(LasagnaButton(kind: .primary))
+            }
+        }
+        .padding(10)
+        .surface(Palette.card, radius: 12)
+        .padding(.horizontal, 8)
+        .padding(.bottom, 8)
+    }
 }
 
 /// The full-window state while the daemon can't be reached.
@@ -122,20 +187,22 @@ struct OfflineView: View {
 
     var body: some View {
         VStack(spacing: 14) {
-            Image(systemName: "bolt.horizontal.circle")
-                .font(.system(size: 44))
-                .foregroundStyle(.secondary)
+            LasagnaMark().scaleEffect(2.2).padding(.bottom, 10)
             Text("Lasagna isn't running")
-                .font(.title2.weight(.semibold))
+                .font(.system(size: 20, weight: .semibold))
+                .foregroundStyle(Palette.text)
             Text("The app talks to the Lasagna daemon on this Mac. Start it, or run `lasagna` in a terminal.")
-                .foregroundStyle(.secondary)
+                .font(.system(size: 13))
+                .foregroundStyle(Palette.muted)
                 .multilineTextAlignment(.center)
                 .frame(maxWidth: 380)
             HStack {
-                Button("Start") { store.startDaemon() }
+                Button("Start Lasagna") { store.startDaemon() }
+                    .buttonStyle(LasagnaButton(kind: .primary))
                     .keyboardShortcut(.defaultAction)
                     .disabled(store.startingDaemon)
                 Button("Retry") { store.retry() }
+                    .buttonStyle(LasagnaButton())
             }
             if store.startingDaemon {
                 ProgressView().controlSize(.small)
