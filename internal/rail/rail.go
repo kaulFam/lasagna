@@ -56,6 +56,9 @@ type model struct {
 	fit func() error
 	// note is a one-line message that clears on the next key.
 	note string
+	// pin pins or unpins a work; nil means the daemon's PATCH. Tests
+	// replace it.
+	pin func(id string, pinned bool) error
 }
 
 func (m model) pop(height int, args ...string) {
@@ -209,6 +212,32 @@ func (m model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 				// Completing asks first, and says what it removes.
 				m.pop(20, "dialog", "complete", w.ID)
 			}
+		case "p":
+			w, ok := m.selected()
+			switch {
+			case !ok:
+			case w.Offline:
+				m.err = offline(w)
+			default:
+				pin := m.pin
+				if pin == nil {
+					pin = func(id string, pinned bool) error {
+						c, err := client.Local()
+						if err != nil {
+							return err
+						}
+						_, err = c.SetPinned(id, pinned)
+						return err
+					}
+				}
+				if err := pin(w.ID, !w.Pinned); err != nil {
+					m.err = err.Error()
+				} else if w.Pinned {
+					m.note = "unpinned"
+				} else {
+					m.note = "pinned to the top"
+				}
+			}
 		case "h":
 			Popup(m.exe, 24, "dialog", "history")
 		case "w":
@@ -346,7 +375,7 @@ func Truncate(s string, n int) string {
 // summaryLines is the most a card shows of a summary.
 const summaryLines = 5
 
-const railHelp = "↵ switch (resumes an ended agent) · n new · e edit · a image · l link · x complete · h history · w web · f fit · q leave · lasagna stop ends everything"
+const railHelp = "↵ switch (resumes an ended agent) · n new · e edit · a image · l link · p pin · x complete · h history · w web · f fit · q leave · lasagna stop ends everything"
 
 // frame is the rail as drawn: the header, the blocks under it (cards and
 // "more" markers), which work each block is (-1 for a marker), and the help.
@@ -556,10 +585,7 @@ func Label(w api.Work) string {
 	case api.StatusWorking:
 		return "✻ working"
 	case api.StatusNeedsInput:
-		if w.StatusDetail != "" {
-			return "? " + w.StatusDetail
-		}
-		return "? needs you"
+		return "? " + needsWord(w.StatusDetail)
 	case api.StatusIdle:
 		return "● done"
 	case api.StatusStarting:
@@ -570,6 +596,25 @@ func Label(w api.Work) string {
 		return "▷ queued · enter starts it"
 	}
 	return "· running"
+}
+
+// needsWord says what a waiting work wants in the Mac app's words: an
+// approval (Claude's permission prompt, or Lasagna's OK for a ticket or
+// PR), or that it asked something.
+func needsWord(detail string) string {
+	switch {
+	case strings.HasPrefix(detail, "asks permission: "):
+		return "approval: " + strings.TrimPrefix(detail, "asks permission: ")
+	case strings.HasPrefix(detail, "needs your OK: "):
+		return "approval: " + strings.TrimPrefix(detail, "needs your OK: ")
+	case detail == "needs your OK":
+		return "approval"
+	case detail == "has a question for you":
+		return "asked a question"
+	case detail == "":
+		return "needs you"
+	}
+	return detail
 }
 
 func statusStyle(status string) lipgloss.Style {

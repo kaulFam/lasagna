@@ -84,8 +84,9 @@ The rail on the left has a card per work. The agent sits in the middle, and the 
 | `✻ working` | Claude is on it. |
 | `● done` | Claude finished its turn. |
 | `? asked you something` | It finished with a question or some choices for you. |
-| `? asks permission: Bash` | It's waiting at a permission prompt. |
-| `? needs your OK: create ticket` | Lasagna wants your y/n before a ticket or PR is made. |
+| `? asked a question` | It's waiting on its question tool's choices. |
+| `? approval: Bash` | It's waiting at a permission prompt. |
+| `? approval: create ticket in AP` | Lasagna wants your y/n before a ticket or PR is made. |
 | `▷ queued` | A spun-off work, waiting for you to start it. |
 | `✓ ready to complete` | All its PRs are merged or closed. |
 | `✕ ended` | Its Claude has exited. Enter brings it back. |
@@ -98,6 +99,7 @@ The rail on the left has a card per work. The agent sits in the middle, and the 
 | Rail | Enter | Show the work (starts a queued one, resumes an ended one) |
 | Rail | `n` | New work |
 | Rail | `e` `a` `l` | Edit the summary, attach a screenshot, add a link |
+| Rail | `p` | Pin the work to the top, or unpin it |
 | Rail | `x` | Complete the work |
 | Rail | `h` | History of completed works |
 | Rail | `w` | Use on web: the link, on/off for your tailnet, open, copy |
@@ -132,7 +134,7 @@ The app is ad-hoc signed. Installed by `install.sh` it opens straight away; down
 
 ## On the web and your phone
 
-The daemon serves the UI to a browser too. Press `w` on the rail (or run `lasagna web on`) to serve it on your [Tailscale](https://tailscale.com) address, then open the link on any of your devices. It's three columns on a laptop, a drawer on a tablet, and tabs on a phone, with a box to type into and the keys a phone keyboard lacks (Esc, Ctrl-C, arrows, 1/2/3, y/n).
+The daemon serves the UI to a browser too. Press `w` on the rail (or run `lasagna web on`) to serve it on your [Tailscale](https://tailscale.com) address, then open the link on any of your devices. It looks and works like the Mac app: works on the left (right-click one to pin, edit, link or complete it), the agent as a chat in the middle with its approval and question cards, the model and mode chips and the `/` menu, and the work's details on the right, with the diff and Commit & PR sheets. On a tablet the works are a drawer. On a phone you get the works list, then a work's chat with a back button, and its details as a sheet. The terminal is one tap away, with the keys a phone keyboard lacks (Esc, Ctrl-C, arrows, Shift-Tab, 1/2/3, y/n). It follows your system's light or dark mode.
 
 The link carries your daemon's token, so opening it signs you in. Treat it like a key and keep it to your own devices. Without Tailscale, the web UI still works on the machine itself at `http://127.0.0.1:7433`.
 

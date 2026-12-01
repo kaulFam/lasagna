@@ -184,8 +184,22 @@ func TestWebStaticAndAuth(t *testing.T) {
 	if resp.StatusCode != http.StatusOK || !strings.Contains(string(body), "/app/main.js") {
 		t.Fatalf("index: %d %q", resp.StatusCode, body)
 	}
-	if resp := req(t, c, "GET", "/app/main.js", "", false, nil); resp.StatusCode != http.StatusOK {
+	resp = req(t, c, "GET", "/app/main.js", "", false, nil)
+	js, _ := io.ReadAll(resp.Body)
+	if resp.StatusCode != http.StatusOK {
 		t.Fatalf("bundle: %d", resp.StatusCode)
+	}
+	// The page is the Mac app's layout: the chat, its cards and composer,
+	// and the diff and PR sheets, on the routes the app uses.
+	for _, want := range []string{"/events?chat=1", "/chat?limit=", "/prompt", "/mode", "/diff", "/commands", "/prs", "/screen"} {
+		if !strings.Contains(string(js), want) {
+			t.Errorf("the bundle doesn't use %s", want)
+		}
+	}
+	resp = req(t, c, "GET", "/app/app.css", "", false, nil)
+	css, _ := io.ReadAll(resp.Body)
+	if resp.StatusCode != http.StatusOK || !strings.Contains(string(css), "prefers-color-scheme:dark") && !strings.Contains(string(css), "prefers-color-scheme: dark") {
+		t.Errorf("styles: %d, no dark palette", resp.StatusCode)
 	}
 	for _, path := range []string{"/works", "/web/me", "/events"} {
 		if resp := req(t, c, "GET", path, "", false, nil); resp.StatusCode != http.StatusUnauthorized {

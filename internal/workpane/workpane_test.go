@@ -296,3 +296,28 @@ func TestReportedTicketStatusShowsAge(t *testing.T) {
 		t.Fatalf("no status age:\n%s", m.View())
 	}
 }
+
+// The pane shows the agent's model and mode, and each repo's changes, read
+// when it hears of the work.
+func TestModelModeAndChanges(t *testing.T) {
+	w := api.Work{ID: "w-1", Summary: "Retry failed invoices", Status: api.StatusWorking,
+		Repos: []api.WorkRepo{{Name: "billing-service", Branch: "BIL-81-retries"}}}
+	read := func(id string) agentInfo {
+		return agentInfo{
+			state: api.AgentState{Model: "claude-opus-5-5", Mode: api.ModeAcceptEdits},
+			diff:  map[string]api.RepoDiff{"billing-service": {Repo: "billing-service", Added: 71, Removed: 2, Uncommitted: 2, Unpushed: 1}},
+		}
+	}
+	var m tea.Model = Model{id: "w-1", width: 50, readInfo: read}
+	m, cmd := m.Update(eventMsg(api.Event{Type: "snapshot", Works: []api.Work{w}}))
+	if cmd == nil {
+		t.Fatal("hearing of the work read nothing")
+	}
+	m, _ = m.Update(cmd())
+	view := m.View()
+	for _, want := range []string{"Opus 5.5 · accept edits", "Changes +71 −2 · 2 uncommitted · 1 unpushed"} {
+		if !strings.Contains(view, want) {
+			t.Fatalf("view lacks %q:\n%s", want, view)
+		}
+	}
+}
