@@ -1,0 +1,187 @@
+package main
+
+import (
+	"errors"
+	"fmt"
+	"os"
+	"os/exec"
+	"os/signal"
+	"path/filepath"
+	"strings"
+	"syscall"
+
+	"github.com/vaibhavkaul/lasagna/internal/api"
+	"github.com/vaibhavkaul/lasagna/internal/client"
+)
+
+// sshPath is the ssh `lasagna box exec` runs (tests swap it).
+var sshPath = "/usr/bin/ssh"
+
+// runBox is `lasagna box exec --work <id> -- <command>`: run one command on
+// the work's build box, where Lasagna's guard sends heavy commands. The
+// daemon gets the box ready (wakes it, syncs this Mac's edits across);
+// the command runs over ssh in the same place on the box as the current
+// directory here, with its output streamed and its exit code returned;
+// then files the box wrote come back before it returns.
+func runBox(args []string) error {
+	if len(args) < 1 || args[0] != "exec" {
+		return errors.New("usage: lasagna box exec --work <id> -- <command>")
+	}
+	args = args[1:]
+	work := ""
+	for len(args) > 0 && args[0] != "--" {
+		switch {
+		case args[0] == "--work" && len(args) > 1:
+			work, args = args[1], args[2:]
+		case strings.HasPrefix(args[0], "--work="):
+			work, args = strings.TrimPrefix(args[0], "--work="), args[1:]
+		default:
+			return fmt.Errorf("unknown flag %s", args[0])
+		}
+	}
+	if len(args) > 0 {
+		args = args[1:]
+	}
+	if work == "" {
+		work = os.Getenv("LASAGNA_WORK")
+	}
+	if work == "" || len(args) == 0 {
+		return errors.New("usage: lasagna box exec --work <id> -- <command>")
+	}
+	command := strings.Join(args, " ")
+	c, err := client.Local()
+	if err != nil {
+		return err
+	}
+	cwd, _ := os.Getwd()
+	code, err := boxExec(c, work, command, cwd)
+	if err != nil {
+		fmt.Fprintln(os.Stderr, "lasagna:", err)
+		os.Exit(1)
+	}
+	os.Exit(code)
+	return nil
+}
+
+// boxExec runs command for work and returns its exit code.
+func boxExec(c *client.Client, work, command, cwd string) (int, error) {
+	p, waking, err := c.PrepareBox(work, false)
+	if err != nil {
+		return 0, err
+	}
+	if waking {
+		fmt.Fprintf(os.Stderr, "Waking %s… (about 30s)\n", firstOf(p.Box.Name, p.Box.ID))
+		if p, _, err = c.PrepareBox(work, true); err != nil {
+			return 0, err
+		}
+	}
+	if p.Local {
+		if p.Reason != "" && p.Box.ID != "" {
+			fmt.Fprintf(os.Stderr, "Build box %s isn't available (%s); running this on this Mac.\n", firstOf(p.Box.Name, p.Box.ID), p.Reason)
+		}
+		return runHere(command, cwd), nil
+	}
+	remote, ok := RemoteCwd(cwd, p.Dirs)
+	if !ok {
+		_ = c.DoneBox(work, p.Run)
+		return 0, fmt.Errorf("%s isn't in one of this work's worktrees, so it isn't on the box", cwd)
+	}
+	code := runRemote(p, remote, command)
+	if err := c.DoneBox(work, p.Run); err != nil {
+		fmt.Fprintln(os.Stderr, "lasagna: syncing back from the box:", err)
+	}
+	return code, nil
+}
+
+// RemoteCwd maps a directory in one of the work's worktrees here to the
+// same place on the box (dirs maps each worktree to its directory there).
+func RemoteCwd(cwd string, dirs map[string]string) (string, bool) {
+	cwd = filepath.Clean(cwd)
+	best, bestRemote := "", ""
+	for local, remote := range dirs {
+		l := filepath.Clean(local)
+		if (cwd == l || strings.HasPrefix(cwd, l+string(filepath.Separator))) && len(l) > len(best) {
+			best, bestRemote = l, remote
+		}
+	}
+	if best == "" {
+		return "", false
+	}
+	rel, _ := filepath.Rel(best, cwd)
+	return filepath.ToSlash(filepath.Join(bestRemote, rel)), true
+}
+
+// RemoteScript is what runs on the box: note this shell's pid (so a stop
+// here can stop the command there), go to the directory and run the
+// command in a login shell, which has the tools the box's setup installed.
+func RemoteScript(run, dir, command string) string {
+	pidFile := "$HOME/.lasagna-runs/" + run
+	return "mkdir -p \"$HOME/.lasagna-runs\" && echo $$ > " + pidFile +
+		" && cd " + shellQuote(dir) + " && exec bash -lc " + shellQuote(command)
+}
+
+func runRemote(p api.BoxPrepare, dir, command string) int {
+	cmd := exec.Command(sshPath, "-F", p.SSHConfig, "-o", "BatchMode=yes", p.Alias, RemoteScript(p.Run, dir, command))
+	cmd.Stdin, cmd.Stdout, cmd.Stderr = os.Stdin, os.Stdout, os.Stderr
+	if err := cmd.Start(); err != nil {
+		fmt.Fprintln(os.Stderr, "lasagna: ssh:", err)
+		return 255
+	}
+	// A stop here (Claude interrupting it, or stopping a background
+	// server) stops the command on the box too.
+	sigs := make(chan os.Signal, 1)
+	signal.Notify(sigs, syscall.SIGINT, syscall.SIGTERM, syscall.SIGHUP)
+	done := make(chan struct{})
+	go func() {
+		select {
+		case <-sigs:
+			pidFile := "$HOME/.lasagna-runs/" + p.Run
+			_ = exec.Command(sshPath, "-F", p.SSHConfig, "-o", "BatchMode=yes", p.Alias,
+				"pid=$(cat "+pidFile+" 2>/dev/null) && kill -TERM -- -$pid 2>/dev/null; kill -TERM $pid 2>/dev/null; rm -f "+pidFile).Run()
+			_ = cmd.Process.Signal(syscall.SIGTERM)
+		case <-done:
+		}
+	}()
+	err := cmd.Wait()
+	close(done)
+	signal.Stop(sigs)
+	var exit *exec.ExitError
+	if errors.As(err, &exit) {
+		if exit.ExitCode() == 255 {
+			fmt.Fprintln(os.Stderr, "lasagna: couldn't reach the build box over ssh")
+		}
+		return exit.ExitCode()
+	}
+	if err != nil {
+		return 255
+	}
+	return 0
+}
+
+func runHere(command, cwd string) int {
+	cmd := exec.Command("/bin/sh", "-c", command)
+	cmd.Dir = cwd
+	cmd.Stdin, cmd.Stdout, cmd.Stderr = os.Stdin, os.Stdout, os.Stderr
+	err := cmd.Run()
+	var exit *exec.ExitError
+	if errors.As(err, &exit) {
+		return exit.ExitCode()
+	}
+	if err != nil {
+		return 127
+	}
+	return 0
+}
+
+func shellQuote(s string) string {
+	return "'" + strings.ReplaceAll(s, "'", `'\''`) + "'"
+}
+
+func firstOf(a ...string) string {
+	for _, s := range a {
+		if s != "" {
+			return s
+		}
+	}
+	return ""
+}

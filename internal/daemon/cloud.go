@@ -508,6 +508,7 @@ func (s *Server) cloudBox(p cloud.Provider, m cloud.Machine, provider string) ap
 		// Lasagna has no record of setting it up.
 		box.Phase = api.PhaseUnconfirmed
 	}
+	box.Sync = s.boxSync(m.ID)
 	return box
 }
 
@@ -552,6 +553,9 @@ func (s *Server) cloudAction(ctx context.Context, provider, id, action string) e
 	rec, _ := s.boxRecord(id)
 	if rec.Pending != "" {
 		return errors.New("it's already " + rec.Pending)
+	}
+	if action == "stop" && s.boxBusy(id) > 0 {
+		return errors.New("a command is running on it; stop it once that finishes")
 	}
 	rec.Provider = provider
 	rec.Pending, rec.PendingSince, rec.ActionError = pending, time.Now().Unix(), ""

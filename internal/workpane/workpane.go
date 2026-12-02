@@ -629,6 +629,9 @@ func (m Model) render() rendered {
 		}
 		b.WriteString(dimStyle.Render(rail.Truncate(strings.Join(parts, " · "), width)) + "\n")
 	}
+	if line := BuildsLine(w); line != "" {
+		b.WriteString(dimStyle.Render(rail.Truncate(line, width)) + "\n")
+	}
 	if w.Handoff != "" {
 		lines := strings.Split(wrap("handoff: "+w.Handoff, width), "\n")
 		if len(lines) > 4 {
@@ -996,4 +999,17 @@ func ago(d time.Duration) string {
 		return fmt.Sprintf("%dh ago", int(d.Hours()))
 	}
 	return fmt.Sprintf("%dd ago", int(d.Hours()/24))
+}
+
+// BuildsLine says where a work's heavy commands run when that isn't this
+// Mac: "Builds: crispy-rigatoni".
+func BuildsLine(w api.Work) string {
+	if w.BuildBox == nil || w.BuildBox.ID == "" {
+		return ""
+	}
+	name := w.BuildBox.Name
+	if name == "" {
+		name = w.BuildBox.ID
+	}
+	return "Builds: " + name
 }

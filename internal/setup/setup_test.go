@@ -5,6 +5,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"runtime"
 	"strings"
 	"testing"
 )
@@ -119,5 +120,29 @@ func TestDetectJira(t *testing.T) {
 		if via, _ := DetectJira(run); via != tc.want {
 			t.Errorf("acli ok %v, mcp %q: via = %s, want %s", tc.acliOK, tc.mcp, via, tc.want)
 		}
+	}
+}
+
+// Mutagen is checked; when missing, on a Mac with Homebrew setup offers to
+// install it.
+func TestMutagenCheck(t *testing.T) {
+	old := LookPath
+	defer func() { LookPath = old }()
+	LookPath = func(name string) (string, error) {
+		if name == "mutagen" {
+			return "", errors.New("not found")
+		}
+		return "/opt/homebrew/bin/" + name, nil
+	}
+	c := MutagenCheck()
+	if c.OK || !strings.Contains(c.Fix, "mutagen") {
+		t.Fatalf("missing: %+v", c)
+	}
+	if runtime.GOOS == "darwin" && strings.Join(c.Run, " ") != "brew install mutagen-io/mutagen/mutagen" {
+		t.Fatalf("install: %+v", c.Run)
+	}
+	LookPath = func(string) (string, error) { return "/opt/homebrew/bin/mutagen", nil }
+	if c := MutagenCheck(); !c.OK {
+		t.Fatalf("installed: %+v", c)
 	}
 }

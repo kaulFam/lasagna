@@ -89,14 +89,26 @@ func Guard(a Asker, workID string, stdin io.Reader, stdout io.Writer) {
 		return
 	}
 	d, err := a.Guard(api.Guard{Work: workID, Tool: ev.Tool, Input: ev.Input, Cwd: ev.Cwd})
-	if err != nil || d.Decision != "deny" {
+	if err != nil {
 		return
 	}
-	_ = json.NewEncoder(stdout).Encode(map[string]any{"hookSpecificOutput": map[string]any{
-		"hookEventName":            "PreToolUse",
-		"permissionDecision":       "deny",
-		"permissionDecisionReason": d.Reason,
-	}})
+	out := map[string]any{"hookEventName": "PreToolUse"}
+	switch {
+	case d.Decision == "deny":
+		out["permissionDecision"] = "deny"
+		out["permissionDecisionReason"] = d.Reason
+	case d.UpdatedInput != nil:
+		// No permissionDecision: Claude Code's own permissions decide the
+		// changed call, so rewriting a command never approves it.
+		out["updatedInput"] = d.UpdatedInput
+	}
+	if d.Context != "" && d.Decision != "deny" {
+		out["additionalContext"] = d.Context
+	}
+	if len(out) == 1 {
+		return
+	}
+	_ = json.NewEncoder(stdout).Encode(map[string]any{"hookSpecificOutput": out})
 }
 
 type socketAsker struct {

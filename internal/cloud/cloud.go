@@ -98,6 +98,20 @@ type Provider interface {
 	// DiskPrice is what disk costs an hour per GiB past freeGiB, which is
 	// billed while a machine is stopped too; 0 when unknown.
 	DiskPrice() (perGiBHour float64, freeGiB int)
+	// SSH is how to log in to a running machine: the provider's gateway and
+	// a login that may carry a short-lived token (valid until Expires).
+	SSH(ctx context.Context, id string) (SSHLogin, error)
+	// KeepAlive resets the machine's idle timer, so the provider doesn't
+	// stop it while a command runs.
+	KeepAlive(ctx context.Context, id string) error
+}
+
+// SSHLogin is how ssh reaches a machine.
+type SSHLogin struct {
+	Host    string
+	Port    int
+	User    string
+	Expires time.Time
 }
 
 // StoppedPrice is what a stopped machine with diskGiB of disk costs an

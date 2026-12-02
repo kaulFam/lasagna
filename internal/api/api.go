@@ -70,6 +70,67 @@ type Work struct {
 	Offline bool `json:"offline,omitempty"`
 	// Pinned keeps the work at the top of the rail and the app's sidebar.
 	Pinned bool `json:"pinned,omitempty"`
+	// BuildBox is the build box the work's heavy commands run on; nil runs
+	// them on this Mac.
+	BuildBox *BuildBox `json:"build_box,omitempty"`
+}
+
+// BuildBox is where a work's heavy commands run: a cloud machine at a
+// provider. Fallback says what happens when it can't be woken: "" fails
+// the command with the reason, "local" runs it on this Mac.
+type BuildBox struct {
+	Provider string `json:"provider"`
+	ID       string `json:"id"`
+	Name     string `json:"name,omitempty"`
+	Fallback string `json:"fallback,omitempty"`
+}
+
+// FallbackLocal runs a command on this Mac when its box can't wake.
+const FallbackLocal = "local"
+
+// BoxPrepare is what `lasagna box exec` needs to run a command on a work's
+// box, from POST /works/{id}/box/prepare: the box (woken and synced), its
+// ssh alias in Lasagna's config, and the remote directory for each local
+// worktree. Local says to run on this Mac instead (the box couldn't wake
+// and the work falls back), with Reason.
+type BoxPrepare struct {
+	Box       BuildBox          `json:"box"`
+	SSHConfig string            `json:"ssh_config,omitempty"`
+	Alias     string            `json:"alias,omitempty"`
+	Dirs      map[string]string `json:"dirs,omitempty"`
+	Local     bool              `json:"local,omitempty"`
+	Reason    string            `json:"reason,omitempty"`
+	// Run identifies this command until POST /works/{id}/box/done.
+	Run string `json:"run,omitempty"`
+}
+
+// BoxDone is the body of POST /works/{id}/box/done.
+type BoxDone struct {
+	Run string `json:"run"`
+}
+
+// BoxPort is a port a box listens on, forwarded to Local on this Mac.
+type BoxPort struct {
+	Remote int `json:"remote"`
+	Local  int `json:"local"`
+}
+
+// BoxSync is a box's sync for the works building on it.
+type BoxSync struct {
+	Works []string  `json:"works,omitempty"`
+	Ports []BoxPort `json:"ports,omitempty"`
+	// Health is each sync session's state; Busy counts commands running.
+	Health []SyncHealth `json:"health,omitempty"`
+	Busy   int          `json:"busy,omitempty"`
+}
+
+// SyncHealth is one sync session's state.
+type SyncHealth struct {
+	Name      string `json:"name"`
+	Status    string `json:"status"`
+	Conflicts int    `json:"conflicts,omitempty"`
+	Error     string `json:"error,omitempty"`
+	Paused    bool   `json:"paused,omitempty"`
 }
 
 // RemoteSep joins a node's name and its work's id into the id the main
@@ -228,6 +289,9 @@ type CreateWork struct {
 	// Helpers turns brigade's other models on or off for this work; unset
 	// takes the machine's default (GET /helpers).
 	Helpers *bool `json:"helpers,omitempty"`
+	// BuildBox sends the work's heavy commands to a build box from the
+	// start.
+	BuildBox *BuildBox `json:"build_box,omitempty"`
 }
 
 // Patch is the body of PATCH /works/{id}.
@@ -236,6 +300,10 @@ type Patch struct {
 	// Pinned, when given, pins or unpins the work. A body with only it
 	// leaves the summary as it is.
 	Pinned *bool `json:"pinned,omitempty"`
+	// BuildBox, when given, moves the work's heavy commands to that box
+	// (or, with an empty id, back to this Mac). A body with only it leaves
+	// the summary as it is.
+	BuildBox *BuildBox `json:"build_box,omitempty"`
 }
 
 // AddRepo is the body of POST /works/{id}/repos.
@@ -621,6 +689,13 @@ type Guard struct {
 type GuardDecision struct {
 	Decision string `json:"decision,omitempty"` // "deny" or ""
 	Reason   string `json:"reason,omitempty"`
+	// UpdatedInput, when set, replaces the tool call's input before it runs
+	// (a heavy command rewritten to run on the work's build box). Claude's
+	// own permissions still decide the changed call.
+	UpdatedInput map[string]any `json:"updated_input,omitempty"`
+	// Context is added to Claude's context with the tool result: where the
+	// command ran and why.
+	Context string `json:"context,omitempty"`
 }
 
 // Unsaved is work in a repo's worktree that completing would lose:
@@ -1020,4 +1095,7 @@ type CloudBox struct {
 	// LogTail is the end of the first-boot install's output, when it
 	// failed.
 	LogTail string `json:"log_tail,omitempty"`
+	// Sync is the works building on it, their sync's health and the ports
+	// forwarded from it.
+	Sync *BoxSync `json:"sync,omitempty"`
 }

@@ -398,3 +398,47 @@ func (d *Daytona) Run(ctx context.Context, id, command string, timeout time.Dura
 	}
 	return r, nil
 }
+
+// sshTokenTTL is how long a minted SSH token lives; Lasagna mints a new
+// one well before it ends.
+const sshTokenTTL = 3600
+
+// SSH reads the sandbox's SSH gateway (ssh_gateway_host and
+// ssh_gateway_port, reported by GET /sandboxes/{id}) and mints a
+// short-lived sandbox access token for the ssh operation (POST
+// /sandboxes/{id}/access-token). Daytona's gateway takes the token in the
+// login: `ssh -p <port> '<sandbox id>#<token>@<host>'`.
+func (d *Daytona) SSH(ctx context.Context, id string) (SSHLogin, error) {
+	var s struct {
+		Host string `json:"ssh_gateway_host"`
+		Port int    `json:"ssh_gateway_port"`
+	}
+	if err := d.do(ctx, http.MethodGet, d.base()+"/sandboxes/"+url.PathEscape(id), nil, &s); err != nil {
+		return SSHLogin{}, err
+	}
+	if s.Host == "" || s.Port == 0 {
+		return SSHLogin{}, fmt.Errorf("Daytona reports no SSH gateway for sandbox %s", id)
+	}
+	var tok struct {
+		Token   string `json:"access_token"`
+		Expires string `json:"expires_at"`
+	}
+	body := map[string]any{"operations": []string{"ssh"}, "ttl_seconds": sshTokenTTL}
+	if err := d.do(ctx, http.MethodPost, d.base()+"/sandboxes/"+url.PathEscape(id)+"/access-token", body, &tok); err != nil {
+		return SSHLogin{}, err
+	}
+	if tok.Token == "" {
+		return SSHLogin{}, fmt.Errorf("Daytona gave no SSH token for sandbox %s", id)
+	}
+	exp, err := time.Parse(time.RFC3339Nano, tok.Expires)
+	if err != nil {
+		exp = time.Now().Add(sshTokenTTL * time.Second)
+	}
+	return SSHLogin{Host: s.Host, Port: s.Port, User: id + "#" + tok.Token, Expires: exp}, nil
+}
+
+// KeepAlive resets the sandbox's idle timer (POST
+// /sandboxes/{id}/reset-idle-timer).
+func (d *Daytona) KeepAlive(ctx context.Context, id string) error {
+	return d.do(ctx, http.MethodPost, d.base()+"/sandboxes/"+url.PathEscape(id)+"/reset-idle-timer", nil, nil)
+}

@@ -52,6 +52,7 @@ const usage = `lasagna
                                            remove Lasagna from this machine; refuses while a work
                                            holds changes found nowhere else
   lasagna history [--json]                 completed works, most recent first
+  lasagna box exec --work <id> -- <cmd>    run a heavy command on the work's build box (the guard does this for you)
   lasagna web [on|off|open]                the web UI: its links, on the tailnet or not, open in Chrome
   lasagna node [ls|invite|remove <name>]   the machines joined to this one (the main)
   lasagna join <host[:port]> <code> [--name N] | --leave
@@ -143,6 +144,8 @@ func main() {
 		return
 	case "history":
 		err = runHistory(os.Args[2:])
+	case "box":
+		err = runBox(os.Args[2:])
 	case "web":
 		err = runWeb(os.Args[2:])
 	case "update":

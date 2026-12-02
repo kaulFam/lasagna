@@ -96,6 +96,13 @@ CREATE TABLE IF NOT EXISTS nodes (
 	version    TEXT NOT NULL DEFAULT '',
 	last_seen  INTEGER NOT NULL DEFAULT 0,
 	created_at INTEGER NOT NULL
+);
+CREATE TABLE IF NOT EXISTS work_build_box (
+	work_id  TEXT PRIMARY KEY REFERENCES works(id) ON DELETE CASCADE,
+	provider TEXT NOT NULL,
+	box_id   TEXT NOT NULL,
+	box_name TEXT NOT NULL DEFAULT '',
+	fallback TEXT NOT NULL DEFAULT ''
 );`
 
 // Open opens (and if needed creates) the database at path.
@@ -353,7 +360,50 @@ func (s *Store) fill(w *api.Work) error {
 		}
 		w.Links = append(w.Links, l)
 	}
-	return rows.Err()
+	if err := rows.Err(); err != nil {
+		return err
+	}
+	var b api.BuildBox
+	err = s.db.QueryRow(`SELECT provider, box_id, box_name, fallback FROM work_build_box WHERE work_id = ?`, w.ID).
+		Scan(&b.Provider, &b.ID, &b.Name, &b.Fallback)
+	if err == nil {
+		w.BuildBox = &b
+	} else if !errors.Is(err, sql.ErrNoRows) {
+		return err
+	}
+	return nil
+}
+
+// SetBuildBox sends a work's heavy commands to a build box, or (nil) back
+// to this Mac.
+func (s *Store) SetBuildBox(id string, b *api.BuildBox) error {
+	if _, err := s.Get(id); err != nil {
+		return err
+	}
+	if b == nil || b.ID == "" {
+		return s.exec(`DELETE FROM work_build_box WHERE work_id = ?`, id)
+	}
+	return s.exec(`INSERT INTO work_build_box (work_id, provider, box_id, box_name, fallback) VALUES (?, ?, ?, ?, ?)
+		ON CONFLICT(work_id) DO UPDATE SET provider = excluded.provider, box_id = excluded.box_id, box_name = excluded.box_name, fallback = excluded.fallback`,
+		id, b.Provider, b.ID, b.Name, b.Fallback)
+}
+
+// BuildBoxWorks lists the works building on a box.
+func (s *Store) BuildBoxWorks(boxID string) ([]string, error) {
+	rows, err := s.db.Query(`SELECT b.work_id FROM work_build_box b JOIN works w ON w.id = b.work_id WHERE b.box_id = ? AND w.status != ? ORDER BY b.work_id`, boxID, api.StatusCompleted)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var ids []string
+	for rows.Next() {
+		var id string
+		if err := rows.Scan(&id); err != nil {
+			return nil, err
+		}
+		ids = append(ids, id)
+	}
+	return ids, rows.Err()
 }
 
 // UpsertLink records a doc of the work. norm is the URL's normalized form:

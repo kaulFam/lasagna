@@ -79,8 +79,22 @@ func (f fakeCloud) set(id, state string) error {
 	f.ms[id].State = state
 	return nil
 }
-func (f fakeCloud) Start(_ context.Context, id string) error { return f.set(id, cloud.Running) }
-func (f fakeCloud) Stop(_ context.Context, id string) error  { return f.set(id, cloud.Stopped) }
+func (f fakeCloud) Start(_ context.Context, id string) error {
+	f.mu.Lock()
+	*f.ran = append(*f.ran, "start "+id)
+	f.mu.Unlock()
+	return f.set(id, cloud.Running)
+}
+func (f fakeCloud) SSH(_ context.Context, id string) (cloud.SSHLogin, error) {
+	return cloud.SSHLogin{Host: "ssh.example.test", Port: 2222, User: id + "#tok", Expires: time.Now().Add(time.Hour)}, nil
+}
+func (f fakeCloud) KeepAlive(_ context.Context, id string) error {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	*f.ran = append(*f.ran, "keepalive "+id)
+	return nil
+}
+func (f fakeCloud) Stop(_ context.Context, id string) error { return f.set(id, cloud.Stopped) }
 func (f fakeCloud) Delete(_ context.Context, id string) error {
 	f.mu.Lock()
 	defer f.mu.Unlock()

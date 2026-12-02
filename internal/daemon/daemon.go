@@ -147,6 +147,8 @@ func (s *Server) routes(guard func(http.HandlerFunc) http.HandlerFunc) http.Hand
 	mux.HandleFunc("POST /works/{id}/tickets", guard(s.remoteOr(answerWork, s.linkTicketHandler)))
 	mux.HandleFunc("POST /works/{id}/tickets/new", guard(s.newTicketHandler))
 	mux.HandleFunc("POST /works/{id}/prs", guard(s.openPRHandler))
+	mux.HandleFunc("POST /works/{id}/box/prepare", guard(s.boxPrepareHandler))
+	mux.HandleFunc("POST /works/{id}/box/done", guard(s.boxDoneHandler))
 	mux.HandleFunc("GET /works/{id}/approvals", guard(s.remoteOr(answerApprovals, s.approvalsHandler)))
 	mux.HandleFunc("GET /works/{id}/chat", guard(s.remoteOr(answerRaw, s.chatHandler)))
 	mux.HandleFunc("GET /works/{id}/prompt", guard(s.remoteOr(answerRaw, s.promptHandler)))
@@ -367,6 +369,11 @@ func (s *Server) Create(req api.CreateWork) (api.Work, error) {
 	}
 	if isClaude(command) {
 		if err := s.setUpHelpers(w, req.Helpers); err != nil {
+			return api.Work{}, err
+		}
+	}
+	if req.BuildBox != nil && req.BuildBox.ID != "" {
+		if w, err = s.SetBuildBox(id, req.BuildBox); err != nil {
 			return api.Work{}, err
 		}
 	}
@@ -1287,6 +1294,13 @@ func (s *Server) patchHandler(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, err.Error(), http.StatusBadRequest)
 		return
 	}
+	if req.BuildBox != nil {
+		wk, err := s.SetBuildBox(r.PathValue("id"), req.BuildBox)
+		if err != nil || (req.Pinned == nil && strings.TrimSpace(req.Summary) == "") {
+			reply(w, http.StatusOK, wk, err)
+			return
+		}
+	}
 	if req.Pinned != nil {
 		wk, err := s.SetPinned(r.PathValue("id"), *req.Pinned)
 		if err != nil || strings.TrimSpace(req.Summary) == "" {
@@ -1530,4 +1544,8 @@ func writeJSON(w http.ResponseWriter, status int, v any) {
 	w.Header().Set("Content-Type", "application/json")
 	w.WriteHeader(status)
 	_ = json.NewEncoder(w).Encode(v)
+}
+
+func decode(r *http.Request, v any) error {
+	return json.NewDecoder(r.Body).Decode(v)
 }

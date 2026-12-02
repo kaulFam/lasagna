@@ -559,3 +559,30 @@ func (c *Client) Machines() ([]api.Machine, error) {
 	err := c.do(http.MethodGet, "/machines", nil, &out)
 	return out, err
 }
+
+// SetBuildBox sends a work's heavy commands to a build box, or (nil) back
+// to this Mac.
+func (c *Client) SetBuildBox(id string, b *api.BuildBox) (api.Work, error) {
+	if b == nil {
+		b = &api.BuildBox{}
+	}
+	var w api.Work
+	return w, c.do("PATCH", "/works/"+url.PathEscape(id), api.Patch{BuildBox: b}, &w)
+}
+
+// PrepareBox gets a work's build box ready for a command. Without wait, a
+// box that has to be woken first answers at once with waking set (the
+// daemon starts it meanwhile), so the caller can say so before it waits.
+func (c *Client) PrepareBox(id string, wait bool) (p api.BoxPrepare, waking bool, err error) {
+	path := "/works/" + url.PathEscape(id) + "/box/prepare"
+	if wait {
+		path += "?wait=1"
+	}
+	err = c.do("POST", path, nil, &p)
+	return p, err == nil && !wait && !p.Local && p.Alias == "", err
+}
+
+// DoneBox ends a command's run on a work's box.
+func (c *Client) DoneBox(id, run string) error {
+	return c.do("POST", "/works/"+url.PathEscape(id)+"/box/done", api.BoxDone{Run: run}, nil)
+}
