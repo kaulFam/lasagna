@@ -105,3 +105,25 @@ func TestWriteSSH(t *testing.T) {
 		}
 	}
 }
+
+// The lines Claude actually wrote in a real work: a gradle run wrapped in
+// `zsh -lc` with the Mac's mise setup goes to the box, unwrapped; the same
+// line after `docker info` stays here and says why.
+func TestRouteUnwrapsShellWrappers(t *testing.T) {
+	wt := "/w/appian-server"
+	d := Route(`zsh -lc 'eval "$(mise activate zsh)"; ./gradlew ktlintFormat -q 2>&1 | tail -20'`, wt, []string{wt}, nil)
+	if !d.Remote || d.Command != "./gradlew ktlintFormat -q 2>&1 | tail -20" {
+		t.Fatalf("wrapped gradle: %+v", d)
+	}
+	d = Route(`bash -c "npm test"`, wt, []string{wt}, nil)
+	if !d.Remote || d.Command != "npm test" {
+		t.Fatalf("bash -c: %+v", d)
+	}
+	d = Route(`docker info >/dev/null 2>&1 && echo docker-ok; zsh -lc 'eval "$(mise activate zsh)"; ./gradlew testClasses'`, wt, []string{wt}, nil)
+	if d.Remote || d.Reason == "" {
+		t.Fatalf("docker plus wrapped gradle should stay here with a reason: %+v", d)
+	}
+	if d := Route(`zsh -lc 'ls -la'`, wt, []string{wt}, nil); d.Remote {
+		t.Fatalf("a wrapped light command went remote: %+v", d)
+	}
+}

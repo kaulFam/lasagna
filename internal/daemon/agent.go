@@ -367,7 +367,11 @@ func (s *Server) routeToBox(w api.Work, cfg setup.Config, g api.Guard, cmd strin
 	for k, v := range g.Input {
 		in[k] = v
 	}
-	in["command"] = "lasagna box exec --work " + w.ID + " -- " + shellQuote(cmd)
+	run := cmd
+	if d.Command != "" {
+		run = d.Command
+	}
+	in["command"] = "lasagna box exec --work " + w.ID + " -- " + shellQuote(run)
 	return api.GuardDecision{UpdatedInput: in, Context: "This command ran on build box " + name + "; files it wrote are synced back."}
 }
 

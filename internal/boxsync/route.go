@@ -69,6 +69,35 @@ type Decision struct {
 	Remote bool
 	// Reason says why a command that looked heavy stays here.
 	Reason string
+	// Command is what to run on the box when it differs from the line
+	// given: a `zsh -lc '…'` wrapper unwrapped, without the Mac's own
+	// `eval "$(mise activate zsh)"`, since the box's shell has mise.
+	Command string
+}
+
+// wrapper matches a line that is one shell running one quoted script:
+// zsh -lc '…', bash -c "…", sh -c '…'.
+var wrapper = regexp.MustCompile(`^(?:/bin/|/usr/bin/)?(?:zsh|bash|sh)\s+(?:-[a-zA-Z]+\s+)*-?[a-zA-Z]*c[a-zA-Z]*\s+(?:'([^']*)'|"((?:[^"\\]|\\.)*)")\s*$`)
+
+// miseActivate is the Mac shell's mise setup, which the box doesn't need.
+var miseActivate = regexp.MustCompile(`eval\s+"\$\((?:[^)]*/)?mise activate \w+\)"\s*(?:;|&&)?\s*`)
+
+// unwrap returns the script inside a single `zsh -lc '…'` style wrapper,
+// with the mise setup dropped, or the line itself.
+func unwrap(line string) (string, bool) {
+	m := wrapper.FindStringSubmatch(line)
+	if m == nil {
+		return line, false
+	}
+	inner := m[1]
+	if inner == "" && m[2] != "" {
+		inner = strings.NewReplacer(`\"`, `"`, `\\`, `\`).Replace(m[2])
+	}
+	inner = strings.TrimSpace(miseActivate.ReplaceAllString(inner, ""))
+	if inner == "" {
+		return line, false
+	}
+	return inner, true
 }
 
 // separators split a shell line into its simple commands.
@@ -89,6 +118,13 @@ func Route(command, cwd string, worktrees, extra []string) Decision {
 	}
 	if !inside(cwd, worktrees) {
 		return Decision{}
+	}
+	if inner, ok := unwrap(line); ok {
+		d := Route(inner, cwd, worktrees, extra)
+		if d.Remote && d.Command == "" {
+			d.Command = inner
+		}
+		return d
 	}
 	heavy := false
 	for _, part := range separators.Split(line, -1) {

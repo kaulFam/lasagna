@@ -6,6 +6,7 @@ import (
 	"encoding/hex"
 	"errors"
 	"fmt"
+	"github.com/vaibhavkaul/lasagna/internal/work"
 	"net"
 	"net/http"
 	"os/exec"
@@ -156,7 +157,12 @@ func (s *Server) SetBuildBox(id string, b *api.BuildBox) (api.Work, error) {
 		return api.Work{}, err
 	}
 	s.forgetMachines()
-	return s.refreshed(id)
+	got, err := s.refreshed(id)
+	if err == nil && got.Folder != "" {
+		// The agent reads where its builds run in its CLAUDE.md.
+		_ = work.WriteClaudeMD(got)
+	}
+	return got, err
 }
 
 func workLabel(id string) string { return strings.Trim(strings.ToLower(id), "-") }
