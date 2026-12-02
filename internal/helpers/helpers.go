@@ -237,3 +237,25 @@ func WithStatus(roster []api.HelperAgent, tools []api.HelperTool) []api.HelperAg
 	}
 	return out
 }
+
+// SignedInFromRoster fills in the login of a CLI that Tools couldn't read,
+// from brigade's roster. Brigade lists a CLI's models only once that CLI is
+// signed in, so an installed CLI with no models in the roster is logged out.
+// It only fills in what Tools left unknown (agy keeps no login file to read).
+func SignedInFromRoster(tools []api.HelperTool, roster []api.HelperAgent) []api.HelperTool {
+	offered := map[string]bool{}
+	for _, a := range roster {
+		if t := toolFor(a.Harness); t != "" {
+			offered[t] = true
+		}
+	}
+	out := make([]api.HelperTool, len(tools))
+	for i, t := range tools {
+		if t.Installed && t.LoggedIn == nil && toolFor(t.Name) != "" {
+			in := offered[t.Name]
+			t.LoggedIn = &in
+		}
+		out[i] = t
+	}
+	return out
+}
