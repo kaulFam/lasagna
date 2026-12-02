@@ -28,8 +28,10 @@ type fakeCloud struct {
 	ms  map[string]*cloud.Machine
 	ran *[]string
 	// polls counts each box's install polls: the first says it's still
-	// going, the next that it ended.
+	// going, the next that it ended. A box in hold stays installing until
+	// the test lets it go.
 	polls map[string]int
+	hold  map[string]bool
 }
 
 func (f fakeCloud) Name() string                   { return "daytona" }
@@ -99,7 +101,7 @@ func (f fakeCloud) Run(_ context.Context, id, cmd string, _ time.Duration) (clou
 		return cloud.Result{Output: "started\n"}, nil
 	case cmd == cloud.PollSetup:
 		f.polls[id]++
-		if f.polls[id] == 1 {
+		if f.polls[id] == 1 || f.hold[id] {
 			return cloud.Result{Output: "STEP:2/5 installing mise\nEXIT:running\n"}, nil
 		}
 		if broken {
@@ -147,8 +149,14 @@ func TestCloudMachines(t *testing.T) {
 	machines := map[string]*cloud.Machine{}
 	var ran []string
 	polls := map[string]int{}
+	hold := map[string]bool{"sb-web-box": true}
+	let := func(id string, held bool) {
+		mu.Lock()
+		hold[id] = held
+		mu.Unlock()
+	}
 	defer daemon.UseProvider(func(_, key string) cloud.Provider {
-		return fakeCloud{key: key, mu: &mu, ms: machines, ran: &ran, polls: polls}
+		return fakeCloud{key: key, mu: &mu, ms: machines, ran: &ran, polls: polls, hold: hold}
 	})()
 	t.Setenv("DAYTONA_API_KEY", "")
 	c, _ := start(t)
@@ -198,6 +206,7 @@ func TestCloudMachines(t *testing.T) {
 	if installing.State != api.CloudRunning {
 		t.Fatalf("installing box: %+v", installing)
 	}
+	let("sb-web-box", false)
 	got := waitPhase(t, c, "web-box", api.PhaseReady)
 	if got.State != api.CloudRunning || got.VCPU != 4 || got.DiskGiB != cloud.DefaultDiskGiB || len(got.Repos) != 1 ||
 		!strings.Contains(got.Versions, "node v22") {
@@ -243,10 +252,12 @@ func TestCloudMachines(t *testing.T) {
 	}
 
 	// Re-run setup runs the install again, through the same phases.
+	let("sb-web-box", true)
 	if err := c.CloudMachine("daytona", "sb-web-box", "setup"); err != nil {
 		t.Fatal(err)
 	}
 	waitPhase(t, c, "web-box", api.PhaseInstalling)
+	let("sb-web-box", false)
 	waitPhase(t, c, "web-box", api.PhaseReady)
 
 	// Stop and Destroy return at once; the box shows the action as
