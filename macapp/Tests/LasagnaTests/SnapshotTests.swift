@@ -65,8 +65,10 @@ final class SnapshotTests: XCTestCase {
             .environment(SampleData.store())), CGSize(width: 760, height: 220)),
             ("diff", AnyView(DiffSheet(workID: "w-324c").environment(SampleData.store())), CGSize(width: 1100, height: 720)),
             ("ship", AnyView(ShipSheet(workID: "w-cac8").environment(SampleData.store())), CGSize(width: 520, height: 560)),
-            ("models-settings", AnyView(ModelsSettings(preview: SampleData.helpers).environment(SampleData.store())),
-             CGSize(width: 620, height: 640)),
+            ("models-settings", AnyView(ModelsSettings(preview: SampleData.helpers, previewSelection: "codex").environment(SampleData.store())),
+             CGSize(width: 780, height: 560)),
+            ("models-settings-missing", AnyView(ModelsSettings(preview: SampleData.helpers, previewSelection: "agy").environment(SampleData.store())),
+             CGSize(width: 780, height: 560)),
             ("helper-run", AnyView(VStack(alignment: .leading, spacing: 18) {
                 ToolGroup(item: SampleData.helperChat)
                 Spacer()

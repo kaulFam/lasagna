@@ -11,7 +11,7 @@ struct SettingsView: View {
             ModelsSettings().tabItem { Label("Models", systemImage: "cpu") }
             JiraSettings().tabItem { Label("Jira", systemImage: "ticket") }
         }
-        .frame(width: 620, height: 520)
+        .frame(width: 780, height: 560)
     }
 }
 

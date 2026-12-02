@@ -169,7 +169,11 @@ enum SampleData {
         tools: [HelperTool(name: "brigade", title: "brigade", installed: true, path: "/opt/tools/brigade"),
                 HelperTool(name: "codex", title: "Codex CLI", installed: true, loggedIn: true, path: "/opt/tools/codex"),
                 HelperTool(name: "agy", title: "Antigravity CLI", installed: false)],
-        roster: [HelperAgent(name: "sol", description: "GPT-6.2 Sol", bestFor: "efficient everyday work", harness: "codex",
+        roster: [HelperAgent(name: "opus", description: "Claude Opus", bestFor: "agentic coding and knowledge work", harness: "claude",
+                             product: "Claude Code", model: "opus", free: true, state: "free", costPerTask: 10.04, status: "ready"),
+                 HelperAgent(name: "sonnet", description: "Claude Sonnet", bestFor: "well-scoped everyday tasks", harness: "claude",
+                             product: "Claude Code", model: "sonnet", free: true, state: "free", costPerTask: 10.02, status: "ready"),
+                 HelperAgent(name: "sol", description: "GPT-6.2 Sol", bestFor: "efficient everyday work", harness: "codex",
                              product: "Codex", model: "gpt-6.2-sol", free: true, state: "free", running: 1, costPerTask: 1.01,
                              status: "ready", detail: "1 running"),
                  HelperAgent(name: "astra", description: "GPT-6.2 Astra", bestFor: "hard reasoning and reviews", harness: "codex",
@@ -178,7 +182,7 @@ enum SampleData {
                  HelperAgent(name: "neon", description: "Gemini 4 Neon", bestFor: "long research across many sources", harness: "agy",
                              product: "Antigravity", model: "gemini-4-neon", free: false, state: "unset_var", costPerTask: 0.62,
                              status: "not_installed")],
-        enabled: true, allowed: [], ready: true)
+        enabled: true, allowed: ["opus", "sol", "astra", "neon"], ready: true)
 
     /// A tool group in which the agent asked two helpers: one done, one
     /// still running.

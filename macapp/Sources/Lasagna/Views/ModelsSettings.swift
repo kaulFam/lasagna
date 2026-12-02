@@ -69,60 +69,89 @@ enum HelperSetup {
     }
 }
 
-/// Settings > Models: what helpers need and whether this Mac has it, who
-/// does what in brigade's roster, and which helpers works may use.
+/// Settings > Models: the switch that lets Claude hand tasks to other
+/// models, then a sidebar of providers (Claude, Codex, Antigravity, and any
+/// other harness brigade offers) with the chosen one's setup and models,
+/// the way System Settings lists its panes.
 struct ModelsSettings: View {
     @Environment(AppStore.self) private var store
     /// Set by previews and the snapshot test; the tab then asks nothing.
     var preview: Helpers?
+    /// The provider to show first in previews; the app remembers the
+    /// person's own choice.
+    var previewSelection: String?
     @State private var helpers: Helpers?
     @State private var error: String?
     @State private var busy = false
+    @AppStorage("modelsProvider") private var stored = ""
 
     var body: some View {
-        Form {
+        VStack(spacing: 0) {
             if let h = helpers ?? preview {
-                Section {
-                    Toggle(isOn: Binding(get: { h.enabled }, set: { save(enabled: $0, allowed: h.allowed ?? []) })) {
-                        VStack(alignment: .leading, spacing: 3) {
-                            Text("Let Claude hand tasks to other models")
-                            Text("Claude stays in charge of each work, and can ask the models switched on below for help: a second opinion, a review, some research. You can still turn this off for one work when you create it.")
-                                .font(Theme.meta).foregroundStyle(.secondary)
-                                .fixedSize(horizontal: false, vertical: true)
+                let groups = Providers.groups(h)
+                let chosen = Providers.selection(stored: previewSelection ?? stored, groups: groups, h)
+                masterSwitch(h)
+                Divider()
+                HStack(spacing: 0) {
+                    ScrollView {
+                        VStack(alignment: .leading, spacing: 2) {
+                            SidebarHeading(text: "Providers")
+                            ForEach(groups) { g in
+                                ProviderSidebarRow(title: g.title, dot: Providers.dot(g, h),
+                                                   count: Providers.onCount(g, h.allowed), selected: g.id == chosen) {
+                                    stored = g.id
+                                }
+                            }
+                            SidebarHeading(text: "Engine").padding(.top, 10)
+                            ProviderSidebarRow(title: "brigade", dot: Providers.brigadeDot(h),
+                                               count: h.tool("brigade")?.version, selected: chosen == Providers.brigadeID) {
+                                stored = Providers.brigadeID
+                            }
                         }
+                        .padding(10)
                     }
-                    .disabled(busy || preview != nil || h.tool("brigade")?.installed != true)
-                    if h.tool("brigade")?.installed != true {
-                        Text("Install brigade (below) to see the models.").foregroundStyle(.secondary)
-                    } else if h.roster.isEmpty {
-                        Text(h.error ?? "brigade lists no models.").foregroundStyle(.secondary)
-                    } else {
-                        RosterTable(roster: h.roster, enabled: h.enabled && !busy && preview == nil,
-                                    allowed: { Self.allowed($0, h.allowed) },
-                                    setAllowed: { name, on in save(enabled: h.enabled, allowed: Self.toggle(name, on, h)) })
+                    .frame(width: 230)
+                    .background(Color(nsColor: .underPageBackgroundColor).opacity(0.5))
+                    Divider()
+                    ScrollView {
+                        Group {
+                            if chosen == Providers.brigadeID {
+                                BrigadeDetail(tool: h.tool("brigade"), check: { Task { await load() } }, preview: preview != nil)
+                            } else if let g = groups.first(where: { $0.id == chosen }) {
+                                ProviderDetail(group: g, helpers: h,
+                                               enabled: h.enabled && h.tool("brigade")?.installed == true && !busy && preview == nil,
+                                               allowed: { Self.allowed($0, h.allowed) },
+                                               setAllowed: { name, on in save(enabled: h.enabled, allowed: Self.toggle(name, on, h)) },
+                                               check: { Task { await load() } }, preview: preview != nil)
+                            }
+                        }
+                        .padding(20)
+                        .frame(maxWidth: .infinity, alignment: .leading)
                     }
-                } header: {
-                    Text("Models")
-                } footer: {
-                    Text("Cost is brigade's rough estimate per task.").font(Theme.meta).foregroundStyle(.secondary)
-                }
-                Section {
-                    ForEach(h.tools, id: \.name) { t in ToolRow(tool: t) }
-                    HStack {
-                        Spacer()
-                        Button("Check again") { Task { await load() } }
-                            .disabled(preview != nil)
-                    }
-                } header: {
-                    Text("What this needs")
                 }
             } else if error == nil {
-                ProgressView()
+                ProgressView().frame(maxWidth: .infinity, maxHeight: .infinity)
             }
-            if let error { Text(error).foregroundStyle(.red) }
+            if let error { Text(error).foregroundStyle(.red).padding(12) }
         }
-        .formStyle(.grouped)
+        .background(Color(nsColor: .windowBackgroundColor))
         .task { if preview == nil { await load() } }
+    }
+
+    /// The switch across the top: whether Claude may hand tasks on at all.
+    private func masterSwitch(_ h: Helpers) -> some View {
+        Toggle(isOn: Binding(get: { h.enabled }, set: { save(enabled: $0, allowed: h.allowed ?? []) })) {
+            VStack(alignment: .leading, spacing: 3) {
+                Text("Let Claude hand tasks to other models").fontWeight(.medium)
+                Text("Claude stays in charge of each work, and can ask the models switched on below for a second opinion, a review or some research. You can still turn this off for one work when you create it.")
+                    .font(Theme.meta).foregroundStyle(.secondary)
+                    .fixedSize(horizontal: false, vertical: true)
+            }
+        }
+        .toggleStyle(.switch)
+        .disabled(busy || preview != nil || h.tool("brigade")?.installed != true)
+        .padding(.horizontal, 20)
+        .padding(.vertical, 14)
     }
 
     /// Whether a helper is allowed: an empty list allows all.
@@ -203,6 +232,9 @@ struct ToolRow: View {
 /// could take a task now, and its rough cost.
 struct RosterTable: View {
     let roster: [HelperAgent]
+    /// Show where each model runs under its name; off where the provider
+    /// is already the context.
+    var showProduct = true
     var enabled = true
     var allowed: (String) -> Bool = { _ in true }
     var setAllowed: (String, Bool) -> Void = { _, _ in }
@@ -223,7 +255,7 @@ struct RosterTable: View {
                         .disabled(!enabled)
                     VStack(alignment: .leading, spacing: 1) {
                         Text(a.name).fontWeight(.medium)
-                        Text([a.product ?? HelperRunGroup.harness(a.harness), a.model].compactMap { $0 }.joined(separator: " · "))
+                        Text((showProduct ? [a.product ?? HelperRunGroup.harness(a.harness), a.model] : [a.model]).compactMap { $0 }.joined(separator: " · "))
                             .font(.system(size: 11)).foregroundStyle(.secondary).lineLimit(1)
                     }
                     Text(a.bestFor ?? a.description ?? "").foregroundStyle(.secondary).lineLimit(2)
@@ -297,6 +329,246 @@ struct HelperRow: View {
                 }
                 .font(Theme.meta)
             }
+        }
+    }
+}
+
+/// The providers of Settings > Models: brigade's roster grouped by the
+/// harness each model runs in. Claude, Codex and Antigravity always show
+/// (a missing CLI's setup must be reachable); any other harness brigade
+/// offers groups under its own product name, so new accounts need no code.
+struct ProviderGroup: Identifiable, Hashable {
+    var id: String
+    var title: String
+    /// The CLI to set up, as GET /helpers names it; nil when there is
+    /// nothing to install (Claude, which Lasagna already needs, or a
+    /// harness Lasagna doesn't know).
+    var tool: String?
+    var models: [HelperAgent]
+}
+
+enum Providers {
+    static let brigadeID = "brigade"
+
+    /// The providers Lasagna knows, in sidebar order.
+    static let known: [(id: String, title: String, tool: String?)] = [
+        ("claude", "Claude", nil),
+        ("codex", "Codex (OpenAI)", "codex"),
+        ("agy", "Antigravity (Google)", "agy"),
+    ]
+
+    static func groups(_ h: Helpers) -> [ProviderGroup] {
+        var out = known.map { ProviderGroup(id: $0.id, title: $0.title, tool: $0.tool, models: []) }
+        for a in h.roster {
+            let key = (a.harness?.isEmpty == false ? a.harness! : (a.product ?? "other")).lowercased()
+            if let i = out.firstIndex(where: { $0.id == key || ($0.id == "agy" && key == "antigravity") }) {
+                out[i].models.append(a)
+            } else {
+                out.append(ProviderGroup(id: key, title: a.product ?? a.harness ?? "Other", tool: nil, models: [a]))
+            }
+        }
+        return out
+    }
+
+    /// "2/3 on": the provider's models Claude may use, out of its models.
+    static func onCount(_ g: ProviderGroup, _ allowed: [String]?) -> String? {
+        guard !g.models.isEmpty else { return nil }
+        let on = g.models.filter { ModelsSettings.allowed($0.name, allowed) }.count
+        return "\(on)/\(g.models.count) on"
+    }
+
+    enum Dot { case ok, unknown, warn }
+
+    /// Green when ready or signed in, grey when the sign-in can't be
+    /// checked, yellow when missing, outdated or logged out.
+    static func dot(_ g: ProviderGroup, _ h: Helpers) -> Dot {
+        guard let name = g.tool else { return g.models.isEmpty && g.id != "claude" ? .unknown : .ok }
+        guard let t = h.tool(name) else { return .warn }
+        if HelperSetup.ok(t) { return .ok }
+        return HelperSetup.warn(t) ? .warn : .unknown
+    }
+
+    static func brigadeDot(_ h: Helpers) -> Dot {
+        guard let t = h.tool("brigade") else { return .warn }
+        return HelperSetup.ok(t) ? .ok : .warn
+    }
+
+    /// The provider to show: the remembered one when it is still listed,
+    /// else brigade when it needs attention, else the first provider with
+    /// a problem, else Claude.
+    static func selection(stored: String, groups: [ProviderGroup], _ h: Helpers) -> String {
+        if stored == brigadeID || groups.contains(where: { $0.id == stored }) { return stored }
+        if brigadeDot(h) == .warn { return brigadeID }
+        return groups.first { dot($0, h) == .warn }?.id ?? "claude"
+    }
+}
+
+extension Providers.Dot {
+    var color: Color {
+        switch self {
+        case .ok: Palette.success
+        case .unknown: Palette.faint
+        case .warn: Palette.warning
+        }
+    }
+}
+
+/// A sidebar row: a status dot, the provider's name and how many of its
+/// models are on (or brigade's version), highlighted when chosen.
+struct ProviderSidebarRow: View {
+    let title: String
+    let dot: Providers.Dot
+    let count: String?
+    var selected = false
+    var choose: () -> Void = {}
+    @State private var hovering = false
+
+    var body: some View {
+        Button(action: choose) {
+            HStack(spacing: 8) {
+                Circle().fill(dot.color).frame(width: 7, height: 7)
+                Text(title).lineLimit(1).foregroundStyle(Color.primary)
+                Spacer(minLength: 4)
+                if let count { Text(count).font(Theme.meta).foregroundStyle(.secondary) }
+            }
+            .padding(.horizontal, 10)
+            .frame(height: 30)
+            .background(selected ? Color.accentColor.opacity(0.18) : hovering ? Color.primary.opacity(0.05) : .clear,
+                        in: RoundedRectangle(cornerRadius: 7, style: .continuous))
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .onHover { hovering = $0 }
+    }
+}
+
+/// A small heading in the sidebar: "Providers", "Engine".
+struct SidebarHeading: View {
+    let text: String
+
+    var body: some View {
+        Text(text).font(.system(size: 11, weight: .semibold)).foregroundStyle(.secondary)
+            .padding(.horizontal, 10).padding(.bottom, 2)
+    }
+}
+
+/// The setup still to do for one CLI: its state, the commands left (with
+/// copy buttons), its docs and a re-check.
+struct SetupBox: View {
+    let tool: HelperTool
+    let check: () -> Void
+    var preview = false
+
+    var body: some View {
+        let guide = HelperSetup.guide(tool.name)
+        let steps = HelperSetup.todo(tool)
+        if !HelperSetup.ok(tool) {
+            VStack(alignment: .leading, spacing: 8) {
+                ForEach(steps, id: \.self) { step in
+                    HStack(spacing: 8) {
+                        Text(step.label).font(Theme.meta).foregroundStyle(.secondary).frame(width: 48, alignment: .leading)
+                        Text(step.command).font(Theme.mono).textSelection(.enabled).lineLimit(1)
+                        Spacer()
+                        Button("Copy") {
+                            NSPasteboard.general.clearContents()
+                            NSPasteboard.general.setString(step.command, forType: .string)
+                        }
+                        .controlSize(.small)
+                    }
+                }
+                HStack {
+                    if let g = guide, let url = URL(string: g.docs) {
+                        SwiftUI.Link("Its docs", destination: url).font(Theme.meta)
+                    }
+                    Spacer()
+                    Button("Check again", action: check).controlSize(.small).disabled(preview)
+                }
+            }
+            .padding(12)
+            .surface(Palette.card, radius: 10)
+        }
+    }
+}
+
+/// The right side for one provider: what it is and whether it's set up,
+/// the steps left, and its models with their switches.
+struct ProviderDetail: View {
+    let group: ProviderGroup
+    let helpers: Helpers
+    let enabled: Bool
+    let allowed: (String) -> Bool
+    let setAllowed: (String, Bool) -> Void
+    let check: () -> Void
+    var preview = false
+
+    var body: some View {
+        let tool = group.tool.flatMap { helpers.tool($0) }
+        VStack(alignment: .leading, spacing: 16) {
+            VStack(alignment: .leading, spacing: 4) {
+                HStack(spacing: 8) {
+                    Text(group.title).font(.system(size: 17, weight: .semibold))
+                    Spacer()
+                    Circle().fill(Providers.dot(group, helpers).color).frame(width: 7, height: 7)
+                    Text(status(tool)).font(Theme.meta).foregroundStyle(.secondary)
+                }
+                Text(subtitle(tool)).font(Theme.meta).foregroundStyle(.secondary)
+            }
+            if let tool { SetupBox(tool: tool, check: check, preview: preview) }
+            if helpers.tool("brigade")?.installed != true {
+                Text("Install brigade (under Engine) to see this provider's models.").foregroundStyle(.secondary)
+            } else if group.models.isEmpty {
+                Text(helpers.error ?? "brigade offers no models here yet.").foregroundStyle(.secondary)
+            } else {
+                RosterTable(roster: group.models, showProduct: false, enabled: enabled, allowed: allowed, setAllowed: setAllowed)
+                Text("Cost is brigade's rough estimate per task.").font(Theme.meta).foregroundStyle(.secondary)
+            }
+        }
+    }
+
+    private func status(_ tool: HelperTool?) -> String {
+        if let tool { return HelperSetup.state(tool) }
+        return group.id == "claude" ? "Ready" : "Through brigade"
+    }
+
+    private func subtitle(_ tool: HelperTool?) -> String {
+        if let tool, let g = HelperSetup.guide(tool.name) {
+            return [g.what, tool.version.map { "\(tool.title) \($0)" }].compactMap { $0 }.joined(separator: " · ")
+        }
+        if group.id == "claude" { return "Claude Code, which Lasagna already uses. Nothing to install." }
+        return "Offered by brigade from your own roster."
+    }
+}
+
+/// The right side for brigade, the engine that runs the other models.
+struct BrigadeDetail: View {
+    let tool: HelperTool?
+    let check: () -> Void
+    var preview = false
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 16) {
+            VStack(alignment: .leading, spacing: 4) {
+                HStack(spacing: 8) {
+                    Text("brigade").font(.system(size: 17, weight: .semibold))
+                    Spacer()
+                    if let tool {
+                        Circle().fill(HelperSetup.ok(tool) ? Palette.success : Palette.warning).frame(width: 7, height: 7)
+                        Text(HelperSetup.state(tool)).font(Theme.meta).foregroundStyle(.secondary)
+                    }
+                }
+                Text(HelperSetup.guide("brigade")?.what ?? "").font(Theme.meta).foregroundStyle(.secondary)
+            }
+            if let tool {
+                SetupBox(tool: tool, check: check, preview: preview)
+                if HelperSetup.ok(tool) {
+                    HStack {
+                        Text("Up to date and ready.").foregroundStyle(.secondary)
+                        Spacer()
+                        Button("Check again", action: check).controlSize(.small).disabled(preview)
+                    }
+                }
+            }
+            Text("Cost is brigade's rough estimate per task.").font(Theme.meta).foregroundStyle(.secondary)
         }
     }
 }

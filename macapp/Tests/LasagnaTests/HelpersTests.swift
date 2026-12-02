@@ -65,3 +65,33 @@ final class HelperStatusTests: XCTestCase {
         XCTAssertEqual(HelperStatus.cost(agent("ready")), "–")
     }
 }
+
+final class ProvidersTests: XCTestCase {
+    /// The roster groups by harness: the three known providers always show
+    /// (a missing CLI's setup must be reachable), an unknown harness groups
+    /// under its product name, and the counts say how many are on.
+    func testGroupsAndCounts() {
+        let roster = [
+            HelperAgent(name: "opus", harness: "claude", free: true),
+            HelperAgent(name: "sol", harness: "codex", free: true),
+            HelperAgent(name: "terra", harness: "codex", free: true),
+            HelperAgent(name: "qwen", harness: "hfrouter", product: "Hugging Face", free: true),
+        ]
+        let tools = [HelperTool(name: "brigade", title: "brigade", installed: true),
+                     HelperTool(name: "codex", title: "Codex CLI", installed: true, loggedIn: true),
+                     HelperTool(name: "agy", title: "Antigravity CLI", installed: false)]
+        let h = Helpers(tools: tools, roster: roster, enabled: true, allowed: ["opus", "sol", "qwen"], ready: true)
+        let groups = Providers.groups(h)
+        XCTAssertEqual(groups.map(\.id), ["claude", "codex", "agy", "hfrouter"])
+        XCTAssertEqual(groups.last?.title, "Hugging Face")
+        XCTAssertEqual(groups.map { $0.models.count }, [1, 2, 0, 1])
+        XCTAssertEqual(Providers.onCount(groups[1], h.allowed), "1/2 on")
+        XCTAssertEqual(Providers.onCount(groups[0], []), "1/1 on")
+        XCTAssertNil(Providers.onCount(groups[2], h.allowed))
+        XCTAssertEqual(Providers.dot(groups[1], h), .ok)
+        XCTAssertEqual(Providers.dot(groups[2], h), .warn)
+        XCTAssertEqual(Providers.selection(stored: "", groups: groups, h), "agy")
+        XCTAssertEqual(Providers.selection(stored: "codex", groups: groups, h), "codex")
+        XCTAssertEqual(Providers.selection(stored: "gone", groups: groups, h), "agy")
+    }
+}
