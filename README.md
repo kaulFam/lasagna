@@ -10,7 +10,7 @@
   <a href="#more-machines">More machines</a> ·
   <a href="#the-terminal-ui">Terminal UI</a> ·
   <a href="#web-and-phone">Web and phone</a> ·
-  <a href="https://github.com/kaulFam/lasagna/releases/latest">Latest release</a>
+  <a href="https://github.com/vaibhavkaul/lasagna/releases/latest">Latest release</a>
 </p>
 
 <p align="center">
@@ -36,7 +36,7 @@ You need macOS or Linux with [Claude Code](https://claude.com/product/claude-cod
 
 ```sh
 cd ~/code/my-work-dir      # the folder that holds your repos
-curl -fsSL https://raw.githubusercontent.com/kaulFam/lasagna/main/install.sh | sh
+curl -fsSL https://raw.githubusercontent.com/vaibhavkaul/lasagna/main/install.sh | sh
 lasagna setup
 ```
 
@@ -66,7 +66,7 @@ Then open **Lasagna** from your Applications folder (or run `lasagna app`), pres
 2. **Install.** One binary goes to `~/.local/bin/lasagna`, and on a Mac the app goes to `~/Applications`:
 
    ```sh
-   curl -fsSL https://raw.githubusercontent.com/kaulFam/lasagna/main/install.sh | sh
+   curl -fsSL https://raw.githubusercontent.com/vaibhavkaul/lasagna/main/install.sh | sh
    ```
 
 3. **Set up.** The installer offers to run this; run it again any time to re-check:
@@ -165,7 +165,7 @@ To add one, set it up while you're sitting at it, then join it to your main Mac:
 
 ```sh
 # on the new Mac: install and set up, so its own Claude, gh and repos work
-curl -fsSL https://raw.githubusercontent.com/kaulFam/lasagna/main/install.sh | sh
+curl -fsSL https://raw.githubusercontent.com/vaibhavkaul/lasagna/main/install.sh | sh
 lasagna setup
 
 # on your main Mac: get a one-time join command (valid for 10 minutes)

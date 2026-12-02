@@ -32,7 +32,7 @@ func APIURL() string {
 	if u := os.Getenv("LASAGNA_RELEASE_API"); u != "" {
 		return u
 	}
-	return "https://api.github.com/repos/kaulFam/lasagna/releases/latest"
+	return "https://api.github.com/repos/vaibhavkaul/lasagna/releases/latest"
 }
 
 // DownloadsURL is where release files are: $LASAGNA_RELEASES_URL (as
@@ -41,7 +41,7 @@ func DownloadsURL() string {
 	if u := os.Getenv("LASAGNA_RELEASES_URL"); u != "" {
 		return strings.TrimRight(u, "/")
 	}
-	return "https://github.com/kaulFam/lasagna/releases"
+	return "https://github.com/vaibhavkaul/lasagna/releases"
 }
 
 var client = &http.Client{Timeout: 60 * time.Second}
