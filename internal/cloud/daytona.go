@@ -475,8 +475,9 @@ func (d *Daytona) dockerImage(ctx context.Context) (string, error) {
 	var page struct {
 		Images []image `json:"images"`
 	}
+	// GET /images is retired on Daytona V2 ("use GET /images/search").
 	q := url.Values{"name": {DockerImageName}}
-	if err := d.do(ctx, http.MethodGet, d.base()+"/images?"+q.Encode(), nil, &page); err != nil {
+	if err := d.do(ctx, http.MethodGet, d.base()+"/images/search?"+q.Encode(), nil, &page); err != nil {
 		return "", err
 	}
 	var img image

@@ -137,7 +137,7 @@ func (f *fakeDaytona) serve(w http.ResponseWriter, r *http.Request) {
 			delete(f.sandboxes, id)
 			reply(202, map[string]any{"id": "op", "status": "pending"})
 		}
-	case path == "/images" && r.Method == http.MethodGet:
+	case path == "/images/search" && r.Method == http.MethodGet:
 		// Lasagna's Docker image isn't registered yet.
 		reply(200, map[string]any{"images": []any{}, "next_cursor": nil})
 	case path == "/images" && r.Method == http.MethodPost:
