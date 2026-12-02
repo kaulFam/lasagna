@@ -151,35 +151,44 @@ enum SampleData {
                         Node(id: "n2", name: "studio", connected: false, version: "v0.2.1")]
 
     static let machines: [Machine] = [
-        Machine(name: "laptop", version: "v0.3.0", this: true, online: true, stats: MachineStats(
+        Machine(name: "laptop", kind: "lasagna", version: "v0.3.0", this: true, online: true, stats: MachineStats(
             name: "laptop", version: "v0.3.0", os: "darwin/arm64", cores: 12, load1: 4.2, load5: 3.8,
             memTotal: 36 << 30, memUsed: 29 << 30, memPressure: "normal", diskFree: 410 << 30, diskTotal: 994 << 30,
             battery: Battery(onBattery: true, percent: 64), works: 5, working: 2, waiting: 1,
             agents: 3, agentMem: 3 << 30, room: 2, roomReason: "memory 81% used")),
-        Machine(name: "mini", version: "v0.3.0", online: true, stats: MachineStats(
+        Machine(name: "mini", kind: "lasagna", version: "v0.3.0", online: true, stats: MachineStats(
             name: "mini", version: "v0.3.0", os: "darwin/arm64", cores: 14, load1: 1.1, load5: 1.4,
             memTotal: 64 << 30, memUsed: 18 << 30, memPressure: "normal", diskFree: 1500 << 30, diskTotal: 1800 << 30,
             works: 2, working: 1, waiting: 0, agents: 2, agentMem: 2 << 30, room: 23)),
-        Machine(name: "studio", version: "v0.2.1", online: false, lastSeen: Int64(now - 3 * 3600)),
-        Machine(name: "api-web-box", online: true, cloud: CloudBox(
-            id: "sb-1", provider: "daytona", state: "running", phase: "ready", vcpu: 8, memoryGib: 16, diskGib: 20,
-            repos: ["api", "web"], pricePerHour: 0.66, costSoFar: 1.32, autoStopMinutes: 60,
+        Machine(name: "studio", kind: "lasagna", version: "v0.2.1", online: false, lastSeen: Int64(now - 3 * 3600)),
+        Machine(name: "crispy-rigatoni", kind: "build", online: true, cloud: CloudBox(
+            id: "sb-1", provider: "daytona", state: "running", phase: "ready",
+            versions: "java  temurin-21.0.5\nnode  22.11.0\npnpm  9.12.0\npsql (PostgreSQL) 16.4",
+            vcpu: 8, memoryGib: 16, diskGib: 20,
+            repos: ["api", "web"], pricePerHour: 0.66, stoppedPerHour: 0.00162, costSoFar: 1.32, autoStopMinutes: 60,
             createdAt: Int64(now - 7200), startedAt: Int64(now - 7200))),
-        Machine(name: "billing-box", online: true, cloud: CloudBox(
-            id: "sb-2", provider: "daytona", state: "running", phase: "installing tools", vcpu: 4, memoryGib: 8, diskGib: 20,
-            repos: ["billing-service"], pricePerHour: 0.33, costSoFar: 0, autoStopMinutes: 30,
+        Machine(name: "saucy-fusilli", kind: "build", online: true, cloud: CloudBox(
+            id: "sb-2", provider: "daytona", state: "running", phase: "installing tools", setupStep: "3/6 installing java 21",
+            vcpu: 4, memoryGib: 8, diskGib: 20,
+            repos: ["billing-service"], pricePerHour: 0.33, stoppedPerHour: 0.00162, costSoFar: 0, autoStopMinutes: 30,
             createdAt: Int64(now - 120), startedAt: Int64(now - 90))),
     ]
 
+    /// A build box being destroyed: the provider hasn't confirmed yet.
+    static let deleting = Machine(name: "molten-ravioli", kind: "build", online: true, cloud: CloudBox(
+        id: "sb-3", provider: "daytona", state: "running", phase: "ready", pending: "deleting", pendingSince: Int64(now - 20),
+        vcpu: 2, memoryGib: 4, diskGib: 20, repos: ["web"], pricePerHour: 0.17, stoppedPerHour: 0.00162, costSoFar: 0.4,
+        autoStopMinutes: 60, createdAt: Int64(now - 3600), startedAt: Int64(now - 3600)))
+
     /// Daytona, not set up yet.
     static let providersEmpty = [Provider(name: "daytona", title: "Daytona", configured: false, ok: false,
-                                          pricePerVcpu: 0.0504, pricePerGibMem: 0.0162,
+                                          pricePerVcpu: 0.0504, pricePerGibMem: 0.0162, pricePerGibDisk: 0.000108, freeDiskGib: 5,
                                           keyUrl: "https://app.daytona.io/dashboard/keys")]
 
     /// Daytona, connected.
     static let providersConnected = [Provider(name: "daytona", title: "Daytona", configured: true, source: "file", ok: true,
                                               account: "Sample Org / default", maxVcpu: 16, maxMemoryGib: 32,
-                                              pricePerVcpu: 0.0504, pricePerGibMem: 0.0162,
+                                              pricePerVcpu: 0.0504, pricePerGibMem: 0.0162, pricePerGibDisk: 0.000108, freeDiskGib: 5,
                                               keyUrl: "https://app.daytona.io/dashboard/keys")]
 
     static let repoNames = [RepoName(name: "api", path: "/code/api"), RepoName(name: "web", path: "/code/web"),
@@ -200,6 +209,7 @@ enum SampleData {
         d.repos = ["api", "web"]
         d.apply(scan, provider: providersConnected[0])
         d.skipped = ["service/postgres"]
+        d.name = "crispy-rigatoni"
         d.step = step
         return d
     }
@@ -249,7 +259,7 @@ enum SampleData {
 
     @MainActor
     static func store(selected: String = "w-324c", prompt: Prompt? = nil, terminal: Bool = false,
-                      providers: [Provider] = providersConnected) -> AppStore {
+                      providers: [Provider] = providersConnected, extraMachines: [Machine] = []) -> AppStore {
         // Nothing listens there, so nothing reaches a real daemon.
         let s = AppStore(client: DaemonClient(config: DaemonConfig(
             home: FileManager.default.temporaryDirectory.appendingPathComponent("lasagna-sample"),
@@ -270,7 +280,7 @@ enum SampleData {
         s.selectedID = selected
         s.connection = .live
         s.nodes = nodes
-        s.machines = machines
+        s.machines = machines + extraMachines
         s.providers = providers
         s.completedCount = 12
         s.showTerminal = terminal

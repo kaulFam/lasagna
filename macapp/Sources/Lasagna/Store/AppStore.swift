@@ -157,7 +157,6 @@ enum SheetKind: Identifiable, Equatable {
     case addLink(String)
     case diff(String)
     case ship(String)
-    case machines
 
     var id: String {
         switch self {
@@ -167,7 +166,6 @@ enum SheetKind: Identifiable, Equatable {
         case .addLink(let id): return "link-" + id
         case .diff(let id): return "diff-" + id
         case .ship(let id): return "ship-" + id
-        case .machines: return "machines"
         }
     }
 }
@@ -225,6 +223,21 @@ final class AppStore {
     @ObservationIgnored private var launched = false
     /// Opens the main window again after it was closed; set by the window.
     @ObservationIgnored var openMainWindow: (() -> Void)?
+    /// Opens the Settings window; set by the main window.
+    @ObservationIgnored var openSettingsWindow: (() -> Void)?
+
+    /// Settings, on the Machines tab, with this Mac chosen (⇧⌘M, the
+    /// sidebar's machine count, the menu).
+    func showMachines() {
+        UserDefaults.standard.set(SettingsTab.machines, forKey: SettingsTab.key)
+        UserDefaults.standard.set(MachinesSelection.thisMac, forKey: MachinesSelection.key)
+        if let open = openSettingsWindow {
+            open()
+        } else {
+            NSApp.sendAction(Selector(("showSettingsWindow:")), to: nil, from: nil)
+        }
+        NSApp.activate(ignoringOtherApps: true)
+    }
 
     /// Works waiting on the user, for the menu bar and the dock.
     var waiting: [Work] { works.filter { $0.waitsOnUser && !$0.isOffline } }

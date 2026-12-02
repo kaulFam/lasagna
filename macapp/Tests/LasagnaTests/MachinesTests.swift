@@ -71,7 +71,7 @@ final class NewMachineDraftTests: XCTestCase {
         d.apply(big, provider: p)
         XCTAssertEqual(d.vcpu, 16, "kept within the provider's CPU limit")
         XCTAssertEqual(d.memoryGib, 32, "kept within the provider's memory limit")
-        XCTAssertEqual(d.name, "api-web-box")
+        XCTAssertEqual(d.name, "", "the daemon suggests a pasta name, not the repos")
 
         d.skipped = ["service/postgres"]
         let req = d.request()

@@ -3,17 +3,28 @@ import SwiftUI
 
 /// ⌘,: the app's settings, and the daemon's web UI, machines and Jira.
 struct SettingsView: View {
+    @AppStorage(SettingsTab.key) private var tab = SettingsTab.general
+
     var body: some View {
-        TabView {
-            GeneralSettings().tabItem { Label("General", systemImage: "gearshape") }
-            WebSettings().tabItem { Label("Web", systemImage: "globe") }
-            MachineSettings().tabItem { Label("Machines", systemImage: "desktopcomputer") }
-            ProvidersSettings().tabItem { Label("Providers", systemImage: "cloud") }
-            ModelsSettings().tabItem { Label("Models", systemImage: "cpu") }
-            JiraSettings().tabItem { Label("Jira", systemImage: "ticket") }
+        TabView(selection: $tab) {
+            GeneralSettings().tabItem { Label("General", systemImage: "gearshape") }.tag(SettingsTab.general)
+            WebSettings().tabItem { Label("Web", systemImage: "globe") }.tag(SettingsTab.web)
+            MachinesSettings().tabItem { Label("Machines", systemImage: "desktopcomputer") }.tag(SettingsTab.machines)
+            ModelsSettings().tabItem { Label("Models", systemImage: "cpu") }.tag(SettingsTab.models)
+            JiraSettings().tabItem { Label("Jira", systemImage: "ticket") }.tag(SettingsTab.jira)
         }
-        .frame(width: 780, height: 560)
+        .frame(width: 820, height: 600)
     }
+}
+
+/// The Settings tabs, remembered so ⇧⌘M can open Machines.
+enum SettingsTab {
+    static let key = "settingsTab"
+    static let general = "general"
+    static let web = "web"
+    static let machines = "machines"
+    static let models = "models"
+    static let jira = "jira"
 }
 
 struct GeneralSettings: View {
@@ -143,75 +154,6 @@ struct WebSettings: View {
         Task {
             do { web = try await store.client.setWeb(on) } catch { self.error = error.localizedDescription }
             busy = false
-        }
-    }
-}
-
-struct MachineSettings: View {
-    @Environment(AppStore.self) private var store
-    @State private var invite: NodeInvite?
-    @State private var removing: Node?
-    @State private var error: String?
-
-    var body: some View {
-        Form {
-            Section("Joined to this Mac") {
-                if store.nodes.isEmpty {
-                    Text("No other machine has joined.").foregroundStyle(.secondary)
-                }
-                ForEach(store.nodes) { n in
-                    HStack {
-                        Circle().fill(n.connected ? Color.green : Color.secondary).frame(width: 8, height: 8)
-                        VStack(alignment: .leading, spacing: 2) {
-                            Text(n.name)
-                            Text(([n.connected ? "connected" : "offline", n.version] + (n.logins ?? []) + [n.warning])
-                                .compactMap { $0 }.filter { !$0.isEmpty }.joined(separator: " · "))
-                                .font(Theme.meta).foregroundStyle(.secondary)
-                        }
-                        Spacer()
-                        Button("Remove…") { removing = n }
-                    }
-                }
-            }
-            Section("Add a machine") {
-                Button("Invite") { makeInvite() }
-                if let invite {
-                    Text("On the other machine, run:").font(Theme.meta)
-                    HStack {
-                        Text(invite.command).font(Theme.mono).textSelection(.enabled)
-                        Spacer()
-                        Button("Copy") {
-                            NSPasteboard.general.clearContents()
-                            NSPasteboard.general.setString(invite.command, forType: .string)
-                        }
-                    }
-                    if let w = invite.warning, !w.isEmpty { Text(w).font(Theme.meta).foregroundStyle(.orange) }
-                }
-            }
-            if let error { Text(error).foregroundStyle(.red) }
-        }
-        .formStyle(.grouped)
-        .task { await store.refreshSide() }
-        .confirmationDialog("Remove \(removing?.name ?? "")?", isPresented: Binding(get: { removing != nil }, set: { if !$0 { removing = nil } })) {
-            Button("Remove", role: .destructive) {
-                guard let n = removing else { return }
-                Task {
-                    do {
-                        try await store.client.removeNode(n.id)
-                        await store.refreshSide()
-                    } catch {
-                        self.error = error.localizedDescription
-                    }
-                }
-            }
-        } message: {
-            Text("Its works leave this Mac's list, and it can no longer connect until it joins again.")
-        }
-    }
-
-    private func makeInvite() {
-        Task {
-            do { invite = try await store.client.invite() } catch { self.error = error.localizedDescription }
         }
     }
 }

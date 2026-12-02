@@ -28,27 +28,31 @@ final class SnapshotTests: XCTestCase {
             ("offline", AnyView(RootView().environment(down)), CGSize(width: 1100, height: 700)),
             ("new-work", AnyView(NewWorkSheet().environment(SampleData.store())), CGSize(width: 520, height: 420)),
             ("history-empty", AnyView(HistoryView().environment(SampleData.store())), CGSize(width: 600, height: 520)),
-            ("machines", AnyView(MachinesSheet(live: false).environment(SampleData.store())), CGSize(width: 640, height: 820)),
-            ("new-machine-where-setup", AnyView(MachinesSheet(live: false, wizard: NewMachineDraft(), wizardRepos: SampleData.repoNames)
+            ("new-machine-where-setup", AnyView(NewMachineWizard(draft: NewMachineDraft(), repos: SampleData.repoNames, live: false) { _ in }
+                .padding(22).frame(width: 640, height: 620).background(Palette.card)
                 .environment(SampleData.store(providers: SampleData.providersEmpty))), CGSize(width: 640, height: 620)),
-            ("new-machine-repos", AnyView(MachinesSheet(live: false, wizard: SampleData.draft(.repos), wizardRepos: SampleData.repoNames)
+            ("new-machine-repos", AnyView(NewMachineWizard(draft: SampleData.draft(.repos), repos: SampleData.repoNames, live: false) { _ in }
+                .padding(22).frame(width: 640, height: 620).background(Palette.card)
                 .environment(SampleData.store())), CGSize(width: 640, height: 620)),
-            ("new-machine-needs", AnyView(MachinesSheet(live: false, wizard: SampleData.draft(.needs), wizardRepos: SampleData.repoNames)
+            ("new-machine-needs", AnyView(NewMachineWizard(draft: SampleData.draft(.needs), repos: SampleData.repoNames, live: false) { _ in }
+                .padding(22).frame(width: 640, height: 620).background(Palette.card)
                 .environment(SampleData.store())), CGSize(width: 640, height: 620)),
-            ("new-machine-size", AnyView(MachinesSheet(live: false, wizard: SampleData.draft(.size), wizardRepos: SampleData.repoNames)
+            ("new-machine-size", AnyView(NewMachineWizard(draft: SampleData.draft(.size), repos: SampleData.repoNames, live: false) { _ in }
+                .padding(22).frame(width: 640, height: 620).background(Palette.card)
                 .environment(SampleData.store())), CGSize(width: 640, height: 620)),
-            ("new-machine-review", AnyView(MachinesSheet(live: false, wizard: SampleData.draft(.review), wizardRepos: SampleData.repoNames)
+            ("new-machine-review", AnyView(NewMachineWizard(draft: SampleData.draft(.review), repos: SampleData.repoNames, live: false) { _ in }
+                .padding(22).frame(width: 640, height: 620).background(Palette.card)
                 .environment(SampleData.store())), CGSize(width: 640, height: 620)),
-            ("cloud-cards", AnyView(VStack(spacing: 10) {
-                ForEach(SampleData.machines.filter { $0.cloud != nil }) { m in CloudMachineCard(machine: m, box: m.cloud!) }
-                CloudMachineCard(machine: Machine(name: "broken-box", online: true), box: CloudBox(
-                    id: "sb-3", provider: "daytona", state: "running", phase: "failed", vcpu: 2, memoryGib: 4, diskGib: 20,
-                    repos: ["web"], pricePerHour: 0.17, costSoFar: 0, error: "the install stopped with exit code 100",
-                    logTail: "==> base packages\nE: Unable to locate package nope"))
-            }.padding(20).background(Palette.card).environment(SampleData.store())), CGSize(width: 640, height: 600)),
-            ("providers-empty", AnyView(ProvidersSettings(live: false).environment(SampleData.store(providers: SampleData.providersEmpty))),
-             CGSize(width: 780, height: 420)),
-            ("providers-connected", AnyView(ProvidersSettings(live: false).environment(SampleData.store())), CGSize(width: 780, height: 420)),
+            ("machines-this", AnyView(MachinesSettings(live: false, previewSelection: MachinesSelection.thisMac)
+                .environment(SampleData.store())), CGSize(width: 820, height: 600)),
+            ("machines-box", AnyView(MachinesSettings(live: false, previewSelection: MachinesSelection.cloud("sb-1"))
+                .environment(SampleData.store())), CGSize(width: 820, height: 640)),
+            ("machines-installing", AnyView(MachinesSettings(live: false, previewSelection: MachinesSelection.cloud("sb-2"))
+                .environment(SampleData.store())), CGSize(width: 820, height: 600)),
+            ("machines-deleting", AnyView(MachinesSettings(live: false, previewSelection: MachinesSelection.cloud("sb-3"))
+                .environment(SampleData.store(extraMachines: [SampleData.deleting]))), CGSize(width: 820, height: 600)),
+            ("machines-provider", AnyView(MachinesSettings(live: false, previewSelection: MachinesSelection.provider("daytona"))
+                .environment(SampleData.store(providers: SampleData.providersEmpty))), CGSize(width: 820, height: 600)),
             ("new-work-room", AnyView(NewWorkSheet().environment(SampleData.store())), CGSize(width: 520, height: 470)),
             ("slash-menu", AnyView(VStack {
                 Spacer()

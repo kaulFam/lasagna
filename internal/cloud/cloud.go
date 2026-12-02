@@ -95,6 +95,19 @@ type Provider interface {
 	// and the per-unit prices it's made of.
 	Price(vcpu, memoryGiB, diskGiB int) float64
 	UnitPrices() (perVCPU, perGiBMem float64)
+	// DiskPrice is what disk costs an hour per GiB past freeGiB, which is
+	// billed while a machine is stopped too; 0 when unknown.
+	DiskPrice() (perGiBHour float64, freeGiB int)
+}
+
+// StoppedPrice is what a stopped machine with diskGiB of disk costs an
+// hour at p: its disk past the free part.
+func StoppedPrice(p Provider, diskGiB int) float64 {
+	per, free := p.DiskPrice()
+	if diskGiB <= free {
+		return 0
+	}
+	return float64(diskGiB-free) * per
 }
 
 // ErrNotFound is a machine the provider doesn't have.

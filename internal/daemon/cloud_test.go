@@ -2,6 +2,7 @@ package daemon_test
 
 import (
 	"context"
+	"encoding/base64"
 	"encoding/json"
 	"errors"
 	"os"
@@ -26,10 +27,14 @@ type fakeCloud struct {
 	mu  *sync.Mutex
 	ms  map[string]*cloud.Machine
 	ran *[]string
+	// polls counts each box's install polls: the first says it's still
+	// going, the next that it ended.
+	polls map[string]int
 }
 
 func (f fakeCloud) Name() string                   { return "daytona" }
 func (f fakeCloud) UnitPrices() (float64, float64) { return 0.05, 0.016 }
+func (f fakeCloud) DiskPrice() (float64, int)      { return 0.0001, 5 }
 func (f fakeCloud) Price(v, m, d int) float64      { return float64(v)*0.05 + float64(m)*0.016 }
 func (f fakeCloud) Check(context.Context) (cloud.Account, error) {
 	if f.key != "dtn_sample_123" {
@@ -83,28 +88,53 @@ func (f fakeCloud) Delete(_ context.Context, id string) error {
 func (f fakeCloud) Run(_ context.Context, id, cmd string, _ time.Duration) (cloud.Result, error) {
 	f.mu.Lock()
 	defer f.mu.Unlock()
-	*f.ran = append(*f.ran, cmd)
-	if strings.HasSuffix(id, "broken") {
-		return cloud.Result{ExitCode: 100, Output: "==> base packages\nE: Unable to locate package nope\n"}, nil
+	broken := strings.HasSuffix(id, "broken")
+	switch {
+	case strings.Contains(cmd, "| base64 -d"):
+		// The install starting: keep the script it runs, as the box would.
+		enc := cmd[strings.Index(cmd, "echo ")+5 : strings.Index(cmd, " | base64 -d")]
+		script, _ := base64.StdEncoding.DecodeString(enc)
+		*f.ran = append(*f.ran, string(script))
+		f.polls[id] = 0
+		return cloud.Result{Output: "started\n"}, nil
+	case cmd == cloud.PollSetup:
+		f.polls[id]++
+		if f.polls[id] == 1 {
+			return cloud.Result{Output: "STEP:2/5 installing mise\nEXIT:running\n"}, nil
+		}
+		if broken {
+			return cloud.Result{Output: "STEP:1/5 installing base packages\nEXIT:100\n"}, nil
+		}
+		return cloud.Result{Output: "STEP:5/5 checking versions\nEXIT:0\n"}, nil
+	case cmd == cloud.SetupLog:
+		return cloud.Result{Output: "==> base packages\nE: Unable to locate package nope\n"}, nil
+	case cmd == cloud.CheckSetup:
+		return cloud.Result{Output: "node v22.1.0\npsql (PostgreSQL) 16.2\n"}, nil
 	}
-	return cloud.Result{Output: "==> ready\n"}, nil
+	*f.ran = append(*f.ran, cmd)
+	return cloud.Result{}, nil
 }
 
 func waitPhase(t *testing.T, c *client.Client, name, phase string) api.CloudBox {
 	t.Helper()
+	last := "not listed"
 	for i := 0; i < 300; i++ {
 		list, err := c.Machines()
 		if err != nil {
 			t.Fatal(err)
 		}
 		for _, m := range list {
-			if m.Name == name && m.Cloud != nil && m.Cloud.Phase == phase {
-				return *m.Cloud
+			if m.Name == name && m.Cloud != nil {
+				if m.Cloud.Phase == phase {
+					return *m.Cloud
+				}
+				last = m.Cloud.State + "/" + m.Cloud.Phase + " " + m.Cloud.Error
 			}
 		}
 		time.Sleep(20 * time.Millisecond)
 	}
-	t.Fatalf("%s never reached %q", name, phase)
+	files, _ := filepath.Glob(filepath.Join(stateDir[c.Base], "boxes", "*"))
+	t.Fatalf("%s never reached %q (last: %s) records %v", name, phase, last, files)
 	return api.CloudBox{}
 }
 
@@ -116,8 +146,9 @@ func TestCloudMachines(t *testing.T) {
 	var mu sync.Mutex
 	machines := map[string]*cloud.Machine{}
 	var ran []string
+	polls := map[string]int{}
 	defer daemon.UseProvider(func(_, key string) cloud.Provider {
-		return fakeCloud{key: key, mu: &mu, ms: machines, ran: &ran}
+		return fakeCloud{key: key, mu: &mu, ms: machines, ran: &ran, polls: polls}
 	})()
 	t.Setenv("DAYTONA_API_KEY", "")
 	c, _ := start(t)
@@ -161,8 +192,15 @@ func TestCloudMachines(t *testing.T) {
 	if err != nil || box.ID != "sb-web-box" || box.PricePerHour == 0 {
 		t.Fatalf("new machine: %+v %v", box, err)
 	}
+	// Creating, then installing with the step it's on, then ready with
+	// what it installed, only once the install exited 0 and checked out.
+	installing := waitPhase(t, c, "web-box", api.PhaseInstalling)
+	if installing.State != api.CloudRunning {
+		t.Fatalf("installing box: %+v", installing)
+	}
 	got := waitPhase(t, c, "web-box", api.PhaseReady)
-	if got.State != api.CloudRunning || got.VCPU != 4 || got.DiskGiB != cloud.DefaultDiskGiB || len(got.Repos) != 1 {
+	if got.State != api.CloudRunning || got.VCPU != 4 || got.DiskGiB != cloud.DefaultDiskGiB || len(got.Repos) != 1 ||
+		!strings.Contains(got.Versions, "node v22") {
 		t.Fatalf("ready box: %+v", got)
 	}
 	mu.Lock()
@@ -175,27 +213,85 @@ func TestCloudMachines(t *testing.T) {
 	if _, err := c.NewMachine(api.NewMachine{Provider: "daytona", Name: "broken", VCPU: 2, MemoryGiB: 4}); err != nil {
 		t.Fatal(err)
 	}
+	// No name: it gets a pasta one; a taken name is refused. Its disk is
+	// billed while stopped, so a stopped price comes back too.
+	named, err := c.NewMachine(api.NewMachine{Provider: "daytona", VCPU: 2, MemoryGiB: 4})
+	if err != nil || named.StoppedPerHour <= 0 {
+		t.Fatalf("unnamed machine: %+v %v", named, err)
+	}
+	if _, err := c.NewMachine(api.NewMachine{Provider: "daytona", Name: "Web Box", VCPU: 2, MemoryGiB: 4}); err == nil {
+		t.Fatal("a second web-box was made")
+	}
 	failed := waitPhase(t, c, "broken", api.PhaseFailed)
 	if !strings.Contains(failed.Error, "exit code 100") || !strings.Contains(failed.LogTail, "Unable to locate package") {
 		t.Fatalf("failed box: %+v", failed)
 	}
 
+	// This Mac is a Lasagna machine; the box is a build box.
+	list, err := c.Machines()
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, m := range list {
+		want := api.KindLasagna
+		if m.Cloud != nil {
+			want = api.KindBuild
+		}
+		if m.Kind != want {
+			t.Fatalf("%s is a %q machine, want %q", m.Name, m.Kind, want)
+		}
+	}
+
+	// Re-run setup runs the install again, through the same phases.
+	if err := c.CloudMachine("daytona", "sb-web-box", "setup"); err != nil {
+		t.Fatal(err)
+	}
+	waitPhase(t, c, "web-box", api.PhaseInstalling)
+	waitPhase(t, c, "web-box", api.PhaseReady)
+
+	// Stop and Destroy return at once; the box shows the action as
+	// pending until the provider's state settles, then it's stopped, or
+	// gone from the list.
 	if err := c.CloudMachine("daytona", "sb-web-box", "stop"); err != nil {
 		t.Fatal(err)
 	}
-	mu.Lock()
-	state := machines["sb-web-box"].State
-	mu.Unlock()
-	if state != cloud.Stopped {
-		t.Fatalf("after stop: %s", state)
-	}
+	waitFor(t, func() bool {
+		b := boxNamed(t, c, "web-box")
+		return b != nil && b.Pending == "" && b.State == api.CloudStopped
+	}, "web-box stopped")
 	if err := c.CloudMachine("daytona", "sb-web-box", "delete"); err != nil {
 		t.Fatal(err)
 	}
+	waitFor(t, func() bool { return boxNamed(t, c, "web-box") == nil }, "web-box gone")
 	if _, err := os.Stat(filepath.Join(dir, "boxes", "sb-web-box.json")); !errors.Is(err, os.ErrNotExist) {
 		t.Fatal("a deleted machine's record stayed")
 	}
 	if p, err := c.RemoveProviderKey("daytona"); err != nil || p.Configured {
 		t.Fatalf("remove: %+v %v", p, err)
 	}
+}
+
+func boxNamed(t *testing.T, c *client.Client, name string) *api.CloudBox {
+	t.Helper()
+	list, err := c.Machines()
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, m := range list {
+		if m.Name == name && m.Cloud != nil {
+			return m.Cloud
+		}
+	}
+	return nil
+}
+
+func waitFor(t *testing.T, ok func() bool, what string) {
+	t.Helper()
+	for i := 0; i < 300; i++ {
+		if ok() {
+			return
+		}
+		time.Sleep(20 * time.Millisecond)
+	}
+	t.Fatalf("waited for %s", what)
 }

@@ -1,8 +1,10 @@
 package cloud
 
 import (
+	"encoding/base64"
 	"fmt"
 	"regexp"
+	"strconv"
 	"strings"
 
 	"github.com/vaibhavkaul/lasagna/internal/api"
@@ -10,6 +12,10 @@ import (
 
 // ReadyMarker is the file the first-boot install leaves when it finishes.
 const ReadyMarker = "$HOME/.lasagna-ready"
+
+// SetupDir holds the first-boot install on the box: the script, its log,
+// the step it's on, its exit code once done, and the versions it found.
+const SetupDir = "$HOME/.lasagna-setup"
 
 // miseTools maps a scanned tool to its mise name.
 var miseTools = map[string]string{
@@ -30,26 +36,12 @@ var aptServices = map[string]struct{ packages, service string }{
 var safe = regexp.MustCompile(`^[A-Za-z0-9._+-]{1,64}$`)
 
 // Bootstrap is the first-boot install for a stock Linux image: base
-// packages through apt, mise and the tools at the versions asked for, and
-// the services, started. No repos are cloned and no secrets are written:
-// the repos arrive by sync later. It's idempotent, and ends by leaving
-// ReadyMarker.
+// packages through apt, mise and each tool at the version asked for, and
+// the services, started. Before each step it writes "i/n what" to the step
+// file, and it ends by writing the installed versions and ReadyMarker. No
+// repos are cloned and no secrets are written: the repos arrive by sync
+// later. It's idempotent.
 func Bootstrap(needs []api.Need) string {
-	var b strings.Builder
-	b.WriteString(`set -eu
-export DEBIAN_FRONTEND=noninteractive
-if [ "$(id -u)" = 0 ]; then SUDO=""; else SUDO="sudo -n"; fi
-echo "==> base packages"
-$SUDO apt-get update -qq
-$SUDO apt-get install -y -qq curl ca-certificates git build-essential unzip xz-utils >/dev/null
-echo "==> mise"
-if ! command -v mise >/dev/null 2>&1 && [ ! -x "$HOME/.local/bin/mise" ]; then
-  curl -fsSL https://mise.run | sh
-fi
-export PATH="$HOME/.local/bin:$HOME/.local/share/mise/shims:$PATH"
-grep -q 'mise activate' "$HOME/.bashrc" 2>/dev/null || echo 'eval "$($HOME/.local/bin/mise activate bash)"' >> "$HOME/.bashrc"
-grep -q 'mise/shims' "$HOME/.profile" 2>/dev/null || echo 'export PATH="$HOME/.local/bin:$HOME/.local/share/mise/shims:$PATH"' >> "$HOME/.profile"
-`)
 	var tools, skipped []string
 	var pkgs, services []string
 	for _, n := range needs {
@@ -75,11 +67,40 @@ grep -q 'mise/shims' "$HOME/.profile" 2>/dev/null || echo 'export PATH="$HOME/.l
 			services = append(services, svc.service)
 		}
 	}
-	if len(tools) > 0 {
-		fmt.Fprintf(&b, "echo \"==> tools: %s\"\nmise use -g --yes %s\n", strings.Join(tools, " "), strings.Join(tools, " "))
+	total := 3 + len(tools) // base packages, mise, each tool, versions
+	if len(pkgs) > 0 {
+		total++
+	}
+	n := 0
+	step := func(b *strings.Builder, what string) {
+		n++
+		fmt.Fprintf(b, "echo %s > %s/step\necho %s\n", shellQuote(strconv.Itoa(n)+"/"+strconv.Itoa(total)+" "+what), SetupDir,
+			shellQuote("==> "+what))
+	}
+	var b strings.Builder
+	b.WriteString(`set -eu
+export DEBIAN_FRONTEND=noninteractive
+if [ "$(id -u)" = 0 ]; then SUDO=""; else SUDO="sudo -n"; fi
+mkdir -p ` + SetupDir + "\n")
+	step(&b, "installing base packages")
+	b.WriteString(`$SUDO apt-get update -qq
+$SUDO apt-get install -y -qq curl ca-certificates git build-essential unzip xz-utils >/dev/null
+`)
+	step(&b, "installing mise")
+	b.WriteString(`if ! command -v mise >/dev/null 2>&1 && [ ! -x "$HOME/.local/bin/mise" ]; then
+  curl -fsSL https://mise.run | sh
+fi
+export PATH="$HOME/.local/bin:$HOME/.local/share/mise/shims:$PATH"
+grep -q 'mise activate' "$HOME/.bashrc" 2>/dev/null || echo 'eval "$($HOME/.local/bin/mise activate bash)"' >> "$HOME/.bashrc"
+grep -q 'mise/shims' "$HOME/.profile" 2>/dev/null || echo 'export PATH="$HOME/.local/bin:$HOME/.local/share/mise/shims:$PATH"' >> "$HOME/.profile"
+`)
+	for _, t := range tools {
+		step(&b, "installing "+strings.Replace(t, "@", " ", 1))
+		fmt.Fprintf(&b, "mise use -g --yes %s\n", t)
 	}
 	if len(pkgs) > 0 {
-		fmt.Fprintf(&b, "echo \"==> services: %s\"\n$SUDO apt-get install -y -qq %s >/dev/null\n", strings.Join(services, " "), strings.Join(pkgs, " "))
+		step(&b, "installing "+strings.Join(services, ", "))
+		fmt.Fprintf(&b, "$SUDO apt-get install -y -qq %s >/dev/null\n", strings.Join(pkgs, " "))
 		for _, s := range services {
 			fmt.Fprintf(&b, "$SUDO service %s start || echo \"could not start %s\"\n", s, s)
 		}
@@ -87,6 +108,65 @@ grep -q 'mise/shims' "$HOME/.profile" 2>/dev/null || echo 'export PATH="$HOME/.l
 	if len(skipped) > 0 {
 		fmt.Fprintf(&b, "echo \"skipped (not installed automatically): %s\"\n", strings.Join(skipped, " "))
 	}
+	step(&b, "checking versions")
+	b.WriteString("{ mise ls 2>&1 || true\n" +
+		"  command -v java >/dev/null && java -version 2>&1 | head -1\n" +
+		"  command -v node >/dev/null && echo \"node $(node -v)\"\n" +
+		"  command -v psql >/dev/null && psql --version\n" +
+		"  command -v redis-server >/dev/null && redis-server --version | cut -d' ' -f1-3\n" +
+		"  true\n} > " + SetupDir + "/versions\n")
 	b.WriteString("touch " + ReadyMarker + "\necho \"==> ready\"\n")
 	return b.String()
 }
+
+// StartSetup starts script on the box, detached, so it doesn't depend on a
+// long-held command: it's written to a file and run with bash, its output
+// goes to the log and its exit code to the exit file when it ends. The
+// command itself returns at once.
+func StartSetup(script string) string {
+	enc := base64.StdEncoding.EncodeToString([]byte(script))
+	d := SetupDir
+	return "mkdir -p " + d + " && rm -f " + d + "/exit " + d + "/step " + d + "/versions " + ReadyMarker +
+		" && echo " + enc + " | base64 -d > " + d + "/setup.sh" +
+		" && (nohup bash -c 'bash " + d + "/setup.sh > " + d + "/log 2>&1; echo $? > " + d + "/exit' > /dev/null 2>&1 &)" +
+		" && echo started"
+}
+
+// PollSetup prints the step the install is on and, once it ended, its exit
+// code: "STEP:3/6 installing java 21" and "EXIT:0" (or "EXIT:running").
+const PollSetup = `echo "STEP:$(cat ` + SetupDir + `/step 2>/dev/null)"; ` +
+	`if [ -f ` + SetupDir + `/exit ]; then echo "EXIT:$(cat ` + SetupDir + `/exit)"; else echo "EXIT:running"; fi`
+
+// SetupLog prints the end of the install's log.
+const SetupLog = "tail -n 40 " + SetupDir + "/log 2>/dev/null"
+
+// CheckSetup succeeds only when the install finished and left its marker,
+// and prints the versions it found.
+const CheckSetup = "test -f " + ReadyMarker + " && cat " + SetupDir + "/versions"
+
+// SetupStatus is what PollSetup said: the step, and the exit code once the
+// install ended.
+type SetupStatus struct {
+	Step     string
+	Done     bool
+	ExitCode int
+}
+
+// ParseSetup reads PollSetup's output.
+func ParseSetup(out string) SetupStatus {
+	var s SetupStatus
+	for _, line := range strings.Split(out, "\n") {
+		switch {
+		case strings.HasPrefix(line, "STEP:"):
+			s.Step = strings.TrimSpace(strings.TrimPrefix(line, "STEP:"))
+		case strings.HasPrefix(line, "EXIT:"):
+			v := strings.TrimSpace(strings.TrimPrefix(line, "EXIT:"))
+			if code, err := strconv.Atoi(v); err == nil {
+				s.Done, s.ExitCode = true, code
+			}
+		}
+	}
+	return s
+}
+
+func shellQuote(s string) string { return "'" + strings.ReplaceAll(s, "'", `'\''`) + "'" }

@@ -25,7 +25,7 @@ You've got five things on the go: a bug, two PRs waiting on review, a ticket nob
 | --- | --- |
 | **One agent per piece of work** | Each work gets its own Claude, worktrees and branch, so agents never trip over each other. [More](#works) |
 | **Agents as a chat** | The Mac app shows each agent as a live chat, with approval cards, a `/` command menu, model and mode pickers and diffs. [More](#the-mac-app) |
-| **More machines, more agents** | Add your other Macs and send work to whichever has room. The Machines view shows each one's CPU, memory and room for more agents. [More](#more-machines) |
+| **More machines, more agents** | Add your other Macs and send work to whichever has room. Settings > Machines shows each one's CPU, memory and room for more agents. [More](#more-machines) |
 | **Links itself** | Tickets, PRs, docs and screenshots attach to the right work as the agent goes. [More](#works) |
 | **You approve what leaves** | Tickets, PRs and pushes wait for your yes, whatever mode Claude runs in. [More](#works) |
 | **Anywhere** | A terminal UI on tmux, a Mac app, and a web UI for your phone over Tailscale, all showing the same works. [More](#web-and-phone) |
@@ -48,7 +48,7 @@ Then open **Lasagna** from your Applications folder (or run `lasagna app`), pres
 - [The Mac app](#the-mac-app): [chat](#a-live-chat-with-each-agent) · [commands and pickers](#commands-models-and-modes) · [other models](#other-models-brigade) · [diffs and PRs](#diffs-and-pull-requests) · [shortcuts](#notifications-and-shortcuts)
 - [Works](#works): tickets, links, approvals, hand-offs, finishing
 - [More machines](#more-machines)
-- [Cloud machines](#cloud-machines)
+- [Build boxes](#build-boxes)
 - [The terminal UI](#the-terminal-ui)
 - [Web and phone](#web-and-phone)
 - [What the agent can do](#what-the-agent-can-do)
@@ -132,7 +132,7 @@ Claude leads each work, and with [brigade](https://github.com/sddamico/brigade) 
 
 - Notifications tell you when a work needs you, with Allow and Decline right in the notification. The menu bar and Dock badge count what's waiting.
 - Right-click a work to pin it, edit it, add a link, open its folder or terminal, or complete it.
-- ⌘N new work · ⌘E edit · ⌘L link · ⌘⌫ complete · ⌘K search · ⌘1 to ⌘9 jump · ⌘T terminal · ⇧⌘M machines · ⌥⌘L bring Lasagna forward from anywhere · ⌘, settings.
+- ⌘N new work · ⌘E edit · ⌘L link · ⌘⌫ complete · ⌘K search · ⌘1 to ⌘9 jump · ⌘T terminal · ⇧⌘M Settings > Machines · ⌥⌘L bring Lasagna forward from anywhere · ⌘, settings.
 
 The app is ad-hoc signed. Installed by `install.sh` it opens straight away; downloaded in a browser, macOS wants you to click **Open Anyway** once in System Settings > Privacy & Security.
 
@@ -155,12 +155,12 @@ Got a Mac mini under the desk, a Studio, an old laptop? Add them as Lasagna mach
 
 <table>
   <tr>
-    <td width="55%"><img src="docs/images/machines-dark.png" alt="The Machines view: each Mac's CPU, memory, disk and room for more agents"></td>
+    <td width="55%"><img src="docs/images/machines-dark.png" alt="Settings > Machines: each Lasagna machine's CPU, memory, disk and room for more agents, and the build boxes"></td>
     <td width="45%"><img src="docs/images/new-work-room-dark.png" alt="New work: pick which machine runs it, with each one's room"></td>
   </tr>
 </table>
 
-The Machines view (⇧⌘M) shows each Mac's CPU, memory, disk and battery, what it's running, and roughly how many more agents it has room for. New work shows that room under each **Run on** choice.
+Settings > Machines (⇧⌘M) lists your **Lasagna machines** (this Mac and every joined one, each running Lasagna with its own Claude and agents) and your **build boxes**. A Lasagna machine shows its CPU, memory, disk and battery, what it's running, and roughly how many more agents it has room for. New work shows that room under each **Run on** choice.
 
 To add one, set it up while you're sitting at it, then join it to your main Mac:
 
@@ -178,23 +178,24 @@ lasagna join mac.tail1234.ts.net:7433 3f9a1c2b7d04
 
 - The new Mac dials out to the main one, so the main never needs its address. Its works appear on the main tagged `on mini`, live, and you drive them as if they were local: chat, terminal, approvals, diffs, completing.
 - If it drops off, its works go grey and pick up again when it's back. Nothing on the main ever stops an agent there.
-- Its agents use its own Claude and GitHub logins. When one expires, type `/login` in that work from the main, or run `claude auth login` on that Mac. The Machines view and `lasagna node ls` warn you.
+- Its agents use its own Claude and GitHub logins. When one expires, type `/login` in that work from the main, or run `claude auth login` on that Mac. Settings > Machines and `lasagna node ls` warn you.
 - `lasagna node ls` lists machines, `lasagna node remove <name>` cuts one off, and `lasagna join --leave` disconnects a machine from its side.
 
-## Cloud machines
+## Build boxes
 
-Need more room for builds? Make a machine at a cloud provider (Daytona for now) and run your builds there. Only commands run on it: Claude stays on your Mac, and no secrets go to the machine.
+Need more room for builds? A **build box** is a machine at a cloud provider (Daytona for now) that only runs commands: no Claude, no Lasagna and no secrets on it. Claude stays on your Lasagna machine. Each box gets a pasta name, like `crispy-rigatoni`.
 
-1. **Set up the provider.** In Settings > Providers, paste a Daytona API key ("Get a key" opens the Daytona dashboard) and Save. Lasagna checks the key with Daytona, then keeps it in `~/.lasagna/providers`, readable only by you. A `DAYTONA_API_KEY` environment variable works too, and wins.
-2. **Make a machine.** In Machines (⇧⌘M), choose **New machine**:
+1. **Set up the provider.** In Settings > Machines, choose **Daytona** under Providers, paste an API key ("Get a key" opens the Daytona dashboard) and Save. Lasagna checks the key with Daytona, then keeps it in `~/.lasagna/providers`, readable only by you. A `DAYTONA_API_KEY` environment variable works too, and wins.
+2. **Make a box.** Choose **+ New build box…**:
    - which repos it's for;
    - what they need, read from their version files, `package.json`, Gradle and compose files;
-   - how many vCPUs and how much memory, with a suggestion from the repos and a running price per hour.
+   - how many vCPUs and how much memory, with a suggestion from the repos, the price per hour while it runs and per month while it's stopped (its disk);
+   - its name: a pasta one is suggested, and the dice rolls another.
 
-   Its tools install at first boot, which takes a few minutes, and it stops itself after the idle time you pick.
-3. **Watch it.** Its card in Machines shows its size, price, cost so far and how far it is with coming up. Start, Stop and Destroy are on the card.
+   Its tools install at first boot. That takes a few minutes, and the box shows each step ("installing java 21 (3/6)"). It's ready only once the install has finished and checked what it installed, which the box then lists. It stops itself after the idle time you pick.
+3. **Watch it.** Select it to see its size, prices, cost so far and state. Start, Stop, Re-run setup and Destroy are there; while one is under way the box shows it with a spinner ("Deleting…") until the provider confirms.
 
-Running a work's builds on it (synced worktrees, heavy commands sent there, waking a stopped machine) comes next.
+Running a work's builds on a box (synced worktrees, heavy commands sent there, waking a stopped box) comes next.
 
 ## The terminal UI
 

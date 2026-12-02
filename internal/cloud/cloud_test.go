@@ -237,7 +237,11 @@ func TestBootstrap(t *testing.T) {
 		{Kind: "service", Name: "redis"},
 	})
 	for _, want := range []string{
-		"mise use -g --yes node@22 java@21 pnpm@latest\n",
+		"mise use -g --yes node@22\n",
+		"mise use -g --yes java@21\n",
+		"mise use -g --yes pnpm@latest\n",
+		"echo '3/7 installing node 22' > " + SetupDir + "/step",
+		"> " + SetupDir + "/versions",
 		"apt-get install -y -qq postgresql postgresql-contrib redis-server",
 		"$SUDO service postgresql start",
 		"skipped (not installed automatically): go zig",
@@ -252,5 +256,22 @@ func TestBootstrap(t *testing.T) {
 	}
 	if strings.Contains(Bootstrap(nil), "apt-get install -y -qq postgresql") {
 		t.Fatal("services installed with none asked for")
+	}
+}
+
+// The install starts detached and returns at once; its step and exit code
+// are read back from what it leaves on the box.
+func TestSetupProtocol(t *testing.T) {
+	start := StartSetup("echo hi\n")
+	for _, want := range []string{"base64 -d > " + SetupDir + "/setup.sh", "nohup bash -c", "echo $? > " + SetupDir + "/exit", "&)"} {
+		if !strings.Contains(start, want) {
+			t.Errorf("start is missing %q: %s", want, start)
+		}
+	}
+	if st := ParseSetup("STEP:2/5 installing mise\nEXIT:running\n"); st.Done || st.Step != "2/5 installing mise" {
+		t.Fatalf("running: %+v", st)
+	}
+	if st := ParseSetup("STEP:5/5 checking versions\nEXIT:100\n"); !st.Done || st.ExitCode != 100 {
+		t.Fatalf("ended: %+v", st)
 	}
 }

@@ -835,7 +835,11 @@ type Command struct {
 // Machine is one machine Lasagna can run works on, with how busy it is.
 // GET /machines lists this machine first, then each joined one.
 type Machine struct {
-	Name    string `json:"name"`
+	Name string `json:"name"`
+	// Kind is KindLasagna (a Mac or server running Lasagna, with Claude
+	// and agents: this one and joined ones) or KindBuild (a build box:
+	// compute only, running a work's commands).
+	Kind    string `json:"kind"`
 	Version string `json:"version,omitempty"`
 	// This is the machine answering the request.
 	This   bool `json:"this,omitempty"`
@@ -847,6 +851,12 @@ type Machine struct {
 	// Cloud is set for a cloud machine: one Lasagna made at a provider.
 	Cloud *CloudBox `json:"cloud,omitempty"`
 }
+
+// Kinds of machine.
+const (
+	KindLasagna = "lasagna"
+	KindBuild   = "build"
+)
 
 // MachineStats is GET /machine: how much a machine has and uses, and how
 // many more agents it has room for.
@@ -906,6 +916,10 @@ type Provider struct {
 	// Prices, in US dollars an hour, for the estimate.
 	PricePerVCPU   float64 `json:"price_per_vcpu"`
 	PricePerGiBMem float64 `json:"price_per_gib_mem"`
+	// Disk is billed while a machine is stopped too: per GiB-hour past the
+	// free part. 0 when the provider's disk price is unknown.
+	PricePerGiBDisk float64 `json:"price_per_gib_disk,omitempty"`
+	FreeDiskGiB     int     `json:"free_disk_gib,omitempty"`
 	// KeyURL is where to get a key.
 	KeyURL string `json:"key_url,omitempty"`
 }
@@ -961,22 +975,43 @@ const (
 	PhaseInstalling = "installing tools"
 	PhaseReady      = "ready"
 	PhaseFailed     = "failed"
+	// PhaseUnconfirmed is a running box whose install Lasagna can't vouch
+	// for (made by an older daemon, or not by this one): Re-run setup.
+	PhaseUnconfirmed = "setup not confirmed"
+)
+
+// Actions under way on a cloud machine.
+const (
+	PendingStarting = "starting"
+	PendingStopping = "stopping"
+	PendingDeleting = "deleting"
 )
 
 // CloudBox is a cloud machine: where it is, how big, what it costs, and how
 // far it is with coming up.
 type CloudBox struct {
-	ID        string   `json:"id"`
-	Provider  string   `json:"provider"`
-	State     string   `json:"state"`
-	Phase     string   `json:"phase,omitempty"`
-	VCPU      int      `json:"vcpu"`
-	MemoryGiB int      `json:"memory_gib"`
-	DiskGiB   int      `json:"disk_gib"`
-	Repos     []string `json:"repos,omitempty"`
-	// PricePerHour is the estimate while it runs; CostSoFar estimates this
-	// run's cost since it last started.
+	ID       string `json:"id"`
+	Provider string `json:"provider"`
+	State    string `json:"state"`
+	Phase    string `json:"phase,omitempty"`
+	// SetupStep is the install's current step while installing ("3/6
+	// installing java 21"), and Versions what it found once ready.
+	SetupStep string `json:"setup_step,omitempty"`
+	Versions  string `json:"versions,omitempty"`
+	// Pending is an action under way (starting, stopping, deleting) since
+	// PendingSince; ActionError the last action's failure.
+	Pending      string   `json:"pending,omitempty"`
+	PendingSince int64    `json:"pending_since,omitempty"`
+	ActionError  string   `json:"action_error,omitempty"`
+	VCPU         int      `json:"vcpu"`
+	MemoryGiB    int      `json:"memory_gib"`
+	DiskGiB      int      `json:"disk_gib"`
+	Repos        []string `json:"repos,omitempty"`
+	// PricePerHour is the estimate while it runs and StoppedPerHour while
+	// it's stopped (its disk). CostSoFar is its disk since it was made plus
+	// the current run's CPU and memory.
 	PricePerHour    float64 `json:"price_per_hour"`
+	StoppedPerHour  float64 `json:"stopped_per_hour"`
 	CostSoFar       float64 `json:"cost_so_far"`
 	AutoStopMinutes int     `json:"auto_stop_minutes,omitempty"`
 	CreatedAt       int64   `json:"created_at,omitempty"`

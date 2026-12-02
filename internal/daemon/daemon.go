@@ -177,6 +177,8 @@ func (s *Server) routes(guard func(http.HandlerFunc) http.HandlerFunc) http.Hand
 	mux.HandleFunc("GET /machine", guard(s.machineHandler))
 	mux.HandleFunc("GET /machines", guard(s.machinesHandler))
 	mux.HandleFunc("GET /machines/scan", guard(s.scanHandler))
+	mux.HandleFunc("GET /machines/name", guard(s.machineNameHandler))
+	mux.HandleFunc("POST /machines/cloud/{provider}/{id}/setup", guard(s.rerunHandler))
 	mux.HandleFunc("POST /machines/new", guard(s.newMachineHandler))
 	mux.HandleFunc("POST /machines/cloud/{provider}/{id}/start", guard(s.cloudActionHandler("start")))
 	mux.HandleFunc("POST /machines/cloud/{provider}/{id}/stop", guard(s.cloudActionHandler("stop")))

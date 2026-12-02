@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"net/http"
 	"os"
 	"path/filepath"
@@ -44,6 +45,7 @@ var (
 	bootTimeout    = 10 * time.Minute
 	installTimeout = 30 * time.Minute
 	pollEvery      = 3 * time.Second
+	settleTimeout  = 20 * time.Minute
 	listTimeout    = 5 * time.Second
 )
 
@@ -117,6 +119,7 @@ func (s *Server) Providers(ctx context.Context) []api.Provider {
 		key, src := s.keys().Load(kp.name)
 		if c := newProvider(kp.name, "x"); c != nil {
 			p.PricePerVCPU, p.PricePerGiBMem = c.UnitPrices()
+			p.PricePerGiBDisk, p.FreeDiskGiB = c.DiskPrice()
 		}
 		if key != "" {
 			p.Configured, p.Source = true, src
@@ -240,6 +243,19 @@ type boxRecord struct {
 	Error    string     `json:"error,omitempty"`
 	LogTail  string     `json:"log_tail,omitempty"`
 	Needs    []api.Need `json:"needs,omitempty"`
+	// Step is the install's current step ("3/6 installing java 21").
+	Step string `json:"step,omitempty"`
+	// Verified says the install ended with 0 and left its ready marker;
+	// Versions is what it found installed. A box made by an older daemon
+	// was marked ready without checking, so it reads unconfirmed.
+	Verified bool   `json:"verified,omitempty"`
+	Versions string `json:"versions,omitempty"`
+	// Pending is an action under way at the provider (starting, stopping,
+	// deleting) since PendingSince; ActionError is the last action's
+	// failure, shown until the next one.
+	Pending      string `json:"pending,omitempty"`
+	PendingSince int64  `json:"pending_since,omitempty"`
+	ActionError  string `json:"action_error,omitempty"`
 }
 
 func (s *Server) boxPath(id string) string {
@@ -276,7 +292,17 @@ func (s *Server) NewMachine(ctx context.Context, req api.NewMachine) (api.CloudB
 	if len(req.Repos) > 0 {
 		labels[cloud.LabelRepos] = strings.Join(req.Repos, ",")
 	}
-	spec := cloud.Spec{Name: strings.TrimSpace(req.Name), VCPU: req.VCPU, MemoryGiB: req.MemoryGiB,
+	name := cloud.CleanName(req.Name)
+	if strings.TrimSpace(req.Name) != "" && name == "" {
+		return api.CloudBox{}, errors.New("the name needs letters or digits")
+	}
+	taken := s.takenNames(ctx)
+	if name == "" {
+		name = cloud.PastaName(taken, nil)
+	} else if taken[name] {
+		return api.CloudBox{}, fmt.Errorf("a machine is already called %s", name)
+	}
+	spec := cloud.Spec{Name: name, VCPU: req.VCPU, MemoryGiB: req.MemoryGiB,
 		DiskGiB: cloud.DefaultDiskGiB, AutoStopMinutes: req.AutoStopMinutes, Labels: labels}
 	cctx, cancel := context.WithTimeout(ctx, time.Minute)
 	m, err := p.Create(cctx, spec)
@@ -293,7 +319,7 @@ func (s *Server) NewMachine(ctx context.Context, req api.NewMachine) (api.CloudB
 func (s *Server) bringUp(p cloud.Provider, id string, needs []api.Need) {
 	rec, _ := s.boxRecord(id)
 	fail := func(msg, tail string) {
-		rec.Phase, rec.Error, rec.LogTail = api.PhaseFailed, msg, tail
+		rec.Phase, rec.Error, rec.LogTail, rec.Step = api.PhaseFailed, msg, tail, ""
 		s.saveBox(id, rec)
 	}
 	deadline := time.Now().Add(bootTimeout)
@@ -318,29 +344,105 @@ func (s *Server) bringUp(p cloud.Provider, id string, needs []api.Need) {
 		}
 		break
 	}
-	rec.Phase = api.PhaseInstalling
-	s.saveBox(id, rec)
-	ctx, cancel := context.WithTimeout(context.Background(), installTimeout+time.Minute)
-	res, err := p.Run(ctx, id, cloud.Bootstrap(needs), installTimeout)
-	cancel()
+	s.install(p, id, needs, &rec, fail)
+}
+
+// install runs the first-boot install on a running box and follows it:
+// the script is started detached (cloud.StartSetup), then short commands
+// read its step and, once it ends, its exit code. The box is ready only
+// when the script exited 0 and its ready marker is there.
+func (s *Server) install(p cloud.Provider, id string, needs []api.Need, rec *boxRecord, fail func(msg, tail string)) {
+	run := func(cmd string, t time.Duration) (cloud.Result, error) {
+		ctx, cancel := context.WithTimeout(context.Background(), t+30*time.Second)
+		defer cancel()
+		return p.Run(ctx, id, cmd, t)
+	}
+	logTail := func() string {
+		if r, err := run(cloud.SetupLog, time.Minute); err == nil {
+			return tail(r.Output, 40)
+		}
+		return ""
+	}
+	rec.Phase, rec.Step, rec.Error, rec.LogTail, rec.Verified, rec.Versions = api.PhaseInstalling, "", "", "", false, ""
+	s.saveBox(id, *rec)
+	res, err := run(cloud.StartSetup(cloud.Bootstrap(needs)), 2*time.Minute)
 	switch {
 	case err != nil:
-		fail("the install couldn't run: "+err.Error(), "")
+		fail("the install couldn't start: "+err.Error(), "")
+		return
 	case res.ExitCode != 0:
-		fail("the install stopped with exit code "+strconv.Itoa(res.ExitCode), tail(res.Output, 40))
-	default:
-		rec.Phase, rec.Error, rec.LogTail = api.PhaseReady, "", ""
-		s.saveBox(id, rec)
+		fail("the install couldn't start (exit code "+strconv.Itoa(res.ExitCode)+")", tail(res.Output, 40))
+		return
+	}
+	deadline := time.Now().Add(installTimeout)
+	for {
+		time.Sleep(pollEvery)
+		res, err := run(cloud.PollSetup, time.Minute)
+		if err != nil {
+			if time.Now().After(deadline) {
+				fail("lost touch with the install: "+err.Error(), "")
+				return
+			}
+			continue // a blip; ask again
+		}
+		st := cloud.ParseSetup(res.Output)
+		if st.Step != "" && st.Step != rec.Step {
+			rec.Step = st.Step
+			s.saveBox(id, *rec)
+		}
+		if !st.Done {
+			if time.Now().After(deadline) {
+				fail("the install didn't finish within "+installTimeout.String(), logTail())
+				return
+			}
+			continue
+		}
+		if st.ExitCode != 0 {
+			fail("the install stopped with exit code "+strconv.Itoa(st.ExitCode), logTail())
+			return
+		}
+		chk, err := run(cloud.CheckSetup, time.Minute)
+		if err != nil || chk.ExitCode != 0 {
+			fail("the install ended but its ready marker isn't there", logTail())
+			return
+		}
+		rec.Phase, rec.Step, rec.Error, rec.LogTail = api.PhaseReady, "", "", ""
+		rec.Verified, rec.Versions = true, strings.TrimSpace(chk.Output)
+		s.saveBox(id, *rec)
+		return
 	}
 }
 
-// tail is the last n lines of out.
-func tail(out string, n int) string {
-	lines := strings.Split(strings.TrimRight(out, "\n"), "\n")
-	if len(lines) > n {
-		lines = lines[len(lines)-n:]
+// Rerun runs the first-boot install again on a box, starting it first if
+// it's stopped. It returns once the install is under way.
+func (s *Server) Rerun(ctx context.Context, provider, id string) error {
+	p := s.provider(provider)
+	if p == nil {
+		return errors.New(provider + " isn't set up")
 	}
-	return strings.Join(lines, "\n")
+	m, err := p.Get(ctx, id)
+	if err != nil {
+		return err
+	}
+	if m.State == cloud.Stopped {
+		if err := p.Start(ctx, id); err != nil {
+			return err
+		}
+	}
+	rec, _ := s.boxRecord(id)
+	rec.Provider = provider
+	rec.Phase, rec.Error, rec.LogTail, rec.Step, rec.Verified = api.PhaseInstalling, "", "", "", false
+	s.saveBox(id, rec)
+	go s.bringUp(p, id, rec.Needs)
+	return nil
+}
+
+func (s *Server) rerunHandler(w http.ResponseWriter, r *http.Request) {
+	if err := s.Rerun(r.Context(), r.PathValue("provider"), r.PathValue("id")); err != nil {
+		http.Error(w, err.Error(), http.StatusBadGateway)
+		return
+	}
+	w.WriteHeader(http.StatusNoContent)
 }
 
 func (s *Server) newMachineHandler(w http.ResponseWriter, r *http.Request) {
@@ -372,26 +474,39 @@ func (s *Server) cloudBox(p cloud.Provider, m cloud.Machine, provider string) ap
 	}
 	box := api.CloudBox{ID: m.ID, Provider: provider, State: state, VCPU: m.VCPU, MemoryGiB: m.MemoryGiB,
 		DiskGiB: m.DiskGiB, PricePerHour: p.Price(m.VCPU, m.MemoryGiB, m.DiskGiB),
+		StoppedPerHour:  cloud.StoppedPrice(p, m.DiskGiB),
 		AutoStopMinutes: m.AutoStopMinutes, Error: m.Error}
 	if v := m.Labels[cloud.LabelRepos]; v != "" {
 		box.Repos = strings.Split(v, ",")
 	}
 	if !m.CreatedAt.IsZero() {
 		box.CreatedAt = m.CreatedAt.Unix()
+		// Its disk is billed from the start, stopped or not.
+		box.CostSoFar = box.StoppedPerHour * time.Since(m.CreatedAt).Hours()
 	}
 	if !m.StartedAt.IsZero() {
 		box.StartedAt = m.StartedAt.Unix()
 		if state == api.CloudRunning {
-			box.CostSoFar = box.PricePerHour * time.Since(m.StartedAt).Hours()
+			// CPU and memory only while this run lasts (the disk is counted above).
+			box.CostSoFar += (box.PricePerHour - box.StoppedPerHour) * time.Since(m.StartedAt).Hours()
 		}
 	}
 	if rec, ok := s.boxRecord(m.ID); ok {
-		box.Phase = rec.Phase
+		box.Phase, box.SetupStep, box.Versions = rec.Phase, rec.Step, rec.Versions
+		box.Pending, box.PendingSince, box.ActionError = rec.Pending, rec.PendingSince, rec.ActionError
 		if rec.Phase == api.PhaseFailed {
 			box.Error, box.LogTail = rec.Error, rec.LogTail
 		}
+		if rec.Phase == api.PhaseReady && !rec.Verified {
+			// Marked ready by an older daemon without checking the install.
+			box.Phase = api.PhaseUnconfirmed
+		}
+	} else if state == api.CloudRunning && time.Since(m.CreatedAt) < 2*time.Minute {
+		// Just made: its record is being written.
+		box.Phase = api.PhaseCreating
 	} else if state == api.CloudRunning {
-		box.Phase = api.PhaseReady
+		// Lasagna has no record of setting it up.
+		box.Phase = api.PhaseUnconfirmed
 	}
 	return box
 }
@@ -418,7 +533,7 @@ func (s *Server) cloudMachines(ctx context.Context) []api.Machine {
 			if name == "" {
 				name = m.ID
 			}
-			out = append(out, api.Machine{Name: name, Online: box.State == api.CloudRunning, Cloud: &box})
+			out = append(out, api.Machine{Name: name, Kind: api.KindBuild, Online: box.State == api.CloudRunning, Cloud: &box})
 		}
 	}
 	return out
@@ -430,24 +545,79 @@ func (s *Server) cloudAction(ctx context.Context, provider, id, action string) e
 	if p == nil {
 		return errors.New(provider + " isn't set up")
 	}
-	cctx, cancel := context.WithTimeout(ctx, time.Minute)
-	defer cancel()
+	pending := map[string]string{"start": api.PendingStarting, "stop": api.PendingStopping, "delete": api.PendingDeleting}[action]
+	if pending == "" {
+		return errors.New("unknown action " + action)
+	}
+	rec, _ := s.boxRecord(id)
+	if rec.Pending != "" {
+		return errors.New("it's already " + rec.Pending)
+	}
+	rec.Provider = provider
+	rec.Pending, rec.PendingSince, rec.ActionError = pending, time.Now().Unix(), ""
+	s.saveBox(id, rec)
+	// The provider can take minutes: the action runs on, the machine shows
+	// it as pending meanwhile, and its record keeps that across restarts
+	// of the app (not the daemon: a restarted daemon picks up from the
+	// provider's own state).
+	go s.settle(p, id, action)
+	return nil
+}
+
+// settle asks the provider for an action and waits until the machine's
+// state shows it done (or, for delete, the machine is gone), then clears
+// the pending action, or keeps the provider's error for the app to show.
+func (s *Server) settle(p cloud.Provider, id, action string) {
+	done := func(msg string) {
+		if action == "delete" && msg == "" {
+			_ = os.Remove(s.boxPath(id))
+			s.forgetMachines()
+			return
+		}
+		rec, _ := s.boxRecord(id)
+		rec.Pending, rec.PendingSince, rec.ActionError = "", 0, msg
+		s.saveBox(id, rec)
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), time.Minute)
 	var err error
 	switch action {
 	case "start":
-		err = p.Start(cctx, id)
+		err = p.Start(ctx, id)
 	case "stop":
-		err = p.Stop(cctx, id)
+		err = p.Stop(ctx, id)
 	case "delete":
-		if err = p.Delete(cctx, id); err == nil || errors.Is(err, cloud.ErrNotFound) {
+		err = p.Delete(ctx, id)
+		if errors.Is(err, cloud.ErrNotFound) {
 			err = nil
-			_ = os.Remove(s.boxPath(id))
 		}
-	default:
-		err = errors.New("unknown action " + action)
 	}
-	s.forgetMachines()
-	return err
+	cancel()
+	if err != nil {
+		done(err.Error())
+		return
+	}
+	deadline := time.Now().Add(settleTimeout)
+	for {
+		gctx, cancel := context.WithTimeout(context.Background(), listTimeout)
+		m, err := p.Get(gctx, id)
+		cancel()
+		switch {
+		case action == "delete" && errors.Is(err, cloud.ErrNotFound):
+			done("")
+			return
+		case err == nil && action == "start" && m.State == cloud.Running,
+			err == nil && action == "stop" && m.State == cloud.Stopped:
+			done("")
+			return
+		case err == nil && m.State == cloud.Failed:
+			done("the provider says it failed: " + m.Error)
+			return
+		case time.Now().After(deadline):
+			done("the provider hasn't finished after " + settleTimeout.String() + "; check its dashboard")
+			return
+		}
+		time.Sleep(pollEvery)
+	}
 }
 
 func (s *Server) cloudActionHandler(action string) http.HandlerFunc {
@@ -455,4 +625,29 @@ func (s *Server) cloudActionHandler(action string) http.HandlerFunc {
 		err := s.cloudAction(r.Context(), r.PathValue("provider"), r.PathValue("id"), action)
 		reply(w, http.StatusOK, map[string]bool{"ok": err == nil}, err)
 	}
+}
+
+// takenNames is every machine name in use: this Mac, joined machines and
+// cloud machines.
+func (s *Server) takenNames(ctx context.Context) map[string]bool {
+	taken := map[string]bool{}
+	for _, m := range s.Machines(ctx) {
+		taken[m.Name] = true
+	}
+	return taken
+}
+
+// machineNameHandler is GET /machines/name: a pasta name no machine has
+// yet, for the New machine wizard (and its shuffle button).
+func (s *Server) machineNameHandler(w http.ResponseWriter, r *http.Request) {
+	writeJSON(w, http.StatusOK, map[string]string{"name": cloud.PastaName(s.takenNames(r.Context()), nil)})
+}
+
+// tail is the last n lines of out.
+func tail(out string, n int) string {
+	lines := strings.Split(strings.TrimRight(out, "\n"), "\n")
+	if len(lines) > n {
+		lines = lines[len(lines)-n:]
+	}
+	return strings.Join(lines, "\n")
 }

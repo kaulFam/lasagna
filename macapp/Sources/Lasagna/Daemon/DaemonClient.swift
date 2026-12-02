@@ -135,6 +135,12 @@ final class DaemonClient: @unchecked Sendable {
         try await get("/machines/scan", query: [URLQueryItem(name: "repos", value: repos.joined(separator: ","))])
     }
     func newMachine(_ req: NewMachineRequest) async throws -> CloudBox { try await call("POST", "/machines/new", req) }
+    /// A pasta name no machine has yet ("crispy-rigatoni").
+    func machineName() async throws -> String {
+        struct N: Decodable { var name: String }
+        let n: N = try await get("/machines/name")
+        return n.name
+    }
     /// start, stop or delete a cloud machine.
     func cloudMachine(_ box: CloudBox, _ action: String) async throws {
         let path = "/machines/cloud/\(box.provider)/\(box.id)"

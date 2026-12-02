@@ -445,6 +445,9 @@ extension ChatItem {
 /// A machine Lasagna can run works on (GET /machines).
 struct Machine: Codable, Hashable, Identifiable {
     var name: String
+    /// "lasagna" (a Mac or server running Lasagna, with Claude and agents)
+    /// or "build" (a build box: compute only). Older daemons leave it out.
+    var kind: String?
     var version: String?
     var this: Bool?
     var online: Bool
@@ -455,6 +458,8 @@ struct Machine: Codable, Hashable, Identifiable {
 
     var id: String { cloud?.id ?? name }
     var isThis: Bool { this ?? false }
+    /// A build box: compute only, no Claude or Lasagna on it.
+    var isBuildBox: Bool { kind == "build" || cloud != nil }
 }
 
 /// A cloud provider (GET /providers). The key itself never comes back.
@@ -470,6 +475,10 @@ struct Provider: Codable, Hashable, Identifiable {
     var maxMemoryGib: Int?
     var pricePerVcpu: Double
     var pricePerGibMem: Double
+    /// Disk, billed while a machine is stopped too: per GiB-hour past the
+    /// free part. nil when the provider's disk price is unknown.
+    var pricePerGibDisk: Double?
+    var freeDiskGib: Int?
     var keyUrl: String?
 
     var id: String { name }
@@ -513,11 +522,23 @@ struct CloudBox: Codable, Hashable {
     var provider: String
     var state: String
     var phase: String?
+    /// The install's step while installing ("3/6 installing java 21"), and
+    /// what it installed once ready.
+    var setupStep: String?
+    var versions: String?
+    /// An action under way (starting, stopping, deleting) since
+    /// pendingSince, and the last action's failure.
+    var pending: String?
+    var pendingSince: Int64?
+    var actionError: String?
     var vcpu: Int
     var memoryGib: Int
     var diskGib: Int
     var repos: [String]?
     var pricePerHour: Double
+    /// What it costs an hour while stopped (its disk); nil from an older
+    /// daemon.
+    var stoppedPerHour: Double?
     var costSoFar: Double
     var autoStopMinutes: Int?
     var createdAt: Int64?

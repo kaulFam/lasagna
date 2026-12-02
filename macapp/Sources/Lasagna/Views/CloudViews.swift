@@ -16,6 +16,29 @@ enum CloudFormat {
     /// "8 vCPU · 16 GiB · 20 GiB disk"
     static func size(_ b: CloudBox) -> String { "\(b.vcpu) vCPU · \(b.memoryGib) GiB · \(b.diskGib) GiB disk" }
 
+    /// "~$1.18/mo" for a price an hour, over an average month.
+    static func monthly(_ perHour: Double) -> String { String(format: "~$%.2f/mo", perHour * 730) }
+
+    /// What a stopped machine with diskGib of disk costs an hour at p (its
+    /// disk past the free part), or nil when p's disk price is unknown.
+    static func stoppedPrice(_ p: Provider?, diskGib: Int) -> Double? {
+        guard let per = p?.pricePerGibDisk, per > 0 else { return nil }
+        return Double(max(diskGib - (p?.freeDiskGib ?? 0), 0)) * per
+    }
+
+    /// "and about $1.18/month while stopped (20 GiB disk)", or a note that
+    /// storage is billed when the price is unknown.
+    static func whileStopped(_ p: Provider?, diskGib: Int) -> String {
+        guard let s = stoppedPrice(p, diskGib: diskGib) else { return "storage is billed while stopped" }
+        return String(format: "about $%.2f/month while stopped (%d GiB disk)", s * 730, diskGib)
+    }
+
+    /// "$0.92/h running · ~$1.18/mo stopped" for a cloud machine.
+    static func both(_ b: CloudBox) -> String {
+        guard let s = b.stoppedPerHour else { return hourly(b.pricePerHour) + " running · storage billed while stopped" }
+        return hourly(b.pricePerHour) + " running · " + monthly(s) + " stopped"
+    }
+
     static func price(_ p: Provider?, vcpu: Int, memoryGib: Int) -> Double {
         guard let p else { return 0 }
         return Double(vcpu) * p.pricePerVcpu + Double(memoryGib) * p.pricePerGibMem
@@ -72,7 +95,7 @@ struct NewMachineDraft: Equatable {
         case .repos: return !repos.isEmpty
         case .needs: return true
         case .size: return vcpu >= 1 && memoryGib >= 1
-        case .review: return !name.trimmingCharacters(in: .whitespaces).isEmpty
+        case .review: return true
         }
     }
 
@@ -83,19 +106,12 @@ struct NewMachineDraft: Equatable {
         needs = scan.needs
         skipped = []
         setSize(vcpu: scan.vcpu, memoryGib: scan.memoryGib, provider: p)
-        if name.isEmpty { name = Self.suggestedName(Array(repos)) }
     }
 
     /// Sets the size, kept within the provider's limits.
     mutating func setSize(vcpu: Int, memoryGib: Int, provider p: Provider?) {
         self.vcpu = min(max(vcpu, 1), Self.maxVCPU(p))
         self.memoryGib = min(max(memoryGib, 1), Self.maxMemory(p))
-    }
-
-    /// "api-web-box" from the chosen repos.
-    static func suggestedName(_ repos: [String]) -> String {
-        let parts = repos.sorted().prefix(2)
-        return parts.isEmpty ? "build-box" : parts.joined(separator: "-") + "-box"
     }
 
     func request() -> NewMachineRequest {
@@ -215,29 +231,6 @@ struct ProviderSetupPanel: View {
     }
 }
 
-/// Settings > Providers: each cloud provider's setup.
-struct ProvidersSettings: View {
-    @Environment(AppStore.self) private var store
-    var live = true
-
-    var body: some View {
-        ScrollView {
-            VStack(alignment: .leading, spacing: 12) {
-                Text("Cloud machines run your builds; no agent runs on them. Lasagna makes them at these providers with your own account.")
-                    .font(.system(size: 13)).foregroundStyle(Palette.muted)
-                    .fixedSize(horizontal: false, vertical: true)
-                if store.providers.isEmpty {
-                    ProgressView().frame(maxWidth: .infinity)
-                }
-                ForEach(store.providers) { p in ProviderSetupPanel(provider: p) }
-            }
-            .padding(20)
-        }
-        .background(Color(nsColor: .windowBackgroundColor))
-        .task { if live { await store.refreshProviders() } }
-    }
-}
-
 // MARK: - New machine wizard
 
 /// + New machine: where, which repos, what they need (scanned), how big,
@@ -264,7 +257,7 @@ struct NewMachineWizard: View {
     var body: some View {
         VStack(alignment: .leading, spacing: 16) {
             HStack {
-                Text("New machine").font(.system(size: 17, weight: .semibold)).foregroundStyle(Palette.text)
+                Text("New build box").font(.system(size: 17, weight: .semibold)).foregroundStyle(Palette.text)
                 Spacer()
                 StepDots(step: draft.step)
             }
@@ -289,7 +282,7 @@ struct NewMachineWizard: View {
                     Button("Back") { back() }.buttonStyle(LasagnaButton())
                 }
                 if draft.step == .review {
-                    Button(creating ? "Creating…" : "Create machine") { create() }
+                    Button(creating ? "Creating…" : "Create build box") { create() }
                         .buttonStyle(LasagnaButton(kind: .primary))
                         .disabled(creating || !draft.canContinue(store.providers))
                 } else {
@@ -299,6 +292,10 @@ struct NewMachineWizard: View {
                         .keyboardShortcut(.defaultAction)
                 }
             }
+        }
+        .task(id: draft.step) {
+            // Reaching Review with no name: suggest one.
+            if draft.step == .review && draft.name.isEmpty { shuffleName() }
         }
         .task {
             guard live else { return }
@@ -406,10 +403,14 @@ struct NewMachineWizard: View {
         .padding(14)
         .surface(Palette.canvas, radius: 12)
         HStack {
-            Text("About \(CloudFormat.hourly(CloudFormat.price(provider, vcpu: draft.vcpu, memoryGib: draft.memoryGib))) while it runs")
-                .font(.system(size: 14, weight: .semibold)).foregroundStyle(Palette.text)
+            VStack(alignment: .leading, spacing: 2) {
+                Text("About \(CloudFormat.hourly(CloudFormat.price(provider, vcpu: draft.vcpu, memoryGib: draft.memoryGib))) while it runs")
+                    .font(.system(size: 14, weight: .semibold)).foregroundStyle(Palette.text)
+                Text("and " + CloudFormat.whileStopped(provider, diskGib: Self.diskGib))
+                    .font(.system(size: 12)).foregroundStyle(Palette.muted)
+            }
             Spacer()
-            Text("Disk: 20 GiB").font(.system(size: 12)).foregroundStyle(Palette.faint)
+            Text("Disk: \(Self.diskGib) GiB").font(.system(size: 12)).foregroundStyle(Palette.faint)
         }
     }
 
@@ -418,14 +419,25 @@ struct NewMachineWizard: View {
         VStack(alignment: .leading, spacing: 12) {
             VStack(alignment: .leading, spacing: 6) {
                 SectionLabel(text: "Name")
-                TextField("", text: $draft.name, prompt: Text("build-box").foregroundStyle(Palette.faint)).lasagnaField()
+                HStack(spacing: 8) {
+                    TextField("", text: $draft.name, prompt: Text("crispy-rigatoni").foregroundStyle(Palette.faint)).lasagnaField()
+                    Button { shuffleName() } label: {
+                        Image(systemName: "dice").font(.system(size: 15))
+                            .frame(width: 34, height: 34)
+                    }
+                    .buttonStyle(.plain)
+                    .surface(Palette.canvas, radius: 9, stroke: Palette.input)
+                    .help("Another name")
+                }
+                Text("For " + draft.repos.sorted().joined(separator: ", ")).font(.system(size: 12)).foregroundStyle(Palette.muted)
             }
             VStack(alignment: .leading, spacing: 8) {
                 reviewRow("Where", provider?.title ?? "")
-                reviewRow("Repos", draft.repos.sorted().joined(separator: ", "))
+
                 reviewRow("Installs", draft.request().needs.map { $0.name + ($0.version.map { " \($0)" } ?? "") }.joined(separator: ", "))
-                reviewRow("Size", "\(draft.vcpu) vCPU · \(draft.memoryGib) GiB memory · 20 GiB disk")
-                reviewRow("Cost", "about \(CloudFormat.hourly(CloudFormat.price(provider, vcpu: draft.vcpu, memoryGib: draft.memoryGib))) while it runs")
+                reviewRow("Size", "\(draft.vcpu) vCPU · \(draft.memoryGib) GiB memory · \(Self.diskGib) GiB disk")
+                reviewRow("Cost", "about \(CloudFormat.hourly(CloudFormat.price(provider, vcpu: draft.vcpu, memoryGib: draft.memoryGib))) while it runs, "
+                          + CloudFormat.whileStopped(provider, diskGib: Self.diskGib))
                 HStack {
                     Text("Stops itself after").font(.system(size: 13)).foregroundStyle(Palette.muted).frame(width: 110, alignment: .leading)
                     Picker("", selection: $draft.autoStopMinutes) {
@@ -453,6 +465,17 @@ struct NewMachineWizard: View {
             Text(k).font(.system(size: 13)).foregroundStyle(Palette.muted).frame(width: 110, alignment: .leading)
             Text(v.isEmpty ? "None" : v).font(.system(size: 13)).foregroundStyle(Palette.text).textSelection(.enabled)
             Spacer()
+        }
+    }
+
+    /// The disk every new machine gets.
+    static let diskGib = 20
+
+    /// Another pasta name from the daemon, which knows the names in use.
+    private func shuffleName() {
+        guard live else { return }
+        Task {
+            if let n = try? await store.client.machineName() { draft.name = n }
         }
     }
 
@@ -537,82 +560,180 @@ struct SizeStepper: View {
 
 /// A cloud machine in Machines: provider, state, how far it got coming up,
 /// size, price and cost so far, and Start, Stop and Destroy.
+/// What a build box is doing, in one place, so the sidebar row and the
+/// detail agree: an action under way first, then setting up, then the
+/// provider's own state.
+enum BoxStatus {
+    /// "Deleting…", "Installing tools: 3/6 installing java 21"; nil when
+    /// nothing is under way.
+    static func busy(_ b: CloudBox) -> String? {
+        switch b.pending {
+        case "deleting"?: return "Deleting…"
+        case "stopping"?: return "Stopping…"
+        case "starting"?: return "Starting…"
+        default: break
+        }
+        if b.state == "starting" { return "Starting…" }
+        if b.state == "stopping" { return "Stopping…" }
+        if b.state == "deleting" { return "Deleting…" }
+        if b.state == "running" {
+            switch b.phase {
+            case "creating"?: return "Creating…"
+            case "installing tools"?:
+                if let step = b.setupStep, !step.isEmpty { return "Installing tools: \(step)" }
+                return "Installing tools…"
+            default: break
+            }
+        }
+        return nil
+    }
+
+    /// Words for a box with nothing under way.
+    static func settled(_ b: CloudBox) -> String {
+        switch b.state {
+        case "running":
+            switch b.phase {
+            case "failed"?: return "Setup failed"
+            case "setup not confirmed"?: return "Setup not confirmed"
+            default: return "Ready"
+            }
+        case "stopped": return "Stopped"
+        case "failed": return "Failed"
+        default: return b.state.capitalized
+        }
+    }
+
+    static func text(_ b: CloudBox) -> String { busy(b) ?? settled(b) }
+
+    /// The short form for a header or a sidebar hint: "Installing…".
+    static func short(_ b: CloudBox) -> String {
+        guard let busy = busy(b) else { return settled(b) }
+        return busy.hasPrefix("Installing") ? "Installing…" : busy
+    }
+
+    static func dot(_ b: CloudBox) -> Providers.Dot {
+        if busy(b) != nil { return .warn }
+        switch b.state {
+        case "running":
+            switch b.phase {
+            case "failed"?, "setup not confirmed"?: return .warn
+            default: return .ok
+            }
+        case "failed": return .warn
+        default: return .unknown
+        }
+    }
+
+    /// "still working…" once an action or setup has run past two minutes.
+    static func slow(_ b: CloudBox, now: Date = Date()) -> Bool {
+        guard busy(b) != nil else { return false }
+        let since = b.pendingSince ?? b.startedAt ?? b.createdAt ?? 0
+        return since > 0 && now.timeIntervalSince1970 - Double(since) > 120
+    }
+
+    /// Whether Start, Stop, Re-run setup and Destroy can be pressed.
+    static func canAct(_ b: CloudBox) -> Bool { busy(b) == nil }
+}
+
+/// A build box in Settings > Machines: provider, size, both prices, what it
+/// was made for, what it's doing (with a spinner while anything is under
+/// way), what it installed, and Start, Stop, Re-run setup and Destroy.
 struct CloudMachineCard: View {
     @Environment(AppStore.self) private var store
     let machine: Machine
     let box: CloudBox
     @State private var confirmDestroy = false
-    @State private var busy = false
+    @State private var asking = false
     @State private var error: String?
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 10) {
+        let busy = BoxStatus.busy(box)
+        VStack(alignment: .leading, spacing: 12) {
             HStack(spacing: 8) {
-                Image(systemName: "cloud").font(.system(size: 13)).foregroundStyle(Palette.primary)
-                Text(machine.name).font(.system(size: 14, weight: .semibold)).foregroundStyle(Palette.text)
-                Text(box.provider.capitalized)
+                Image(systemName: "server.rack").font(.system(size: 13)).foregroundStyle(Palette.primary)
+                Text(machine.name).font(.system(size: 15, weight: .semibold)).foregroundStyle(Palette.text)
+                Text("Build box · " + box.provider.capitalized)
                     .font(.system(size: 11, weight: .medium)).foregroundStyle(Palette.muted)
                     .padding(.horizontal, 7).frame(height: 18)
                     .background(Palette.raised, in: Capsule())
                 Spacer()
-                HStack(spacing: 5) {
-                    Circle().fill(stateColor).frame(width: 6, height: 6)
-                    Text(stateText)
+                HStack(spacing: 6) {
+                    if busy != nil {
+                        ProgressView().controlSize(.mini)
+                    } else {
+                        Circle().fill(BoxStatus.dot(box).color).frame(width: 7, height: 7)
+                    }
+                    Text(BoxStatus.short(box)).lineLimit(1)
                 }
-                .font(.system(size: 12)).foregroundStyle(Palette.muted)
+                .font(.system(size: 12)).foregroundStyle(Palette.text2)
             }
-            HStack(spacing: 14) {
-                Label(CloudFormat.size(box), systemImage: "cpu")
-                Label(CloudFormat.hourly(box.pricePerHour), systemImage: "dollarsign.circle")
-                if !CloudFormat.soFar(box.costSoFar).isEmpty {
-                    Text(CloudFormat.soFar(box.costSoFar))
-                }
-                Spacer()
-            }
-            .font(.system(size: 12)).foregroundStyle(Palette.muted)
             if let repos = box.repos, !repos.isEmpty {
                 HStack(spacing: 6) {
+                    Text("For").foregroundStyle(Palette.muted)
                     ForEach(repos, id: \.self) { r in
                         HStack(spacing: 5) { RepoBadge(name: r); Text(r) }
-                    }
-                    if let m = box.autoStopMinutes {
-                        Text("· stops after \(m < 60 ? "\(m) min" : "\(m / 60) h") idle").foregroundStyle(Palette.faint)
                     }
                 }
                 .font(.system(size: 12)).foregroundStyle(Palette.text2)
             }
-            if box.phase == "creating" || box.phase == "installing tools" {
-                HStack(spacing: 8) {
-                    ProgressView().controlSize(.small)
-                    Text(box.phase == "creating" ? "Creating the machine…" : "Installing tools (a few minutes)…")
-                        .font(.system(size: 12)).foregroundStyle(Palette.text2)
-                }
-            }
-            if box.phase == "failed" || box.state == "failed" {
-                VStack(alignment: .leading, spacing: 6) {
-                    Text(box.error ?? "It didn't come up.").font(.system(size: 12)).foregroundStyle(Palette.danger)
-                    if let log = box.logTail, !log.isEmpty {
-                        ScrollView {
-                            Text(log).font(.system(size: 11, design: .monospaced)).foregroundStyle(Palette.text2)
-                                .textSelection(.enabled).frame(maxWidth: .infinity, alignment: .leading)
-                        }
-                        .frame(maxHeight: 90)
-                        .padding(8)
-                        .background(Palette.raised, in: RoundedRectangle(cornerRadius: 8))
+            VStack(alignment: .leading, spacing: 4) {
+                Label(CloudFormat.size(box), systemImage: "cpu")
+                Label(CloudFormat.both(box), systemImage: "dollarsign.circle")
+                HStack(spacing: 10) {
+                    if !CloudFormat.soFar(box.costSoFar).isEmpty { Text(CloudFormat.soFar(box.costSoFar)) }
+                    if let m = box.autoStopMinutes {
+                        Text("Stops itself after \(m < 60 ? "\(m) min" : "\(m / 60) h") idle")
                     }
                 }
+                .foregroundStyle(Palette.faint)
+            }
+            .font(.system(size: 12)).foregroundStyle(Palette.muted)
+            if let busy {
+                HStack(spacing: 8) {
+                    ProgressView().controlSize(.small)
+                    Text(busy).font(.system(size: 13)).foregroundStyle(Palette.text2)
+                    if BoxStatus.slow(box) {
+                        Text("still working…").font(.system(size: 12)).foregroundStyle(Palette.muted)
+                    }
+                }
+                .padding(10)
+                .frame(maxWidth: .infinity, alignment: .leading)
+                .background(Palette.raised, in: RoundedRectangle(cornerRadius: 8))
+            }
+            if box.phase == "setup not confirmed" && busy == nil {
+                Text("Lasagna can't confirm this box's tools were installed. Re-run setup to install and check them.")
+                    .font(.system(size: 12)).foregroundStyle(Palette.warning)
+                    .fixedSize(horizontal: false, vertical: true)
+            }
+            if (box.phase == "failed" || box.state == "failed") && busy == nil {
+                VStack(alignment: .leading, spacing: 6) {
+                    Text(box.error ?? "It didn't come up.").font(.system(size: 12)).foregroundStyle(Palette.danger)
+                    if let log = box.logTail, !log.isEmpty { logBox(log) }
+                }
+            }
+            if box.phase == "ready", let v = box.versions, !v.isEmpty, busy == nil {
+                VStack(alignment: .leading, spacing: 4) {
+                    Text("Installed").font(.system(size: 11, weight: .semibold)).foregroundStyle(Palette.muted)
+                    logBox(v)
+                }
+            }
+            if let e = box.actionError, !e.isEmpty, busy == nil {
+                Text(e).font(.system(size: 12)).foregroundStyle(Palette.danger).textSelection(.enabled)
             }
             HStack(spacing: 8) {
                 if box.state == "stopped" {
                     Button("Start") { act("start") }.buttonStyle(LasagnaButton())
                 } else if box.state == "running" {
                     Button("Stop") { act("stop") }.buttonStyle(LasagnaButton())
+                    if ["ready", "failed", "setup not confirmed"].contains(box.phase ?? "") {
+                        Button("Re-run setup") { act("setup") }.buttonStyle(LasagnaButton())
+                    }
                 }
                 Button("Destroy…") { confirmDestroy = true }.buttonStyle(LasagnaButton(kind: .danger))
-                if busy { ProgressView().controlSize(.small) }
+                if asking { ProgressView().controlSize(.small) }
                 Spacer()
             }
-            .disabled(busy)
+            .disabled(asking || !BoxStatus.canAct(box))
             if let error {
                 Text(error).font(.system(size: 12)).foregroundStyle(Palette.danger).textSelection(.enabled)
             }
@@ -623,37 +744,24 @@ struct CloudMachineCard: View {
         .confirmationDialog("Destroy \(machine.name)?", isPresented: $confirmDestroy) {
             Button("Destroy", role: .destructive) { act("delete") }
         } message: {
-            Text("The machine and everything on its disk are deleted at \(box.provider.capitalized). Your repos on this Mac aren't touched.")
+            Text("The box and everything on its disk are deleted at \(box.provider.capitalized). Your repos on this Mac aren't touched.")
         }
     }
 
-    private var stateText: String {
-        switch box.state {
-        case "running":
-            if box.phase == "failed" { return "Install failed" }
-            return box.phase == "ready" || box.phase == nil ? "Running" : "Coming up"
-        case "starting": return "Starting"
-        case "stopping": return "Stopping"
-        case "stopped": return "Stopped"
-        case "failed": return "Failed"
-        case "deleting": return "Deleting"
-        default: return box.state.capitalized
+    private func logBox(_ text: String) -> some View {
+        ScrollView {
+            Text(text).font(.system(size: 11, design: .monospaced)).foregroundStyle(Palette.text2)
+                .textSelection(.enabled).frame(maxWidth: .infinity, alignment: .leading)
         }
+        .frame(maxHeight: 110)
+        .padding(8)
+        .background(Palette.raised, in: RoundedRectangle(cornerRadius: 8))
     }
 
-    private var stateColor: Color {
-        switch box.state {
-        case "running":
-            if box.phase == "failed" { return Palette.danger }
-            return box.phase == "ready" || box.phase == nil ? Palette.success : Palette.warning
-        case "failed": return Palette.danger
-        case "starting", "stopping": return Palette.warning
-        default: return Palette.faint
-        }
-    }
-
+    /// Asks the daemon, which answers at once and keeps the action pending
+    /// until the provider settles; the refresh shows it.
     private func act(_ action: String) {
-        busy = true
+        asking = true
         error = nil
         Task {
             do {
@@ -662,7 +770,7 @@ struct CloudMachineCard: View {
             } catch {
                 self.error = error.localizedDescription
             }
-            busy = false
+            asking = false
         }
     }
 }

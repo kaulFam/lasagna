@@ -46,6 +46,8 @@ func (d *Daytona) Name() string { return "daytona" }
 
 func (d *Daytona) UnitPrices() (float64, float64) { return daytonaPerVCPU, daytonaPerGiBMem }
 
+func (d *Daytona) DiskPrice() (float64, int) { return daytonaPerGiBDisk, daytonaFreeDisk }
+
 func (d *Daytona) Price(vcpu, memoryGiB, diskGiB int) float64 {
 	p := float64(vcpu)*daytonaPerVCPU + float64(memoryGiB)*daytonaPerGiBMem
 	if diskGiB > daytonaFreeDisk {

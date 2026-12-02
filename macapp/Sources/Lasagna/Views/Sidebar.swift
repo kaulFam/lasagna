@@ -167,7 +167,7 @@ struct EmptyNote: View {
 
 /// The machines at the sidebar's foot: how many, with a dot coloured by
 /// the one with the least room, amber when a machine's login ran out.
-/// Opens the Machines sheet.
+/// Opens Settings > Machines.
 struct MachinesButton: View {
     @Environment(AppStore.self) private var store
 
@@ -175,7 +175,7 @@ struct MachinesButton: View {
         let count = max(store.machines.count, store.nodes.count + 1)
         let lowest = store.machines.compactMap(\.stats).min { $0.room < $1.room }
         let warn = store.nodes.contains { $0.connected && !($0.logins ?? []).isEmpty }
-        Button { store.sheet = .machines } label: {
+        Button { store.showMachines() } label: {
             HStack(spacing: 5) {
                 Circle()
                     .fill(warn ? Palette.warning : RoomHint(lowest).color)
