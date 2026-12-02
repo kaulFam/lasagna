@@ -59,6 +59,15 @@ func (f Finder) Tools() []api.HelperTool {
 		return t
 	}
 	brigade := tool(Brigade, "brigade")
+	if brigade.Installed {
+		ctx, cancel := context.WithTimeout(context.Background(), 3*time.Second)
+		out, err := f.Run(ctx, brigade.Path, "--version")
+		cancel()
+		if err == nil {
+			brigade.Version = strings.TrimSpace(strings.TrimPrefix(strings.TrimSpace(string(out)), "brigade"))
+			brigade.Outdated = OlderThan(brigade.Version, MinBrigade)
+		}
+	}
 	codex := tool(Codex, "Codex CLI")
 	if codex.Installed {
 		// Codex keeps its login in $CODEX_HOME/auth.json.
@@ -236,4 +245,27 @@ func WithStatus(roster []api.HelperAgent, tools []api.HelperTool) []api.HelperAg
 		out[i] = a
 	}
 	return out
+}
+
+// MinBrigade is the oldest brigade Lasagna works with: older ones don't
+// offer Antigravity's models.
+const MinBrigade = "0.18.0"
+
+// OlderThan reports whether version a (like "0.15.0") is older than b. An
+// unreadable version isn't called older.
+func OlderThan(a, b string) bool {
+	pa, pb := strings.Split(strings.TrimPrefix(a, "v"), "."), strings.Split(strings.TrimPrefix(b, "v"), ".")
+	for i := 0; i < len(pb); i++ {
+		var x, y int
+		if i < len(pa) {
+			if _, err := fmt.Sscanf(pa[i], "%d", &x); err != nil {
+				return false
+			}
+		}
+		fmt.Sscanf(pb[i], "%d", &y)
+		if x != y {
+			return x < y
+		}
+	}
+	return false
 }

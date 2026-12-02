@@ -397,6 +397,10 @@ type HelperTool struct {
 	Installed bool   `json:"installed"`
 	LoggedIn  *bool  `json:"logged_in,omitempty"`
 	Path      string `json:"path,omitempty"`
+	// Version is what the CLI says it is, where Lasagna asks (brigade), and
+	// Outdated says it is older than Lasagna needs.
+	Version  string `json:"version,omitempty"`
+	Outdated bool   `json:"outdated,omitempty"`
 }
 
 // HelperAgent is one agent of brigade's roster, as `brigade agents --json`

@@ -25,7 +25,17 @@ final class HelpersTests: XCTestCase {
         let h = try JSON.decoder.decode(Helpers.self, from: Data(json.utf8))
         XCTAssertEqual(h.roster.map(\.name), ["sol", "neon"])
         XCTAssertEqual(h.roster[0].bestFor, "everyday work")
-        XCTAssertEqual(HelperSetup.state(h.tool("codex")!), "Installed, not logged in")
+        XCTAssertEqual(HelperSetup.state(h.tool("codex")!), "Not signed in")
+        // A login Lasagna can't check is never a green check.
+        let agy = HelperTool(name: "agy", title: "Antigravity CLI", installed: true)
+        XCTAssertEqual(HelperSetup.state(agy), "Installed, sign-in not checked")
+        XCTAssertFalse(HelperSetup.ok(agy))
+        XCTAssertFalse(HelperSetup.warn(agy))
+        XCTAssertEqual(HelperSetup.todo(agy).map(\.command), ["agy login"])
+        // An old brigade asks to be updated.
+        let old = HelperTool(name: "brigade", title: "brigade", installed: true, version: "0.15.0", outdated: true)
+        XCTAssertFalse(HelperSetup.ok(old))
+        XCTAssertEqual(HelperSetup.todo(old).first?.label, "Install")
         XCTAssertFalse(HelperSetup.ok(h.tool("agy")!))
         XCTAssertTrue(ModelsSettings.allowed("neon", h.allowed))
         let off = ModelsSettings.toggle("neon", false, h)
