@@ -147,6 +147,9 @@ func (s *Server) routes(guard func(http.HandlerFunc) http.HandlerFunc) http.Hand
 	mux.HandleFunc("POST /works/{id}/tickets", guard(s.remoteOr(answerWork, s.linkTicketHandler)))
 	mux.HandleFunc("POST /works/{id}/tickets/new", guard(s.newTicketHandler))
 	mux.HandleFunc("POST /works/{id}/prs", guard(s.openPRHandler))
+	mux.HandleFunc("POST /works/{id}/box/prepare", guard(s.boxPrepareHandler))
+	mux.HandleFunc("POST /works/{id}/box/done", guard(s.boxDoneHandler))
+	mux.HandleFunc("GET /works/{id}/box/progress", guard(s.boxProgressHandler))
 	mux.HandleFunc("GET /works/{id}/approvals", guard(s.remoteOr(answerApprovals, s.approvalsHandler)))
 	mux.HandleFunc("GET /works/{id}/chat", guard(s.remoteOr(answerRaw, s.chatHandler)))
 	mux.HandleFunc("GET /works/{id}/prompt", guard(s.remoteOr(answerRaw, s.promptHandler)))
@@ -176,6 +179,16 @@ func (s *Server) routes(guard func(http.HandlerFunc) http.HandlerFunc) http.Hand
 	mux.HandleFunc("GET /nodes", guard(s.nodesHandler))
 	mux.HandleFunc("GET /machine", guard(s.machineHandler))
 	mux.HandleFunc("GET /machines", guard(s.machinesHandler))
+	mux.HandleFunc("GET /machines/scan", guard(s.scanHandler))
+	mux.HandleFunc("GET /machines/name", guard(s.machineNameHandler))
+	mux.HandleFunc("POST /machines/cloud/{provider}/{id}/setup", guard(s.rerunHandler))
+	mux.HandleFunc("POST /machines/new", guard(s.newMachineHandler))
+	mux.HandleFunc("POST /machines/cloud/{provider}/{id}/start", guard(s.cloudActionHandler("start")))
+	mux.HandleFunc("POST /machines/cloud/{provider}/{id}/stop", guard(s.cloudActionHandler("stop")))
+	mux.HandleFunc("DELETE /machines/cloud/{provider}/{id}", guard(s.cloudActionHandler("delete")))
+	mux.HandleFunc("GET /providers", guard(s.providersHandler))
+	mux.HandleFunc("POST /providers/{name}", guard(s.setProviderHandler))
+	mux.HandleFunc("DELETE /providers/{name}", guard(s.removeProviderHandler))
 	mux.HandleFunc("GET /helpers", guard(s.helpersHandler))
 	mux.HandleFunc("POST /helpers", guard(s.setHelpersHandler))
 	mux.HandleFunc("POST /nodes/invite", guard(s.inviteHandler))
@@ -357,6 +370,11 @@ func (s *Server) Create(req api.CreateWork) (api.Work, error) {
 	}
 	if isClaude(command) {
 		if err := s.setUpHelpers(w, req.Helpers); err != nil {
+			return api.Work{}, err
+		}
+	}
+	if req.BuildBox != nil && req.BuildBox.ID != "" {
+		if w, err = s.SetBuildBox(id, req.BuildBox); err != nil {
 			return api.Work{}, err
 		}
 	}
@@ -951,6 +969,10 @@ func StatusOf(h api.Hook) (status, detail string) {
 	return status, ""
 }
 
+// NeedsAnswer is the detail of a work showing a dialog Claude Code didn't
+// name: a permission or a question.
+const NeedsAnswer = "needs your answer"
+
 // NotificationDetail turns Claude Code's notification text into what the
 // rail says the work waits on.
 func NotificationDetail(msg string) string {
@@ -959,6 +981,10 @@ func NotificationDetail(msg string) string {
 	switch {
 	case strings.HasPrefix(msg, permission):
 		return "asks permission: " + strings.TrimSpace(strings.TrimPrefix(msg, permission))
+	case strings.TrimSuffix(msg, ".") == "Claude needs your permission":
+		// Newer Claude Code says this, naming no tool, for every dialog:
+		// a permission or an AskUserQuestion question.
+		return NeedsAnswer
 	}
 	return msg
 }
@@ -1277,6 +1303,13 @@ func (s *Server) patchHandler(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, err.Error(), http.StatusBadRequest)
 		return
 	}
+	if req.BuildBox != nil {
+		wk, err := s.SetBuildBox(r.PathValue("id"), req.BuildBox)
+		if err != nil || (req.Pinned == nil && strings.TrimSpace(req.Summary) == "") {
+			reply(w, http.StatusOK, wk, err)
+			return
+		}
+	}
 	if req.Pinned != nil {
 		wk, err := s.SetPinned(r.PathValue("id"), *req.Pinned)
 		if err != nil || strings.TrimSpace(req.Summary) == "" {
@@ -1520,4 +1553,8 @@ func writeJSON(w http.ResponseWriter, status int, v any) {
 	w.Header().Set("Content-Type", "application/json")
 	w.WriteHeader(status)
 	_ = json.NewEncoder(w).Encode(v)
+}
+
+func decode(r *http.Request, v any) error {
+	return json.NewDecoder(r.Body).Decode(v)
 }

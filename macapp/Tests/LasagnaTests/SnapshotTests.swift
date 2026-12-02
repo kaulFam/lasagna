@@ -21,6 +21,12 @@ final class SnapshotTests: XCTestCase {
             ("question", SampleData.store(prompt: SampleData.question)),
             ("live-progress", SampleData.store(selected: "mini:w-92fa")),
             ("asking", SampleData.store(selected: "w-1a2b")),
+            ("build-box-work", SampleData.store(selected: "w-cac8")),
+            ("build-box-building", {
+                let s = SampleData.store(selected: "w-cac8")
+                s.state.boxes["w-cac8"] = BoxActivity(box: "crispy-rigatoni", running: 1)
+                return s
+            }()),
         ]
         let down = SampleData.store()
         down.daemonDown = true
@@ -28,7 +34,31 @@ final class SnapshotTests: XCTestCase {
             ("offline", AnyView(RootView().environment(down)), CGSize(width: 1100, height: 700)),
             ("new-work", AnyView(NewWorkSheet().environment(SampleData.store())), CGSize(width: 520, height: 420)),
             ("history-empty", AnyView(HistoryView().environment(SampleData.store())), CGSize(width: 600, height: 520)),
-            ("machines", AnyView(MachinesSheet(live: false).environment(SampleData.store())), CGSize(width: 560, height: 560)),
+            ("new-machine-where-setup", AnyView(NewMachineWizard(draft: NewMachineDraft(), repos: SampleData.repoNames, live: false) { _ in }
+                .padding(22).frame(width: 640, height: 620).background(Palette.card)
+                .environment(SampleData.store(providers: SampleData.providersEmpty))), CGSize(width: 640, height: 620)),
+            ("new-machine-repos", AnyView(NewMachineWizard(draft: SampleData.draft(.repos), repos: SampleData.repoNames, live: false) { _ in }
+                .padding(22).frame(width: 640, height: 620).background(Palette.card)
+                .environment(SampleData.store())), CGSize(width: 640, height: 620)),
+            ("new-machine-needs", AnyView(NewMachineWizard(draft: SampleData.draft(.needs), repos: SampleData.repoNames, live: false) { _ in }
+                .padding(22).frame(width: 640, height: 620).background(Palette.card)
+                .environment(SampleData.store())), CGSize(width: 640, height: 620)),
+            ("new-machine-size", AnyView(NewMachineWizard(draft: SampleData.draft(.size), repos: SampleData.repoNames, live: false) { _ in }
+                .padding(22).frame(width: 640, height: 620).background(Palette.card)
+                .environment(SampleData.store())), CGSize(width: 640, height: 620)),
+            ("new-machine-review", AnyView(NewMachineWizard(draft: SampleData.draft(.review), repos: SampleData.repoNames, live: false) { _ in }
+                .padding(22).frame(width: 640, height: 620).background(Palette.card)
+                .environment(SampleData.store())), CGSize(width: 640, height: 620)),
+            ("machines-this", AnyView(MachinesSettings(live: false, previewSelection: MachinesSelection.thisMac)
+                .environment(SampleData.store())), CGSize(width: 820, height: 600)),
+            ("machines-box", AnyView(MachinesSettings(live: false, previewSelection: MachinesSelection.cloud("sb-1"))
+                .environment(SampleData.store())), CGSize(width: 820, height: 640)),
+            ("machines-installing", AnyView(MachinesSettings(live: false, previewSelection: MachinesSelection.cloud("sb-2"))
+                .environment(SampleData.store())), CGSize(width: 820, height: 600)),
+            ("machines-deleting", AnyView(MachinesSettings(live: false, previewSelection: MachinesSelection.cloud("sb-3"))
+                .environment(SampleData.store(extraMachines: [SampleData.deleting]))), CGSize(width: 820, height: 600)),
+            ("machines-provider", AnyView(MachinesSettings(live: false, previewSelection: MachinesSelection.provider("daytona"))
+                .environment(SampleData.store(providers: SampleData.providersEmpty))), CGSize(width: 820, height: 600)),
             ("new-work-room", AnyView(NewWorkSheet().environment(SampleData.store())), CGSize(width: 520, height: 470)),
             ("slash-menu", AnyView(VStack {
                 Spacer()
@@ -76,6 +106,43 @@ final class SnapshotTests: XCTestCase {
             .padding(24)
             .background(Palette.canvas)
             .environment(SampleData.store())), CGSize(width: 760, height: 420)),
+            ("box-running", AnyView(VStack(alignment: .leading, spacing: 14) {
+                ToolGroup(item: SampleData.runningOnBox)
+                WorkingLine(since: Date().addingTimeInterval(-568))
+            }
+            .padding(24)
+            .frame(width: 760, alignment: .leading)
+            .background(Palette.canvas)
+            .environment(\.buildBoxName, "crispy-rigatoni")
+            .environment(\.boxActivity, BoxActivity(box: "crispy-rigatoni", running: 1))
+            .environment(SampleData.store(selected: "w-cac8"))), CGSize(width: 760, height: 140)),
+            ("box-waking", AnyView(VStack(alignment: .leading, spacing: 14) {
+                ToolGroup(item: SampleData.runningOnBox)
+                WorkingLine(since: Date().addingTimeInterval(-40))
+            }
+            .padding(24)
+            .frame(width: 760, alignment: .leading)
+            .background(Palette.canvas)
+            .environment(\.buildBoxName, "crispy-rigatoni")
+            .environment(\.boxActivity, BoxActivity(box: "crispy-rigatoni", running: 0, waking: true))
+            .environment(SampleData.store(selected: "w-cac8"))), CGSize(width: 760, height: 140)),
+            ("box-group-done", AnyView(VStack(alignment: .leading, spacing: 18) {
+                ToolGroup(item: SampleData.markedChat)
+                ToolGroup(item: SampleData.markedChat, open: true)
+            }
+            .padding(24)
+            .frame(width: 760, alignment: .leading)
+            .background(Palette.canvas)
+            .environment(\.buildBoxName, "crispy-rigatoni")
+            .environment(SampleData.store(selected: "w-cac8"))), CGSize(width: 760, height: 330)),
+            ("routed-command", AnyView(VStack(alignment: .leading, spacing: 18) {
+                ToolGroup(item: SampleData.routedChat, open: true)
+                Spacer()
+            }
+            .padding(24)
+            .background(Palette.canvas)
+            .environment(\.buildBoxName, "crispy-rigatoni")
+            .environment(SampleData.store(selected: "w-cac8"))), CGSize(width: 760, height: 300)),
             ("new-work-helpers", AnyView(NewWorkSheet(previewHelpers: SampleData.helpers).environment(SampleData.store())),
              CGSize(width: 520, height: 540)),
         ]

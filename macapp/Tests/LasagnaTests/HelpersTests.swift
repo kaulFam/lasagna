@@ -2,6 +2,14 @@ import XCTest
 @testable import Lasagna
 
 final class HelpersTests: XCTestCase {
+    /// A command Lasagna sent to the build box shows as the command Claude
+    /// wrote; others show as they are.
+    func testBoxCommand() {
+        XCTAssertEqual(BoxCommand.inner("lasagna box exec --work w-1 -- 'pnpm test -- --grep '\\''login'\\'''"), "pnpm test -- --grep 'login'")
+        XCTAssertEqual(BoxCommand.inner("lasagna box exec --work w-1 -- './gradlew test'"), "./gradlew test")
+        XCTAssertNil(BoxCommand.inner("npm test"))
+    }
+
     /// The model chip offers Claude Code's aliases (Fable among them), then
     /// the models the user's settings name, then the one the agent is on,
     /// each once.

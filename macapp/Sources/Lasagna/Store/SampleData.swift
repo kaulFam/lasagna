@@ -34,7 +34,8 @@ enum SampleData {
         Work(id: "w-cac8", summary: "Speed up login on the web app", status: Status.idle,
              created: Int64(now - 3 * 3600),
              repos: [WorkRepo(name: "web", worktree: "/work/w-cac8/web", branch: "WEB-142-login"),
-                     WorkRepo(name: "api", worktree: "/work/w-cac8/api", branch: "WEB-142-login")]),
+                     WorkRepo(name: "api", worktree: "/work/w-cac8/api", branch: "WEB-142-login")],
+             buildBox: BuildBox(provider: "daytona", id: "sb-1", name: "crispy-rigatoni")),
         // A work that never edited code: it only tracks PRs in two repos.
         Work(id: "w-7e10", summary: "Merge the release PRs once they're green", status: Status.idle,
              created: Int64(now - 4 * 3600),
@@ -82,6 +83,33 @@ enum SampleData {
         ]),
         ChatItem(id: "c9", kind: ChatKind.assistant, markdown: "The footer is on every invoice page now, with the company address and VAT number. The PDF tests pass."),
     ]
+
+    /// A turn on a work that builds on a box: its heavy commands went there.
+    static let routedChat = ChatItem(id: "r1", kind: ChatKind.tools, tookMs: 94_000, calls: [
+        ChatCall(tool: "Edit", summary: "/work/w-cac8/web/src/login/session.ts", ok: true,
+                 path: "/work/w-cac8/web/src/login/session.ts", added: 12, removed: 4),
+        ChatCall(tool: "Bash", summary: "lasagna box exec --work w-cac8 -- 'pnpm test -- src/login'", ok: true),
+        ChatCall(tool: "Bash", summary: "git status --short", ok: true),
+        ChatCall(tool: "Bash", summary: "lasagna box exec --work w-cac8 -- 'pnpm build'", ok: false, running: true, at: ago(41)),
+    ])
+
+    /// The same turn as the daemon marks it now: the transcript keeps the
+    /// commands as Claude wrote them, and the calls carry the box (or why
+    /// one stayed on this Mac).
+    static let markedChat = ChatItem(id: "m1", kind: ChatKind.tools, tookMs: 252_000, calls: [
+        ChatCall(tool: "Edit", summary: "/work/w-cac8/web/src/login/session.ts", ok: true,
+                 path: "/work/w-cac8/web/src/login/session.ts", added: 12, removed: 4),
+        ChatCall(tool: "Bash", summary: "pnpm test -- src/login", ok: true, box: "crispy-rigatoni"),
+        ChatCall(tool: "Bash", summary: "pnpm lint", ok: true, box: "crispy-rigatoni"),
+        ChatCall(tool: "Bash", summary: "pnpm test && open coverage/index.html", ok: true,
+                 local: "it also runs open, which needs this Mac"),
+        ChatCall(tool: "Bash", summary: "pnpm build", ok: true, box: "crispy-rigatoni"),
+    ])
+
+    /// One routed command still running on the box.
+    static let runningOnBox = ChatItem(id: "m2", kind: ChatKind.tools, tookMs: 0, calls: [
+        ChatCall(tool: "Bash", summary: "./gradlew test", ok: false, running: true, at: ago(130), box: "crispy-rigatoni"),
+    ])
 
     /// A turn in progress on another machine: a reply, then a subagent
     /// still running, with a long test run under it.
@@ -151,17 +179,72 @@ enum SampleData {
                         Node(id: "n2", name: "studio", connected: false, version: "v0.2.1")]
 
     static let machines: [Machine] = [
-        Machine(name: "laptop", version: "v0.3.0", this: true, online: true, stats: MachineStats(
+        Machine(name: "laptop", kind: "lasagna", version: "v0.3.0", this: true, online: true, stats: MachineStats(
             name: "laptop", version: "v0.3.0", os: "darwin/arm64", cores: 12, load1: 4.2, load5: 3.8,
             memTotal: 36 << 30, memUsed: 29 << 30, memPressure: "normal", diskFree: 410 << 30, diskTotal: 994 << 30,
             battery: Battery(onBattery: true, percent: 64), works: 5, working: 2, waiting: 1,
             agents: 3, agentMem: 3 << 30, room: 2, roomReason: "memory 81% used")),
-        Machine(name: "mini", version: "v0.3.0", online: true, stats: MachineStats(
+        Machine(name: "mini", kind: "lasagna", version: "v0.3.0", online: true, stats: MachineStats(
             name: "mini", version: "v0.3.0", os: "darwin/arm64", cores: 14, load1: 1.1, load5: 1.4,
             memTotal: 64 << 30, memUsed: 18 << 30, memPressure: "normal", diskFree: 1500 << 30, diskTotal: 1800 << 30,
             works: 2, working: 1, waiting: 0, agents: 2, agentMem: 2 << 30, room: 23)),
-        Machine(name: "studio", version: "v0.2.1", online: false, lastSeen: Int64(now - 3 * 3600)),
+        Machine(name: "studio", kind: "lasagna", version: "v0.2.1", online: false, lastSeen: Int64(now - 3 * 3600)),
+        Machine(name: "crispy-rigatoni", kind: "build", online: true, cloud: CloudBox(
+            id: "sb-1", provider: "daytona", state: "running", phase: "ready",
+            versions: "java  temurin-21.0.5\nnode  22.11.0\npnpm  9.12.0\npsql (PostgreSQL) 16.4",
+            vcpu: 8, memoryGib: 16, diskGib: 20,
+            repos: ["api", "web"], pricePerHour: 0.66, stoppedPerHour: 0.00162, costSoFar: 1.32, autoStopMinutes: 60,
+            createdAt: Int64(now - 7200), startedAt: Int64(now - 7200),
+            sync: BoxSync(works: ["w-cac8"], ports: [BoxPort(remote: 5173, local: 5173), BoxPort(remote: 8080, local: 8081)],
+                          health: [SyncHealth(name: "lasagna-w-cac8-web", status: "Watching for changes"),
+                                   SyncHealth(name: "lasagna-w-cac8-api", status: "Watching for changes", conflicts: 1)],
+                          busy: 1))),
+        Machine(name: "saucy-fusilli", kind: "build", online: true, cloud: CloudBox(
+            id: "sb-2", provider: "daytona", state: "running", phase: "installing tools", setupStep: "3/6 installing java 21",
+            vcpu: 4, memoryGib: 8, diskGib: 20,
+            repos: ["billing-service"], pricePerHour: 0.33, stoppedPerHour: 0.00162, costSoFar: 0, autoStopMinutes: 30,
+            createdAt: Int64(now - 120), startedAt: Int64(now - 90))),
     ]
+
+    /// A build box being destroyed: the provider hasn't confirmed yet.
+    static let deleting = Machine(name: "molten-ravioli", kind: "build", online: true, cloud: CloudBox(
+        id: "sb-3", provider: "daytona", state: "running", phase: "ready", pending: "deleting", pendingSince: Int64(now - 20),
+        vcpu: 2, memoryGib: 4, diskGib: 20, repos: ["web"], pricePerHour: 0.17, stoppedPerHour: 0.00162, costSoFar: 0.4,
+        autoStopMinutes: 60, createdAt: Int64(now - 3600), startedAt: Int64(now - 3600)))
+
+    /// Daytona, not set up yet.
+    static let providersEmpty = [Provider(name: "daytona", title: "Daytona", configured: false, ok: false,
+                                          pricePerVcpu: 0.0504, pricePerGibMem: 0.0162, pricePerGibDisk: 0.000108, freeDiskGib: 5,
+                                          keyUrl: "https://app.daytona.io/dashboard/keys")]
+
+    /// Daytona, connected.
+    static let providersConnected = [Provider(name: "daytona", title: "Daytona", configured: true, source: "file", ok: true,
+                                              account: "Sample Org / default", maxVcpu: 16, maxMemoryGib: 32,
+                                              pricePerVcpu: 0.0504, pricePerGibMem: 0.0162, pricePerGibDisk: 0.000108, freeDiskGib: 5,
+                                              keyUrl: "https://app.daytona.io/dashboard/keys")]
+
+    static let repoNames = [RepoName(name: "api", path: "/code/api"), RepoName(name: "web", path: "/code/web"),
+                            RepoName(name: "billing-service", path: "/code/billing-service")]
+
+    static let scan = ScanResult(needs: [
+        Need(kind: "tool", name: "node", version: "22", from: ["web/package.json"]),
+        Need(kind: "tool", name: "pnpm", version: "9.12.0", from: ["web/package.json"]),
+        Need(kind: "tool", name: "java", version: "21", from: ["api/build.gradle.kts"]),
+        Need(kind: "tool", name: "gradle", version: "9.1.0", from: ["api/gradle/wrapper/gradle-wrapper.properties"]),
+        Need(kind: "service", name: "postgres", version: "16", from: ["web/compose.yaml"]),
+    ], vcpu: 8, memoryGib: 16, why: "Gradle or Maven builds want more cores and memory")
+
+    /// The New machine wizard at a step, with the sample scan taken in.
+    static func draft(_ step: NewMachineDraft.Step) -> NewMachineDraft {
+        var d = NewMachineDraft()
+        d.provider = "daytona"
+        d.repos = ["api", "web"]
+        d.apply(scan, provider: providersConnected[0])
+        d.skipped = ["service/postgres"]
+        d.name = "crispy-rigatoni"
+        d.step = step
+        return d
+    }
 
     /// A machine's helpers: brigade and Codex set up, Antigravity's CLI
     /// missing, so neon waits.
@@ -207,14 +290,15 @@ enum SampleData {
     ]
 
     @MainActor
-    static func store(selected: String = "w-324c", prompt: Prompt? = nil, terminal: Bool = false) -> AppStore {
+    static func store(selected: String = "w-324c", prompt: Prompt? = nil, terminal: Bool = false,
+                      providers: [Provider] = providersConnected, extraMachines: [Machine] = []) -> AppStore {
         // Nothing listens there, so nothing reaches a real daemon.
         let s = AppStore(client: DaemonClient(config: DaemonConfig(
             home: FileManager.default.temporaryDirectory.appendingPathComponent("lasagna-sample"),
             addr: "127.0.0.1:9", token: "sample")))
         s.state.works = works
         for w in works {
-            let items = w.id == "w-324c" ? chat : w.id == "mini:w-92fa" ? liveChat : []
+            let items = w.id == "w-324c" ? chat : w.id == "mini:w-92fa" ? liveChat : w.id == "w-cac8" ? [routedChat] : []
             s.state.chats[w.id] = ChatThread(items: items, cursor: nil, loaded: true)
         }
         s.agentStates["w-324c"] = AgentState(model: "claude-opus-5-5", mode: PermissionMode.plan)
@@ -228,7 +312,8 @@ enum SampleData {
         s.selectedID = selected
         s.connection = .live
         s.nodes = nodes
-        s.machines = machines
+        s.machines = machines + extraMachines
+        s.providers = providers
         s.completedCount = 12
         s.showTerminal = terminal
         for w in works { s.commands[w.id] = commands }

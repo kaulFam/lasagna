@@ -15,37 +15,43 @@
         "tool": "Bash",
         "summary": "ls -la ~/Downloads | tail -5",
         "ok": true,
-        "at": "2026-10-20T13:24:16Z"
+        "at": "2026-10-20T13:24:16Z",
+        "id": "toolu_01YQM5FkZpToZu4t9YLkbxmt"
       },
       {
         "tool": "Bash",
         "summary": "unzip -o ~/Downloads/test-logs.zip -d /tmp/logs",
         "ok": true,
-        "at": "2026-10-20T13:24:20Z"
+        "at": "2026-10-20T13:24:20Z",
+        "id": "toolu_01VpkhHs44i1d3o9kLjTEJe9"
       },
       {
         "tool": "Bash",
         "summary": "ls /tmp/logs/missing",
         "ok": false,
-        "at": "2026-10-20T13:24:24Z"
+        "at": "2026-10-20T13:24:24Z",
+        "id": "toolu_011R3zK9zugcH9jJXHHwr86c"
       },
       {
         "tool": "Bash",
         "summary": "grep -c FAIL /tmp/logs/*.log",
         "ok": true,
-        "at": "2026-10-20T13:24:28Z"
+        "at": "2026-10-20T13:24:28Z",
+        "id": "toolu_01PUwzBPmDdsWgzXGGo13MRz"
       },
       {
         "tool": "Bash",
         "summary": "go test ./internal/fake/... -run TestStart -count=1",
         "ok": true,
-        "at": "2026-10-20T13:24:34Z"
+        "at": "2026-10-20T13:24:34Z",
+        "id": "toolu_01GkmCyqQo8xHtMXd6MaZBwm"
       },
       {
         "tool": "Bash",
         "summary": "git status --short",
         "ok": true,
-        "at": "2026-10-20T13:24:40Z"
+        "at": "2026-10-20T13:24:40Z",
+        "id": "toolu_01XaDQwHRwXtZwVUR5tEA7LR"
       }
     ]
   },
@@ -65,7 +71,8 @@
         "tool": "Bash",
         "summary": "gh pr view 123 --json state,title",
         "ok": true,
-        "at": "2026-10-20T13:26:59Z"
+        "at": "2026-10-20T13:26:59Z",
+        "id": "toolu_01DGRE85RusVzuQdvmhNNVbu"
       }
     ]
   },
@@ -85,7 +92,8 @@
         "tool": "Bash",
         "summary": "ls -la ~/Downloads | tail -5",
         "ok": true,
-        "at": "2026-10-20T13:27:06Z"
+        "at": "2026-10-20T13:27:06Z",
+        "id": "toolu_01Tyday6LEjXy1aunGVU26Th"
       }
     ]
   },
@@ -105,7 +113,8 @@
         "tool": "Bash",
         "summary": "unzip -o ~/Downloads/test-logs.zip -d /tmp/logs",
         "ok": true,
-        "at": "2026-10-20T13:29:50Z"
+        "at": "2026-10-20T13:29:50Z",
+        "id": "toolu_01E947j8ZvX3qYG3XmSoccxm"
       }
     ]
   },
@@ -125,7 +134,8 @@
         "tool": "Bash",
         "summary": "ls /tmp/logs/missing",
         "ok": true,
-        "at": "2026-10-20T13:29:56Z"
+        "at": "2026-10-20T13:29:56Z",
+        "id": "toolu_01P8N5PGMWMGSEeqyusq8c9B"
       }
     ]
   },
@@ -145,14 +155,16 @@
         "tool": "Bash",
         "summary": "grep -c FAIL /tmp/logs/*.log",
         "ok": true,
-        "at": "2026-10-20T13:29:59Z"
+        "at": "2026-10-20T13:29:59Z",
+        "id": "toolu_018qZaJ5Q7qvCBVgKTBesb4i"
       },
       {
         "tool": "Bash",
         "summary": "go test ./internal/fake/... -run TestStart -count=1",
         "ok": false,
         "running": true,
-        "at": "2026-10-20T13:30:06Z"
+        "at": "2026-10-20T13:30:06Z",
+        "id": "toolu_01EaARWjKJNSfFBhgCJfAWsY"
       }
     ]
   },

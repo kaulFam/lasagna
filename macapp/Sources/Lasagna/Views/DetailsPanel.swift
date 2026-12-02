@@ -130,6 +130,28 @@ struct DetailsPanel: View {
                         Text(work.isRemote ? (work.node ?? "") : "This Mac")
                     }
                 }
+                if let b = work.buildBox {
+                    section("Builds run on") {
+                        VStack(alignment: .leading, spacing: 6) {
+                            HStack(spacing: 7) {
+                                Image(systemName: "server.rack")
+                                    .font(.system(size: 11)).foregroundStyle(Palette.primary).frame(width: 12)
+                                Text(b.title)
+                            }
+                            let ports = store.buildBoxes.first { $0.cloud?.id == b.id }?.cloud?.sync?.ports ?? []
+                            ForEach(ports, id: \.remote) { p in
+                                Button {
+                                    store.open("http://localhost:\(p.local)")
+                                } label: {
+                                    Text(verbatim: "localhost:\(p.local)")
+                                        .font(.system(size: 12, design: .monospaced)).foregroundStyle(Palette.primary)
+                                }
+                                .buttonStyle(.plain)
+                                .help("Port \(String(p.remote)) on the box")
+                            }
+                        }
+                    }
+                }
                 if let e = work.error, !e.isEmpty {
                     Text(e).font(.system(size: 12)).foregroundStyle(Palette.danger).textSelection(.enabled)
                 }

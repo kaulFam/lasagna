@@ -93,7 +93,7 @@ struct LasagnaCommands: Commands {
             Button("Find") { NotificationCenter.default.post(name: .focusSearch, object: nil) }
                 .keyboardShortcut("k")
             Button("History") { store.sheet = .history }
-            Button("Machines") { store.sheet = .machines }
+            Button("Machines") { store.showMachines() }
                 .keyboardShortcut("m", modifiers: [.command, .shift])
         }
         CommandGroup(after: .sidebar) {
@@ -110,6 +110,7 @@ extension Notification.Name {
 struct RootView: View {
     @Environment(AppStore.self) private var store
     @Environment(\.openWindow) private var openWindow
+    @Environment(\.openSettings) private var openSettings
 
     var body: some View {
         @Bindable var store = store
@@ -118,7 +119,10 @@ struct RootView: View {
         }
         .background(Palette.canvas)
         .ignoresSafeArea(.container, edges: .top)
-        .onAppear { store.openMainWindow = { openWindow(id: "main") } }
+        .onAppear {
+            store.openMainWindow = { openWindow(id: "main") }
+            store.openSettingsWindow = { openSettings() }
+        }
         .sheet(item: $store.sheet) { kind in
             switch kind {
             case .newWork: NewWorkSheet()
@@ -127,7 +131,6 @@ struct RootView: View {
             case .addLink(let id): AddLinkSheet(workID: id)
             case .diff(let id): DiffSheet(workID: id)
             case .ship(let id): ShipSheet(workID: id)
-            case .machines: MachinesSheet()
             }
         }
     }

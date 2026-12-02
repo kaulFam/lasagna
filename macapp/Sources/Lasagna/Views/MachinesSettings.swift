@@ -1,0 +1,327 @@
+import AppKit
+import SwiftUI
+
+/// Settings > Machines: every machine Lasagna can run works or builds on,
+/// and the cloud providers, as a sidebar with the chosen one's details
+/// beside it (like Settings > Models). This Mac comes first, then joined
+/// machines, then cloud machines; "+ New machine…" opens the wizard.
+struct MachinesSettings: View {
+    @Environment(AppStore.self) private var store
+    /// Off in previews and snapshots, which show the store as it is.
+    var live = true
+    /// The row to show in previews; the app remembers the person's own.
+    var previewSelection: String?
+    @AppStorage(MachinesSelection.key) private var stored = MachinesSelection.thisMac
+    @State private var wizard = false
+    @State private var invite: NodeInvite?
+    @State private var removing: Node?
+    @State private var error: String?
+
+    var body: some View {
+        let rows = MachinesSelection.rows(store.machines)
+        let chosen = MachinesSelection.resolve(previewSelection ?? stored, rows: rows, providers: store.providers)
+        HStack(spacing: 0) {
+            ScrollView {
+                VStack(alignment: .leading, spacing: 2) {
+                    SidebarHeading(text: "Lasagna machines")
+                    ForEach(rows.filter { !$0.build }) { r in
+                        MachineSidebarRow(row: r, selected: r.id == chosen) { stored = r.id }
+                    }
+                    SidebarHeading(text: "Build boxes").padding(.top, 10)
+                    ForEach(rows.filter(\.build)) { r in
+                        MachineSidebarRow(row: r, selected: r.id == chosen) { stored = r.id }
+                    }
+                    NewMachineRow { wizard = true }
+                    SidebarHeading(text: "Providers").padding(.top, 10)
+                    ForEach(store.providers) { p in
+                        ProviderSidebarRow(title: p.title, dot: MachinesSelection.dot(p),
+                                           count: p.configured ? (p.ok ? "set up" : "key refused") : "not set up",
+                                           selected: chosen == MachinesSelection.provider(p.name)) {
+                            stored = MachinesSelection.provider(p.name)
+                        }
+                    }
+                }
+                .padding(10)
+            }
+            .frame(width: 270)
+            .background(Color(nsColor: .underPageBackgroundColor).opacity(0.5))
+            Divider()
+            ScrollView {
+                detail(chosen)
+                    .padding(20)
+                    .frame(maxWidth: .infinity, alignment: .leading)
+            }
+        }
+        .background(Color(nsColor: .windowBackgroundColor))
+        .task {
+            guard live else { return }
+            await store.refreshProviders()
+            while !Task.isCancelled {
+                await store.refreshMachines()
+                await store.refreshSide()
+                try? await Task.sleep(for: .seconds(4))
+            }
+        }
+        .sheet(isPresented: $wizard) {
+            NewMachineWizard(live: live) { box in
+                wizard = false
+                if let box { stored = MachinesSelection.cloud(box.id) }
+            }
+            .environment(store)
+            .padding(22)
+            .frame(width: 640, height: 620)
+            .background(Palette.card)
+        }
+        .confirmationDialog("Remove \(removing?.name ?? "")?",
+                            isPresented: Binding(get: { removing != nil }, set: { if !$0 { removing = nil } })) {
+            Button("Remove", role: .destructive) { remove() }
+        } message: {
+            Text("Its works leave this Mac's list, and it can no longer connect until it joins again.")
+        }
+    }
+
+    @ViewBuilder private func detail(_ chosen: String) -> some View {
+        if let name = MachinesSelection.providerName(chosen), let p = store.providers.first(where: { $0.name == name }) {
+            VStack(alignment: .leading, spacing: 12) {
+                Text("Build boxes run your builds: commands only, no Claude or Lasagna on them. Lasagna makes them at \(p.title) with your own account.")
+                    .font(.system(size: 13)).foregroundStyle(Palette.muted)
+                    .fixedSize(horizontal: false, vertical: true)
+                ProviderSetupPanel(provider: p)
+            }
+        } else if let m = MachinesSelection.machine(chosen, in: store.machines) {
+            VStack(alignment: .leading, spacing: 14) {
+                if let box = m.cloud {
+                    CloudMachineCard(machine: m, box: box)
+                } else {
+                    MachineCard(machine: m, mainVersion: store.machines.first(where: \.isThis)?.version)
+                    if m.isThis {
+                        inviteSection
+                    } else {
+                        joinedSection(m)
+                    }
+                }
+                Text("Room is an estimate from free memory, CPU load and disk.")
+                    .font(.system(size: 11)).foregroundStyle(Palette.faint)
+                if let error {
+                    Text(error).font(.system(size: 12)).foregroundStyle(Palette.danger).textSelection(.enabled)
+                }
+            }
+        } else {
+            EmptyNote(symbol: "desktopcomputer", title: "Reading the machines…",
+                      detail: "An older daemon can't say; update it with lasagna update.")
+                .frame(maxWidth: .infinity)
+        }
+    }
+
+    /// For this Mac: how to join another machine to it.
+    private var inviteSection: some View {
+        VStack(alignment: .leading, spacing: 8) {
+            Text("Invite a machine").font(.system(size: 13, weight: .semibold)).foregroundStyle(Palette.text)
+            Text("Install Lasagna on another Mac and run setup there, then run the command this gives you on it. It works once, for 10 minutes.")
+                .font(.system(size: 12)).foregroundStyle(Palette.muted)
+                .fixedSize(horizontal: false, vertical: true)
+            if let invite {
+                HStack(spacing: 8) {
+                    Text(invite.command).font(Theme.mono).textSelection(.enabled).lineLimit(2)
+                    Spacer()
+                    Button("Copy") {
+                        NSPasteboard.general.clearContents()
+                        NSPasteboard.general.setString(invite.command, forType: .string)
+                    }
+                    .buttonStyle(LasagnaButton())
+                }
+                if let w = invite.warning, !w.isEmpty {
+                    Text(w).font(.system(size: 12)).foregroundStyle(Palette.warning)
+                }
+            } else {
+                Button("Invite a machine") { makeInvite() }
+                    .buttonStyle(LasagnaButton())
+                    .disabled(!live)
+            }
+        }
+        .padding(14)
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .surface(Palette.canvas, radius: 12)
+    }
+
+    /// For a joined machine: its login warnings, and Remove.
+    @ViewBuilder private func joinedSection(_ m: Machine) -> some View {
+        let node = store.nodes.first { $0.name == m.name }
+        VStack(alignment: .leading, spacing: 8) {
+            if let logins = node?.logins, !logins.isEmpty {
+                Label(logins.joined(separator: ", "), systemImage: "exclamationmark.triangle.fill")
+                    .font(.system(size: 12)).foregroundStyle(Palette.warning)
+                Text("Its agents use its own logins. Type /login in one of its works, or sign in on that Mac.")
+                    .font(.system(size: 12)).foregroundStyle(Palette.muted)
+            }
+            if let w = node?.warning, !w.isEmpty {
+                Text(w).font(.system(size: 12)).foregroundStyle(Palette.warning)
+            }
+            if let node {
+                Button("Remove…") { removing = node }
+                    .buttonStyle(LasagnaButton(kind: .danger))
+            }
+        }
+    }
+
+    private func makeInvite() {
+        Task {
+            do { invite = try await store.client.invite() } catch { self.error = error.localizedDescription }
+        }
+    }
+
+    private func remove() {
+        guard let n = removing else { return }
+        Task {
+            do {
+                try await store.client.removeNode(n.id)
+                stored = MachinesSelection.thisMac
+                await store.refreshSide()
+                await store.refreshMachines()
+            } catch {
+                self.error = error.localizedDescription
+            }
+        }
+    }
+}
+
+/// "+ New machine…" at the foot of the machine list.
+struct NewMachineRow: View {
+    let action: () -> Void
+    @State private var hovering = false
+
+    var body: some View {
+        Button(action: action) {
+            HStack(spacing: 8) {
+                Image(systemName: "plus").font(.system(size: 11, weight: .semibold)).frame(width: 7)
+                Text("New build box…")
+                Spacer()
+            }
+            .foregroundStyle(Color.accentColor)
+            .padding(.horizontal, 10)
+            .frame(height: 30)
+            .background(hovering ? Color.primary.opacity(0.05) : .clear, in: RoundedRectangle(cornerRadius: 7, style: .continuous))
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .onHover { hovering = $0 }
+        .help("Make a build box at a cloud provider: compute for builds, no Claude on it")
+    }
+}
+
+/// The Machines tab's rows and what is selected: "this" for this Mac,
+/// "node:<name>" for a joined machine, "cloud:<id>" for a cloud machine and
+/// "provider:<name>" for a provider.
+enum MachinesSelection {
+    static let key = "machinesSelection"
+    static let thisMac = "this"
+
+    static func node(_ name: String) -> String { "node:" + name }
+    static func cloud(_ id: String) -> String { "cloud:" + id }
+    static func provider(_ name: String) -> String { "provider:" + name }
+
+    static func providerName(_ id: String) -> String? {
+        id.hasPrefix("provider:") ? String(id.dropFirst("provider:".count)) : nil
+    }
+
+    struct Row: Identifiable, Hashable {
+        var id: String
+        var title: String
+        var dot: Providers.Dot
+        var hint: String?
+        /// A build box (compute only) rather than a Lasagna machine.
+        var build = false
+        /// Something is under way: the row shows a spinner.
+        var busy = false
+        var symbol = "desktopcomputer"
+    }
+
+    static func id(_ m: Machine) -> String {
+        if m.isThis { return thisMac }
+        if let box = m.cloud { return cloud(box.id) }
+        return node(m.name)
+    }
+
+    /// This Mac first, then joined machines, then cloud machines, each in
+    /// the order the daemon lists them.
+    static func rows(_ machines: [Machine]) -> [Row] {
+        let order: (Machine) -> Int = { $0.isThis ? 0 : $0.isBuildBox ? 2 : 1 }
+        return machines.enumerated()
+            .sorted { (order($0.element), $0.offset) < (order($1.element), $1.offset) }
+            .map { _, m in
+                Row(id: id(m), title: m.name, dot: dot(m), hint: m.isThis ? "this Mac" : hint(m),
+                    build: m.isBuildBox, busy: m.cloud.map { BoxStatus.busy($0) != nil } ?? false,
+                    symbol: m.isBuildBox ? "server.rack" : m.isThis ? "laptopcomputer" : "desktopcomputer")
+            }
+    }
+
+    static func machine(_ id: String, in machines: [Machine]) -> Machine? {
+        machines.first { Self.id($0) == id }
+    }
+
+    /// The selection to show: the remembered one while it still exists,
+    /// else this Mac.
+    static func resolve(_ stored: String, rows: [Row], providers: [Provider]) -> String {
+        if rows.contains(where: { $0.id == stored }) { return stored }
+        if let p = providerName(stored), providers.contains(where: { $0.name == p }) { return stored }
+        return rows.first?.id ?? thisMac
+    }
+
+    static func dot(_ m: Machine) -> Providers.Dot {
+        if let box = m.cloud { return BoxStatus.dot(box) }
+        if !m.online { return .unknown }
+        if let st = m.stats, st.room <= 0 { return .warn }
+        return .ok
+    }
+
+    static func dot(_ p: Provider) -> Providers.Dot {
+        p.configured ? (p.ok ? .ok : .warn) : .unknown
+    }
+
+    /// The small hint beside a row: room for a Mac, price or state for a
+    /// cloud machine.
+    static func hint(_ m: Machine) -> String? {
+        if let box = m.cloud {
+            if BoxStatus.busy(box) != nil { return BoxStatus.short(box).lowercased() }
+            return box.state == "running" && box.phase == "ready" ? CloudFormat.hourly(box.pricePerHour) : BoxStatus.settled(box).lowercased()
+        }
+        if !m.online { return "offline" }
+        if let st = m.stats { return "room for \(st.room)" }
+        return nil
+    }
+}
+
+/// A machine in the sidebar: its kind's icon, name, and a hint, with a
+/// spinner instead of the status dot while something is under way.
+struct MachineSidebarRow: View {
+    let row: MachinesSelection.Row
+    var selected = false
+    var choose: () -> Void = {}
+    @State private var hovering = false
+
+    var body: some View {
+        Button(action: choose) {
+            HStack(spacing: 8) {
+                ZStack {
+                    if row.busy {
+                        ProgressView().controlSize(.mini)
+                    } else {
+                        Circle().fill(row.dot.color).frame(width: 7, height: 7)
+                    }
+                }
+                .frame(width: 12)
+                Image(systemName: row.symbol).font(.system(size: 11)).foregroundStyle(.secondary).frame(width: 14)
+                Text(row.title).lineLimit(1).foregroundStyle(Color.primary)
+                Spacer(minLength: 4)
+                if let hint = row.hint { Text(hint).font(Theme.meta).foregroundStyle(.secondary).lineLimit(1) }
+            }
+            .padding(.horizontal, 10)
+            .frame(height: 30)
+            .background(selected ? Color.accentColor.opacity(0.18) : hovering ? Color.primary.opacity(0.05) : .clear,
+                        in: RoundedRectangle(cornerRadius: 7, style: .continuous))
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .onHover { hovering = $0 }
+    }
+}

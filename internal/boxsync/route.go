@@ -1,0 +1,252 @@
+// Package boxsync runs a work's heavy commands on a build box: it decides
+// which Bash commands go there, keeps the work's worktrees in sync with the
+// box through Lasagna's own Mutagen daemon, and writes the ssh setup Mutagen
+// and `lasagna box exec` use to reach it. No model runs on a box: Claude
+// stays on the Mac, and only commands travel.
+package boxsync
+
+import (
+	"path/filepath"
+	"regexp"
+	"strings"
+)
+
+// Heavy is what goes to a build box: builds, installs, tests and type
+// checks. Each entry is a program, optionally with the subcommands that
+// count (none listed: every use counts).
+var Heavy = map[string][]string{
+	"gradle":  nil,
+	"gradlew": nil,
+	"mvn":     nil,
+	"mvnw":    nil,
+	"npm":     {"install", "i", "ci", "test", "t", "run", "run-script", "build", "exec", "rebuild"},
+	"pnpm":    {"install", "i", "add", "test", "t", "run", "build", "exec", "dlx", "rebuild"},
+	"yarn":    {"", "install", "add", "test", "run", "build", "exec", "dlx"},
+	"npx":     nil,
+	"tsc":     nil,
+	"jest":    nil,
+	"vitest":  nil,
+	"pytest":  nil,
+	"go":      {"build", "test", "vet", "run", "generate"},
+	"cargo":   {"build", "test", "check", "run", "clippy", "bench"},
+	"make":    nil,
+	"mise":    {"run", "exec", "install"},
+	"tox":     nil,
+	"nox":     nil,
+	"bundle":  {"exec", "install"},
+	"rspec":   nil,
+	"rake":    nil,
+	"bazel":   nil,
+	"ctest":   nil,
+	"cmake":   nil,
+	"turbo":   nil,
+	"nx":      nil,
+	"ktlint":  nil,
+	"detekt":  nil,
+	"eslint":  nil,
+	"poetry":  {"install", "run"},
+	"uv":      {"run", "sync", "pip"},
+	"python":  {"-m"},
+	"python3": {"-m"},
+}
+
+// MacOnly runs only on this Mac: credentials, the Mac itself, or files
+// outside the work. A line that uses one stays local whole.
+var MacOnly = map[string]bool{
+	"git": true, "gh": true, "open": true, "pbcopy": true, "pbpaste": true, "osascript": true,
+	"brew": true, "aws": true, "gcloud": true, "az": true, "op": true, "security": true,
+	"xcrun": true, "xcodebuild": true, "pod": true, "simctl": true, "docker": true,
+	"ssh": true, "scp": true, "rsync": true, "curl": true, "wget": true, "lasagna": true,
+	"claude": true, "codex": true, "agy": true, "brigade": true, "acli": true, "say": true,
+}
+
+// dockerProgs need the Mac's Docker, unless the box has its own: then
+// they run there, next to the builds that use them.
+var dockerProgs = map[string]bool{"docker": true, "docker-compose": true}
+
+// LocalEnv, set on a command (`LASAGNA_LOCAL=1 npm test`), keeps it on
+// this Mac.
+const LocalEnv = "LASAGNA_LOCAL"
+
+// Decision is where a command runs, and why when that's worth saying.
+type Decision struct {
+	Remote bool
+	// Reason says why a command that looked heavy stays here.
+	Reason string
+	// Command is what to run on the box when it differs from the line
+	// given: a `zsh -lc '…'` wrapper unwrapped, without the Mac's own
+	// `eval "$(mise activate zsh)"`, since the box's shell has mise.
+	Command string
+}
+
+// wrapper matches a line that is one shell running one quoted script:
+// zsh -lc '…', bash -c "…", sh -c '…'.
+var wrapper = regexp.MustCompile(`^(?:/bin/|/usr/bin/)?(?:zsh|bash|sh)\s+(?:-[a-zA-Z]+\s+)*-?[a-zA-Z]*c[a-zA-Z]*\s+(?:'([^']*)'|"((?:[^"\\]|\\.)*)")\s*$`)
+
+// miseActivate is the Mac shell's mise setup, which the box doesn't need.
+var miseActivate = regexp.MustCompile(`eval\s+"\$\((?:[^)]*/)?mise activate \w+\)"\s*(?:;|&&)?\s*`)
+
+// unwrap returns the script inside a single `zsh -lc '…'` style wrapper,
+// with the mise setup dropped, or the line itself.
+func unwrap(line string) (string, bool) {
+	m := wrapper.FindStringSubmatch(line)
+	if m == nil {
+		return line, false
+	}
+	inner := m[1]
+	if inner == "" && m[2] != "" {
+		inner = strings.NewReplacer(`\"`, `"`, `\\`, `\`).Replace(m[2])
+	}
+	inner = strings.TrimSpace(miseActivate.ReplaceAllString(inner, ""))
+	if inner == "" {
+		return line, false
+	}
+	return inner, true
+}
+
+// separators split a shell line into its simple commands.
+var separators = regexp.MustCompile(`&&|\|\||;|\||&|\n`)
+
+// Route decides where command runs for a work whose builds go to a box.
+// cwd is the agent's directory; worktrees are the work's own worktrees,
+// the only places synced to the box; extra is more heavy programs this
+// repo names (config build_box.heavy); docker says the box runs Docker. A
+// line goes to the box when it has a heavy command and nothing that needs
+// this Mac.
+func Route(command, cwd string, worktrees, extra []string, docker bool) Decision {
+	line := strings.TrimSpace(command)
+	if line == "" {
+		return Decision{}
+	}
+	if strings.HasPrefix(line, LocalEnv+"=") {
+		return Decision{}
+	}
+	if !inside(cwd, worktrees) {
+		return Decision{}
+	}
+	if inner, ok := unwrap(line); ok {
+		d := Route(inner, cwd, worktrees, extra, docker)
+		if d.Remote && d.Command == "" {
+			d.Command = inner
+		}
+		return d
+	}
+	heavy := false
+	for _, part := range separators.Split(line, -1) {
+		words := fields(part)
+		if len(words) == 0 {
+			continue
+		}
+		prog := filepath.Base(words[0])
+		if docker && dockerProgs[prog] {
+			heavy = true
+			continue
+		}
+		if MacOnly[prog] {
+			if heavy || anyHeavy(line, extra) {
+				return Decision{Reason: "it also runs " + prog + ", which needs this Mac"}
+			}
+			return Decision{}
+		}
+		for _, w := range words[1:] {
+			if outside(w, cwd, worktrees) {
+				if heavy || anyHeavy(line, extra) {
+					return Decision{Reason: "it touches " + w + ", which is outside this work's worktrees and isn't on the box"}
+				}
+				return Decision{}
+			}
+		}
+		if isHeavy(prog, words[1:], extra) {
+			heavy = true
+		}
+	}
+	return Decision{Remote: heavy}
+}
+
+func anyHeavy(line string, extra []string) bool {
+	for _, part := range separators.Split(line, -1) {
+		words := fields(part)
+		if len(words) > 0 && isHeavy(filepath.Base(words[0]), words[1:], extra) {
+			return true
+		}
+	}
+	return false
+}
+
+func isHeavy(prog string, args []string, extra []string) bool {
+	for _, e := range extra {
+		if prog == e {
+			return true
+		}
+	}
+	subs, ok := Heavy[strings.TrimPrefix(prog, "./")]
+	if !ok {
+		return false
+	}
+	if subs == nil {
+		return true
+	}
+	first := ""
+	for _, a := range args {
+		if !strings.HasPrefix(a, "-") || a == "-m" {
+			first = a
+			break
+		}
+	}
+	for _, s := range subs {
+		if s == first {
+			return true
+		}
+	}
+	return false
+}
+
+// fields splits a simple command into words, dropping leading VAR=value
+// assignments and a leading cd's target (cd moves within the line, and
+// the box has the same layout). Quotes are kept as typed: Route only reads
+// program names and path-looking words.
+func fields(part string) []string {
+	ws := strings.Fields(part)
+	for len(ws) > 0 && strings.Contains(ws[0], "=") && !strings.HasPrefix(ws[0], "-") && !strings.HasPrefix(ws[0], "/") {
+		ws = ws[1:]
+	}
+	if len(ws) > 0 && (ws[0] == "cd" || ws[0] == "pushd") {
+		return nil
+	}
+	if len(ws) > 0 && (ws[0] == "time" || ws[0] == "env" || ws[0] == "nice") {
+		ws = ws[1:]
+	}
+	return ws
+}
+
+// inside reports whether dir is in one of the worktrees.
+func inside(dir string, worktrees []string) bool {
+	dir = filepath.Clean(dir)
+	for _, w := range worktrees {
+		w = filepath.Clean(w)
+		if dir == w || strings.HasPrefix(dir, w+string(filepath.Separator)) {
+			return true
+		}
+	}
+	return false
+}
+
+// outside reports whether word is a path that leaves the work's worktrees:
+// an absolute or home path not inside one, or a redirect target such as
+// >/tmp/x.log.
+func outside(word, cwd string, worktrees []string) bool {
+	w := strings.Trim(word, `"'`)
+	w = strings.TrimLeft(w, "<>&012")
+	switch {
+	case strings.HasPrefix(w, "~/"), w == "~":
+		return true
+	case strings.HasPrefix(w, "/"):
+		if w == "/dev/null" || strings.HasPrefix(w, "/dev/") {
+			return false
+		}
+		return !inside(w, worktrees)
+	case strings.HasPrefix(w, "../"):
+		return !inside(filepath.Join(cwd, w), worktrees)
+	}
+	return false
+}

@@ -70,6 +70,70 @@ type Work struct {
 	Offline bool `json:"offline,omitempty"`
 	// Pinned keeps the work at the top of the rail and the app's sidebar.
 	Pinned bool `json:"pinned,omitempty"`
+	// BuildBox is the build box the work's heavy commands run on; nil runs
+	// them on this Mac.
+	BuildBox *BuildBox `json:"build_box,omitempty"`
+}
+
+// BuildBox is where a work's heavy commands run: a cloud machine at a
+// provider. Fallback says what happens when it can't be woken: "" fails
+// the command with the reason, "local" runs it on this Mac.
+type BuildBox struct {
+	Provider string `json:"provider"`
+	ID       string `json:"id"`
+	Name     string `json:"name,omitempty"`
+	Fallback string `json:"fallback,omitempty"`
+	// Docker says the box was set up with Docker (set by the daemon from
+	// the box's needs), so docker commands run there too.
+	Docker bool `json:"docker,omitempty"`
+}
+
+// FallbackLocal runs a command on this Mac when its box can't wake.
+const FallbackLocal = "local"
+
+// BoxPrepare is what `lasagna box exec` needs to run a command on a work's
+// box, from POST /works/{id}/box/prepare: the box (woken and synced), its
+// ssh alias in Lasagna's config, and the remote directory for each local
+// worktree. Local says to run on this Mac instead (the box couldn't wake
+// and the work falls back), with Reason.
+type BoxPrepare struct {
+	Box       BuildBox          `json:"box"`
+	SSHConfig string            `json:"ssh_config,omitempty"`
+	Alias     string            `json:"alias,omitempty"`
+	Dirs      map[string]string `json:"dirs,omitempty"`
+	Local     bool              `json:"local,omitempty"`
+	Reason    string            `json:"reason,omitempty"`
+	// Run identifies this command until POST /works/{id}/box/done.
+	Run string `json:"run,omitempty"`
+}
+
+// BoxDone is the body of POST /works/{id}/box/done.
+type BoxDone struct {
+	Run string `json:"run"`
+}
+
+// BoxPort is a port a box listens on, forwarded to Local on this Mac.
+type BoxPort struct {
+	Remote int `json:"remote"`
+	Local  int `json:"local"`
+}
+
+// BoxSync is a box's sync for the works building on it.
+type BoxSync struct {
+	Works []string  `json:"works,omitempty"`
+	Ports []BoxPort `json:"ports,omitempty"`
+	// Health is each sync session's state; Busy counts commands running.
+	Health []SyncHealth `json:"health,omitempty"`
+	Busy   int          `json:"busy,omitempty"`
+}
+
+// SyncHealth is one sync session's state.
+type SyncHealth struct {
+	Name      string `json:"name"`
+	Status    string `json:"status"`
+	Conflicts int    `json:"conflicts,omitempty"`
+	Error     string `json:"error,omitempty"`
+	Paused    bool   `json:"paused,omitempty"`
 }
 
 // RemoteSep joins a node's name and its work's id into the id the main
@@ -228,6 +292,9 @@ type CreateWork struct {
 	// Helpers turns brigade's other models on or off for this work; unset
 	// takes the machine's default (GET /helpers).
 	Helpers *bool `json:"helpers,omitempty"`
+	// BuildBox sends the work's heavy commands to a build box from the
+	// start.
+	BuildBox *BuildBox `json:"build_box,omitempty"`
 }
 
 // Patch is the body of PATCH /works/{id}.
@@ -236,6 +303,10 @@ type Patch struct {
 	// Pinned, when given, pins or unpins the work. A body with only it
 	// leaves the summary as it is.
 	Pinned *bool `json:"pinned,omitempty"`
+	// BuildBox, when given, moves the work's heavy commands to that box
+	// (or, with an empty id, back to this Mac). A body with only it leaves
+	// the summary as it is.
+	BuildBox *BuildBox `json:"build_box,omitempty"`
 }
 
 // AddRepo is the body of POST /works/{id}/repos.
@@ -275,6 +346,9 @@ type Event struct {
 	// Prompt is the dialog a work's agent shows, on a "prompt" event; none
 	// means the dialog is gone.
 	Prompt *Prompt `json:"prompt,omitempty"`
+	// BoxActivity is what a work's build box is doing for it, on a "box"
+	// event.
+	BoxActivity *BoxActivity `json:"box_activity,omitempty"`
 }
 
 // Kinds of chat item.
@@ -355,6 +429,24 @@ type ChatCall struct {
 	// Helper is a run a brigade helper (another model in its own CLI) did
 	// for the agent.
 	Helper *ChatHelper `json:"helper,omitempty"`
+	// ID is the call's id in the transcript.
+	ID string `json:"id,omitempty"`
+	// Box is the build box a routed command ran on. The transcript keeps
+	// the command as Claude wrote it, not as Lasagna rewrote it, so this
+	// comes from the daemon's own record of what it routed.
+	Box string `json:"box,omitempty"`
+	// Local is why a heavy command ran on this Mac instead of the work's
+	// box (it also ran git, say), when that was the case.
+	Local string `json:"local,omitempty"`
+}
+
+// BoxActivity is what a work's build box is doing for it now, sent as a
+// "box" event: how many of its commands run there, and whether the box is
+// being woken for one.
+type BoxActivity struct {
+	Box     string `json:"box"`
+	Running int    `json:"running"`
+	Waking  bool   `json:"waking,omitempty"`
 }
 
 // ChatHelper is one brigade run: the helper it ran on (e.g. sol), the
@@ -614,6 +706,9 @@ type Guard struct {
 	Input map[string]any `json:"input,omitempty"`
 	// Cwd is the agent's working directory when it made the call.
 	Cwd string `json:"cwd,omitempty"`
+	// ToolUseID is the call's id in the transcript, so where it ran can be
+	// shown on it in the chat.
+	ToolUseID string `json:"tool_use_id,omitempty"`
 }
 
 // GuardDecision is the daemon's answer. Deny with a reason, or nothing to
@@ -621,6 +716,13 @@ type Guard struct {
 type GuardDecision struct {
 	Decision string `json:"decision,omitempty"` // "deny" or ""
 	Reason   string `json:"reason,omitempty"`
+	// UpdatedInput, when set, replaces the tool call's input before it runs
+	// (a heavy command rewritten to run on the work's build box). Claude's
+	// own permissions still decide the changed call.
+	UpdatedInput map[string]any `json:"updated_input,omitempty"`
+	// Context is added to Claude's context with the tool result: where the
+	// command ran and why.
+	Context string `json:"context,omitempty"`
 }
 
 // Unsaved is work in a repo's worktree that completing would lose:
@@ -835,7 +937,11 @@ type Command struct {
 // Machine is one machine Lasagna can run works on, with how busy it is.
 // GET /machines lists this machine first, then each joined one.
 type Machine struct {
-	Name    string `json:"name"`
+	Name string `json:"name"`
+	// Kind is KindLasagna (a Mac or server running Lasagna, with Claude
+	// and agents: this one and joined ones) or KindBuild (a build box:
+	// compute only, running a work's commands).
+	Kind    string `json:"kind"`
 	Version string `json:"version,omitempty"`
 	// This is the machine answering the request.
 	This   bool `json:"this,omitempty"`
@@ -844,7 +950,15 @@ type Machine struct {
 	LastSeen int64 `json:"last_seen,omitempty"`
 	// Stats is nil for a machine that is offline or too old to say.
 	Stats *MachineStats `json:"stats,omitempty"`
+	// Cloud is set for a cloud machine: one Lasagna made at a provider.
+	Cloud *CloudBox `json:"cloud,omitempty"`
 }
+
+// Kinds of machine.
+const (
+	KindLasagna = "lasagna"
+	KindBuild   = "build"
+)
 
 // MachineStats is GET /machine: how much a machine has and uses, and how
 // many more agents it has room for.
@@ -881,4 +995,144 @@ type MachineStats struct {
 type Battery struct {
 	OnBattery bool `json:"on_battery"`
 	Percent   int  `json:"percent"`
+}
+
+// Provider is GET /providers: a cloud provider Lasagna can make machines
+// at. The key itself is never sent back, only where it comes from.
+type Provider struct {
+	Name  string `json:"name"`
+	Title string `json:"title"`
+	// Configured says a key is set; Source is "file" (saved in Settings)
+	// or "env" (DAYTONA_API_KEY and the like, which wins).
+	Configured bool   `json:"configured"`
+	Source     string `json:"source,omitempty"`
+	// OK says the provider accepted the key when last checked; Error is
+	// its answer when it didn't.
+	OK    bool   `json:"ok"`
+	Error string `json:"error,omitempty"`
+	// Account names who the key acts as, as the provider says it.
+	Account string `json:"account,omitempty"`
+	// The largest machine the account may make, when the provider says.
+	MaxVCPU      int `json:"max_vcpu,omitempty"`
+	MaxMemoryGiB int `json:"max_memory_gib,omitempty"`
+	// Prices, in US dollars an hour, for the estimate.
+	PricePerVCPU   float64 `json:"price_per_vcpu"`
+	PricePerGiBMem float64 `json:"price_per_gib_mem"`
+	// Disk is billed while a machine is stopped too: per GiB-hour past the
+	// free part. 0 when the provider's disk price is unknown.
+	PricePerGiBDisk float64 `json:"price_per_gib_disk,omitempty"`
+	FreeDiskGiB     int     `json:"free_disk_gib,omitempty"`
+	// KeyURL is where to get a key.
+	KeyURL string `json:"key_url,omitempty"`
+}
+
+// SetProviderKey is POST /providers/{name}.
+type SetProviderKey struct {
+	Key string `json:"key"`
+}
+
+// Need is one thing a cloud machine needs to build the chosen repos: a
+// tool (node, java, go, python, pnpm, gradle...) or a service (postgres,
+// redis, mysql), the version pinned if any, and the files that said so.
+type Need struct {
+	Kind    string   `json:"kind"`
+	Name    string   `json:"name"`
+	Version string   `json:"version,omitempty"`
+	From    []string `json:"from,omitempty"`
+}
+
+// WantsDocker says the needs include Docker on the box.
+func WantsDocker(needs []Need) bool {
+	for _, n := range needs {
+		if n.Kind == "docker" {
+			return true
+		}
+	}
+	return false
+}
+
+// ScanResult is GET /machines/scan: what the repos need, and the machine
+// size the scan suggests and why.
+type ScanResult struct {
+	Needs     []Need `json:"needs"`
+	VCPU      int    `json:"vcpu"`
+	MemoryGiB int    `json:"memory_gib"`
+	Why       string `json:"why"`
+}
+
+// NewMachine is POST /machines/new: a cloud machine to make.
+type NewMachine struct {
+	Provider        string   `json:"provider"`
+	Name            string   `json:"name"`
+	Repos           []string `json:"repos"`
+	Needs           []Need   `json:"needs"`
+	VCPU            int      `json:"vcpu"`
+	MemoryGiB       int      `json:"memory_gib"`
+	AutoStopMinutes int      `json:"auto_stop_minutes"`
+}
+
+// Cloud machine states, as Lasagna reports them.
+const (
+	CloudStarting = "starting"
+	CloudRunning  = "running"
+	CloudStopping = "stopping"
+	CloudStopped  = "stopped"
+	CloudFailed   = "failed"
+	CloudDeleting = "deleting"
+)
+
+// Phases of a new cloud machine coming up.
+const (
+	PhaseCreating   = "creating"
+	PhaseInstalling = "installing tools"
+	PhaseReady      = "ready"
+	PhaseFailed     = "failed"
+	// PhaseUnconfirmed is a running box whose install Lasagna can't vouch
+	// for (made by an older daemon, or not by this one): Re-run setup.
+	PhaseUnconfirmed = "setup not confirmed"
+)
+
+// Actions under way on a cloud machine.
+const (
+	PendingStarting = "starting"
+	PendingStopping = "stopping"
+	PendingDeleting = "deleting"
+)
+
+// CloudBox is a cloud machine: where it is, how big, what it costs, and how
+// far it is with coming up.
+type CloudBox struct {
+	ID       string `json:"id"`
+	Provider string `json:"provider"`
+	State    string `json:"state"`
+	Phase    string `json:"phase,omitempty"`
+	// SetupStep is the install's current step while installing ("3/6
+	// installing java 21"), and Versions what it found once ready.
+	SetupStep string `json:"setup_step,omitempty"`
+	Versions  string `json:"versions,omitempty"`
+	// Pending is an action under way (starting, stopping, deleting) since
+	// PendingSince; ActionError the last action's failure.
+	Pending      string   `json:"pending,omitempty"`
+	PendingSince int64    `json:"pending_since,omitempty"`
+	ActionError  string   `json:"action_error,omitempty"`
+	VCPU         int      `json:"vcpu"`
+	MemoryGiB    int      `json:"memory_gib"`
+	DiskGiB      int      `json:"disk_gib"`
+	Repos        []string `json:"repos,omitempty"`
+	// PricePerHour is the estimate while it runs and StoppedPerHour while
+	// it's stopped (its disk). CostSoFar is its disk since it was made plus
+	// the current run's CPU and memory.
+	PricePerHour    float64 `json:"price_per_hour"`
+	StoppedPerHour  float64 `json:"stopped_per_hour"`
+	CostSoFar       float64 `json:"cost_so_far"`
+	AutoStopMinutes int     `json:"auto_stop_minutes,omitempty"`
+	CreatedAt       int64   `json:"created_at,omitempty"`
+	StartedAt       int64   `json:"started_at,omitempty"`
+	Error           string  `json:"error,omitempty"`
+	// LogTail is the end of the first-boot install's output, when it
+	// failed.
+	LogTail string `json:"log_tail,omitempty"`
+	// Sync is the works building on it, their sync's health and the ports
+	// forwarded from it.
+	Sync *BoxSync `json:"sync,omitempty"`
 }

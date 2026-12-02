@@ -37,6 +37,8 @@ struct StoreState: Equatable {
     var works: [Work] = []
     var chats: [String: ChatThread] = [:]
     var prompts: [String: Prompt] = [:]
+    /// What each work's build box is doing for it now.
+    var boxes: [String: BoxActivity] = [:]
 
     mutating func apply(_ ev: Event) {
         switch ev.type {
@@ -56,6 +58,7 @@ struct StoreState: Equatable {
             works.removeAll { $0.id == id }
             chats[id] = nil
             prompts[id] = nil
+            boxes[id] = nil
         case "status":
             guard let id = ev.id, let i = works.firstIndex(where: { $0.id == id }) else { return }
             works[i].status = ev.status ?? works[i].status
@@ -65,6 +68,9 @@ struct StoreState: Equatable {
             guard let id = ev.id, var t = chats[id], t.loaded else { return }
             t.merge(ev.items ?? [])
             chats[id] = t
+        case "box":
+            guard let id = ev.id else { return }
+            boxes[id] = (ev.boxActivity?.isBusy ?? false) ? ev.boxActivity : nil
         case "prompt":
             guard let id = ev.id else { return }
             if let p = ev.prompt, !p.isEmpty {
@@ -157,7 +163,6 @@ enum SheetKind: Identifiable, Equatable {
     case addLink(String)
     case diff(String)
     case ship(String)
-    case machines
 
     var id: String {
         switch self {
@@ -167,7 +172,6 @@ enum SheetKind: Identifiable, Equatable {
         case .addLink(let id): return "link-" + id
         case .diff(let id): return "diff-" + id
         case .ship(let id): return "ship-" + id
-        case .machines: return "machines"
         }
     }
 }
@@ -185,6 +189,8 @@ final class AppStore {
     /// This machine and the joined ones, with how much room each has.
     /// Empty until loaded, or from a daemon too old to say.
     var machines: [Machine] = []
+    /// Cloud providers and whether each is set up (Settings > Providers).
+    var providers: [Provider] = []
     var completedCount = 0
     var search = ""
     var showTerminal = false
@@ -223,6 +229,21 @@ final class AppStore {
     @ObservationIgnored private var launched = false
     /// Opens the main window again after it was closed; set by the window.
     @ObservationIgnored var openMainWindow: (() -> Void)?
+    /// Opens the Settings window; set by the main window.
+    @ObservationIgnored var openSettingsWindow: (() -> Void)?
+
+    /// Settings, on the Machines tab, with this Mac chosen (⇧⌘M, the
+    /// sidebar's machine count, the menu).
+    func showMachines() {
+        UserDefaults.standard.set(SettingsTab.machines, forKey: SettingsTab.key)
+        UserDefaults.standard.set(MachinesSelection.thisMac, forKey: MachinesSelection.key)
+        if let open = openSettingsWindow {
+            open()
+        } else {
+            NSApp.sendAction(Selector(("showSettingsWindow:")), to: nil, from: nil)
+        }
+        NSApp.activate(ignoringOtherApps: true)
+    }
 
     /// Works waiting on the user, for the menu bar and the dock.
     var waiting: [Work] { works.filter { $0.waitsOnUser && !$0.isOffline } }
@@ -304,7 +325,7 @@ final class AppStore {
             if let id = selectedID {
                 // Missed while away: load the chat again.
                 state.chats[id]?.loaded = false
-                Task { await loadChat(id) }
+                Task { await loadChat(id); await loadPrompt(id) }
             }
         case .down:
             Task {
@@ -371,6 +392,11 @@ final class AppStore {
 
     /// Reloads the machines and their room. An older daemon has no
     /// /machines; the list then stays empty.
+    /// Reloads the cloud providers. An older daemon has none.
+    func refreshProviders() async {
+        if let p = try? await client.providers() { providers = p }
+    }
+
     func refreshMachines() async {
         if let m = try? await client.machines() { machines = m }
     }
@@ -646,6 +672,18 @@ final class AppStore {
         }
     }
 
+    /// The cloud build boxes a work can build on.
+    var buildBoxes: [Machine] { machines.filter { $0.cloud != nil } }
+
+    /// Where the work's heavy commands run: a box, or this Mac with nil.
+    func setBuildBox(_ id: String, _ m: Machine?) {
+        let box = m?.cloud.map { BuildBox(provider: $0.provider, id: $0.id, name: m?.name) } ?? .thisMac
+        run {
+            let w = try await self.client.setBuildBox(id, box)
+            self.state.apply(Event(type: "updated", work: w))
+        }
+    }
+
     func pin(_ id: String, _ pinned: Bool) {
         run {
             let w = try await self.client.setPinned(id, pinned)
@@ -677,9 +715,9 @@ final class AppStore {
     }
 
     func create(summary: String, jiraSpace: String, node: String?, images: [(String, Data)],
-                helpers: Bool? = nil) async throws {
+                helpers: Bool? = nil, buildBox: BuildBox? = nil) async throws {
         let req = CreateWork(summary: summary, jiraSpace: jiraSpace.isEmpty ? nil : jiraSpace,
-                             hold: images.isEmpty ? nil : true, node: node, helpers: helpers)
+                             hold: images.isEmpty ? nil : true, node: node, helpers: helpers, buildBox: buildBox)
         var w = try await client.create(req)
         if !images.isEmpty {
             for (name, data) in images { _ = try await client.attach(w.id, name: name, data: data) }

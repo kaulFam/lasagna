@@ -1,53 +1,5 @@
 import SwiftUI
 
-/// Every machine Lasagna can run works on, this Mac first, with how busy
-/// it is and how many more agents it has room for. Refreshes while open.
-struct MachinesSheet: View {
-    @Environment(AppStore.self) private var store
-    @Environment(\.dismiss) private var dismiss
-    /// Off in previews and snapshots, which show the store as it is.
-    var live = true
-
-    var body: some View {
-        VStack(alignment: .leading, spacing: 14) {
-            HStack {
-                Text("Machines").font(.system(size: 17, weight: .semibold)).foregroundStyle(Palette.text)
-                Text("\(store.machines.count)").font(.system(size: 14)).foregroundStyle(Palette.faint)
-                Spacer()
-                Button("Done") { dismiss() }
-                    .buttonStyle(LasagnaButton())
-                    .keyboardShortcut(.cancelAction)
-            }
-            if store.machines.isEmpty {
-                EmptyNote(symbol: "desktopcomputer", title: "Reading the machines…",
-                          detail: "An older daemon can't say; update it with lasagna update.")
-                    .frame(maxWidth: .infinity, maxHeight: .infinity)
-            } else {
-                ScrollView {
-                    VStack(spacing: 10) {
-                        ForEach(store.machines) { m in
-                            MachineCard(machine: m, mainVersion: store.machines.first(where: \.isThis)?.version)
-                        }
-                    }
-                }
-            }
-            Text("Room is an estimate from free memory, CPU load and disk. Join another Mac with lasagna node invite.")
-                .font(.system(size: 11))
-                .foregroundStyle(Palette.faint)
-        }
-        .padding(22)
-        .frame(width: 560, height: 560)
-        .background(Palette.card)
-        .task {
-            guard live else { return }
-            while !Task.isCancelled {
-                await store.refreshMachines()
-                try? await Task.sleep(for: .seconds(4))
-            }
-        }
-    }
-}
-
 struct MachineCard: View {
     let machine: Machine
     var mainVersion: String?

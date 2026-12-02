@@ -506,3 +506,93 @@ func (c *Client) JoinMain(req api.JoinMain) (api.RemoteStatus, error) {
 
 // LeaveMain disconnects this machine from its main and forgets it.
 func (c *Client) LeaveMain() error { return c.do("DELETE", "/remote", nil, nil) }
+
+// Providers is GET /providers.
+func (c *Client) Providers() ([]api.Provider, error) {
+	var out []api.Provider
+	err := c.do(http.MethodGet, "/providers", nil, &out)
+	return out, err
+}
+
+// SetProviderKey is POST /providers/{name}: the daemon checks the key and
+// saves it when it works.
+func (c *Client) SetProviderKey(name, key string) (api.Provider, error) {
+	var out api.Provider
+	err := c.do(http.MethodPost, "/providers/"+url.PathEscape(name), api.SetProviderKey{Key: key}, &out)
+	return out, err
+}
+
+// RemoveProviderKey is DELETE /providers/{name}.
+func (c *Client) RemoveProviderKey(name string) (api.Provider, error) {
+	var out api.Provider
+	err := c.do(http.MethodDelete, "/providers/"+url.PathEscape(name), nil, &out)
+	return out, err
+}
+
+// ScanRepos is GET /machines/scan.
+func (c *Client) ScanRepos(repos []string) (api.ScanResult, error) {
+	var out api.ScanResult
+	err := c.do(http.MethodGet, "/machines/scan?repos="+url.QueryEscape(strings.Join(repos, ",")), nil, &out)
+	return out, err
+}
+
+// NewMachine is POST /machines/new.
+func (c *Client) NewMachine(req api.NewMachine) (api.CloudBox, error) {
+	var out api.CloudBox
+	err := c.do(http.MethodPost, "/machines/new", req, &out)
+	return out, err
+}
+
+// CloudMachine starts, stops or deletes a cloud machine: action is start,
+// stop or delete.
+func (c *Client) CloudMachine(provider, id, action string) error {
+	path := "/machines/cloud/" + url.PathEscape(provider) + "/" + url.PathEscape(id)
+	if action == "delete" {
+		return c.do(http.MethodDelete, path, nil, nil)
+	}
+	return c.do(http.MethodPost, path+"/"+action, nil, nil)
+}
+
+// Machines is GET /machines: this machine, joined ones and cloud ones.
+func (c *Client) Machines() ([]api.Machine, error) {
+	var out []api.Machine
+	err := c.do(http.MethodGet, "/machines", nil, &out)
+	return out, err
+}
+
+// SetBuildBox sends a work's heavy commands to a build box, or (nil) back
+// to this Mac.
+func (c *Client) SetBuildBox(id string, b *api.BuildBox) (api.Work, error) {
+	if b == nil {
+		b = &api.BuildBox{}
+	}
+	var w api.Work
+	return w, c.do("PATCH", "/works/"+url.PathEscape(id), api.Patch{BuildBox: b}, &w)
+}
+
+// PrepareBox gets a work's build box ready for a command. Without wait, a
+// box that has to be woken first answers at once with waking set (the
+// daemon starts it meanwhile), so the caller can say so before it waits.
+func (c *Client) PrepareBox(id string, wait bool) (p api.BoxPrepare, waking bool, err error) {
+	path := "/works/" + url.PathEscape(id) + "/box/prepare"
+	if wait {
+		path += "?wait=1"
+	}
+	err = c.do("POST", path, nil, &p)
+	return p, err == nil && !wait && !p.Local && p.Alias == "", err
+}
+
+// BoxProgress is what a work's next box command is waiting for (the sync's
+// progress), or "".
+func (c *Client) BoxProgress(id string) (string, error) {
+	var out struct {
+		Note string `json:"note"`
+	}
+	err := c.do("GET", "/works/"+url.PathEscape(id)+"/box/progress", nil, &out)
+	return out.Note, err
+}
+
+// DoneBox ends a command's run on a work's box.
+func (c *Client) DoneBox(id, run string) error {
+	return c.do("POST", "/works/"+url.PathEscape(id)+"/box/done", api.BoxDone{Run: run}, nil)
+}

@@ -30,6 +30,9 @@ type machineCache struct {
 	list     []api.Machine
 	listAt   time.Time
 	building sync.Mutex
+	// gen counts forgetMachines calls: a list built while one happened is
+	// out of date, so it isn't kept.
+	gen int
 }
 
 var machineCaches sync.Map // *Server -> *machineCache
@@ -92,15 +95,16 @@ func (s *Server) Machines(ctx context.Context) []api.Machine {
 		c.mu.Unlock()
 		return list
 	}
+	gen := c.gen
 	c.mu.Unlock()
 
 	this := s.Machine()
-	list := []api.Machine{{Name: this.Name, Version: s.Version, This: true, Online: true, Stats: &this}}
+	list := []api.Machine{{Name: this.Name, Kind: api.KindLasagna, Version: s.Version, This: true, Online: true, Stats: &this}}
 	nodes, _ := s.Nodes()
 	out := make([]api.Machine, len(nodes))
 	var wg sync.WaitGroup
 	for i, n := range nodes {
-		out[i] = api.Machine{Name: n.Name, Version: n.Version, Online: n.Connected, LastSeen: n.LastSeen}
+		out[i] = api.Machine{Name: n.Name, Kind: api.KindLasagna, Version: n.Version, Online: n.Connected, LastSeen: n.LastSeen}
 		if !n.Connected {
 			continue
 		}
@@ -122,8 +126,11 @@ func (s *Server) Machines(ctx context.Context) []api.Machine {
 	}
 	wg.Wait()
 	list = append(list, out...)
+	list = append(list, s.cloudMachines(ctx)...)
 	c.mu.Lock()
-	c.list, c.listAt = list, time.Now()
+	if c.gen == gen {
+		c.list, c.listAt = list, time.Now()
+	}
 	c.mu.Unlock()
 	return list
 }
@@ -134,6 +141,7 @@ func (s *Server) forgetMachines() {
 	c := s.machineCache()
 	c.mu.Lock()
 	c.list = nil
+	c.gen++
 	c.mu.Unlock()
 }
 

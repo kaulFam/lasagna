@@ -16,6 +16,8 @@ struct WorkView: View {
                     .padding(.bottom, 12)
             } else {
                 ChatView(work: work)
+                    .environment(\.buildBoxName, work.buildBox?.title)
+                    .environment(\.boxActivity, work.buildBox == nil ? nil : store.state.boxes[work.id])
                 VStack(spacing: 10) {
                     if let p = store.prompt(work.id) {
                         PromptCard(work: work, prompt: p)
@@ -93,6 +95,9 @@ struct WorkHeader: View {
                 .background(Palette.node.opacity(0.12), in: Capsule())
             }
             Spacer(minLength: 12)
+            if !work.isRemote && (work.buildBox != nil || !store.buildBoxes.isEmpty) {
+                BuildsChip(work: work)
+            }
             ShipButton(work: work)
             HStack(spacing: 2) {
                 IconButton(symbol: "bubble.left.and.text.bubble.right", help: "Chat", active: !store.showTerminal) {

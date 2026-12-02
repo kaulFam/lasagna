@@ -11,6 +11,7 @@ import (
 	"strings"
 
 	"github.com/vaibhavkaul/lasagna/internal/api"
+	"github.com/vaibhavkaul/lasagna/internal/boxsync"
 	"github.com/vaibhavkaul/lasagna/internal/helpers"
 	"github.com/vaibhavkaul/lasagna/internal/links"
 	"github.com/vaibhavkaul/lasagna/internal/setup"
@@ -213,7 +214,7 @@ func (s *Server) Guard(g api.Guard) (api.GuardDecision, error) {
 			return api.GuardDecision{Decision: "deny", Reason: "Opening a PR goes through Lasagna so the user can approve it first: use the lasagna pr_create tool (repo, title, body) instead of gh pr create."}, nil
 		}
 		if !gitWrite.MatchString(cmd) {
-			return api.GuardDecision{}, nil
+			return s.routeToBox(w, cfg, g, cmd), nil
 		}
 		dir := g.Cwd
 		if m := gitDashC.FindStringSubmatch(cmd); m != nil {
@@ -332,4 +333,50 @@ func isJiraCreate(tool string, input map[string]any) bool {
 		op = strings.ToLower(name)
 	}
 	return strings.Contains(op, "create") && strings.Contains(op, "issue")
+}
+
+// routeToBox sends a heavy command of a work that builds on a box there:
+// it's rewritten to `lasagna box exec --work <id> -- '<command>'`, the rest
+// of the call (description, background, timeout) kept as it was. A heavy
+// line that also needs this Mac stays here, and Claude is told why, so it's
+// never a silent surprise.
+func (s *Server) routeToBox(w api.Work, cfg setup.Config, g api.Guard, cmd string) api.GuardDecision {
+	if w.BuildBox == nil || cmd == "" {
+		return api.GuardDecision{}
+	}
+	var worktrees, extra []string
+	for _, r := range w.Repos {
+		if r.Worktree != "" {
+			worktrees = append(worktrees, r.Worktree)
+		}
+		for _, cr := range cfg.Repos {
+			if cr.Name == r.Name {
+				extra = append(extra, cr.BuildBox.Heavy...)
+			}
+		}
+	}
+	d := boxsync.Route(cmd, g.Cwd, worktrees, extra, w.BuildBox.Docker)
+	name := firstNonEmpty(w.BuildBox.Name, w.BuildBox.ID)
+	if !d.Remote {
+		if d.Reason != "" {
+			s.noteRoute(w.ID, g.ToolUseID, routeNote{Local: d.Reason})
+			return api.GuardDecision{Context: fmt.Sprintf("Ran on this Mac, not on build box %s: %s. Split it so the heavy part is its own command to run it on the box.", name, d.Reason)}
+		}
+		return api.GuardDecision{}
+	}
+	in := map[string]any{}
+	for k, v := range g.Input {
+		in[k] = v
+	}
+	run := cmd
+	if d.Command != "" {
+		run = d.Command
+	}
+	in["command"] = "lasagna box exec --work " + w.ID + " -- " + shellQuote(run)
+	s.noteRoute(w.ID, g.ToolUseID, routeNote{Box: name})
+	return api.GuardDecision{UpdatedInput: in, Context: "This command ran on build box " + name + "; files it wrote are synced back."}
+}
+
+func shellQuote(s string) string {
+	return "'" + strings.ReplaceAll(s, "'", `'\''`) + "'"
 }

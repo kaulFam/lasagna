@@ -8,6 +8,7 @@ import (
 	"os/exec"
 	"path/filepath"
 	"regexp"
+	"runtime"
 	"strconv"
 	"strings"
 	"time"
@@ -141,6 +142,8 @@ func Checks(run Runner, repos []Repo) []Check {
 		_, err := run("", "gh", "auth", "status")
 		checks = append(checks, Check{Name: "gh login", OK: err == nil, Detail: "GitHub CLI is not logged in", Fix: "gh auth login", Run: []string{"gh", "auth", "login"}})
 	}
+	// Build boxes sync a work's worktrees with Mutagen.
+	checks = append(checks, MutagenCheck())
 	// Tickets go through acli when it's logged in, else through Claude's
 	// Atlassian connector; either will do.
 	via, acliInstalled := DetectJira(run)
@@ -189,4 +192,24 @@ func hasMiseConfig(dir string) bool {
 		}
 	}
 	return false
+}
+
+// MutagenCheck is whether Mutagen, which keeps a work's worktrees in sync
+// with its build box, is installed. Lasagna runs its own Mutagen daemon
+// (in ~/.lasagna/mutagen), apart from any the person uses themselves.
+func MutagenCheck() Check {
+	c := Check{Name: "mutagen", Detail: "Mutagen isn't installed, so works can't run their builds on a build box"}
+	if _, err := LookPath("mutagen"); err == nil {
+		c.OK, c.Detail = true, ""
+		return c
+	}
+	if runtime.GOOS == "darwin" {
+		c.Fix = "brew install mutagen-io/mutagen/mutagen"
+		if _, err := LookPath("brew"); err == nil {
+			c.Run = []string{"brew", "install", "mutagen-io/mutagen/mutagen"}
+		}
+		return c
+	}
+	c.Fix = "install Mutagen: https://mutagen.io/documentation/introduction/installation"
+	return c
 }

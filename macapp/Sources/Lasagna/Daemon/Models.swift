@@ -35,6 +35,8 @@ struct Work: Codable, Identifiable, Hashable {
     var node: String?
     var offline: Bool?
     var pinned: Bool?
+    /// The build box its heavy commands run on; nil runs them on this Mac.
+    var buildBox: BuildBox?
 
     var isPinned: Bool { pinned ?? false }
     var isRemote: Bool { node != nil && node != "" }
@@ -148,6 +150,18 @@ struct Event: Codable {
     var detail: String?
     var items: [ChatItem]?
     var prompt: Prompt?
+    var boxActivity: BoxActivity?
+}
+
+/// What a work's build box is doing for it now: commands running there,
+/// and whether it's being woken for one ("box" events).
+struct BoxActivity: Codable, Hashable {
+    var box: String
+    var running: Int
+    var waking: Bool?
+
+    var isWaking: Bool { waking ?? false }
+    var isBusy: Bool { running > 0 || isWaking }
 }
 
 enum ChatKind {
@@ -194,8 +208,23 @@ struct ChatCall: Codable, Hashable {
     var agent: ChatAgent?
     /// A brigade run: a helper model doing a task for the agent.
     var helper: ChatHelper?
+    /// The call's id in the transcript.
+    var id: String?
+    /// The build box a routed command ran on (the daemon's record: the
+    /// transcript keeps Claude's command, not the rewritten one).
+    var box: String?
+    /// Why a heavy command ran on this Mac instead of the work's box.
+    var local: String?
 
     var isRunning: Bool { running ?? false }
+
+    /// The build box this call ran on: the daemon's mark, or a command
+    /// that still reads `lasagna box exec` (an older daemon).
+    func ranOn(_ workBox: String?) -> String? {
+        if let b = box, !b.isEmpty { return b }
+        if tool == "Bash", BoxCommand.inner(summary) != nil { return workBox ?? "build box" }
+        return nil
+    }
     var date: Date? { ChatItem.parse(at) }
 }
 
@@ -342,6 +371,46 @@ struct CreateWork: Codable {
     var node: String?
     /// Helpers on or off for this work; nil takes the machine's default.
     var helpers: Bool?
+    /// The build box its heavy commands run on; nil is this Mac.
+    var buildBox: BuildBox?
+}
+
+/// Where a work's heavy commands run: a cloud machine at a provider. An
+/// empty id, sent in a PATCH, moves them back to this Mac.
+struct BuildBox: Codable, Hashable {
+    var provider: String
+    var id: String
+    var name: String?
+    /// "local" runs a command on this Mac when the box can't wake; nil
+    /// fails it with the reason.
+    var fallback: String?
+
+    var title: String { (name ?? "").isEmpty ? id : name! }
+    static let thisMac = BuildBox(provider: "", id: "")
+}
+
+/// A build box's sync for the works building on it: their ids, the ports
+/// forwarded from it, each sync session's state, and commands running.
+struct BoxSync: Codable, Hashable {
+    var works: [String]?
+    var ports: [BoxPort]?
+    var health: [SyncHealth]?
+    var busy: Int?
+}
+
+/// A port the box listens on, forwarded to local on this Mac.
+struct BoxPort: Codable, Hashable {
+    var remote: Int
+    var local: Int
+}
+
+/// One sync session's state, as Mutagen reports it.
+struct SyncHealth: Codable, Hashable {
+    var name: String
+    var status: String
+    var conflicts: Int?
+    var error: String?
+    var paused: Bool?
 }
 
 /// GET /helpers: the other models a work's agent can hand tasks to through
@@ -445,14 +514,108 @@ extension ChatItem {
 /// A machine Lasagna can run works on (GET /machines).
 struct Machine: Codable, Hashable, Identifiable {
     var name: String
+    /// "lasagna" (a Mac or server running Lasagna, with Claude and agents)
+    /// or "build" (a build box: compute only). Older daemons leave it out.
+    var kind: String?
     var version: String?
     var this: Bool?
     var online: Bool
     var lastSeen: Int64?
     var stats: MachineStats?
+    /// Set for a cloud machine Lasagna made at a provider.
+    var cloud: CloudBox?
+
+    var id: String { cloud?.id ?? name }
+    var isThis: Bool { this ?? false }
+    /// A build box: compute only, no Claude or Lasagna on it.
+    var isBuildBox: Bool { kind == "build" || cloud != nil }
+}
+
+/// A cloud provider (GET /providers). The key itself never comes back.
+struct Provider: Codable, Hashable, Identifiable {
+    var name: String
+    var title: String
+    var configured: Bool
+    var source: String?
+    var ok: Bool
+    var error: String?
+    var account: String?
+    var maxVcpu: Int?
+    var maxMemoryGib: Int?
+    var pricePerVcpu: Double
+    var pricePerGibMem: Double
+    /// Disk, billed while a machine is stopped too: per GiB-hour past the
+    /// free part. nil when the provider's disk price is unknown.
+    var pricePerGibDisk: Double?
+    var freeDiskGib: Int?
+    var keyUrl: String?
 
     var id: String { name }
-    var isThis: Bool { this ?? false }
+    /// Set up and accepted by the provider.
+    var ready: Bool { configured && ok }
+}
+
+/// One thing a cloud machine needs: a tool or a service, its version and
+/// the repo files that said so.
+struct Need: Codable, Hashable, Identifiable {
+    var kind: String
+    var name: String
+    var version: String?
+    var from: [String]?
+
+    var id: String { kind + "/" + name }
+}
+
+/// What the chosen repos need, and the size the scan suggests.
+struct ScanResult: Codable, Hashable {
+    var needs: [Need]
+    var vcpu: Int
+    var memoryGib: Int
+    var why: String
+}
+
+/// POST /machines/new.
+struct NewMachineRequest: Codable, Hashable {
+    var provider: String
+    var name: String
+    var repos: [String]
+    var needs: [Need]
+    var vcpu: Int
+    var memoryGib: Int
+    var autoStopMinutes: Int
+}
+
+/// A cloud machine: where, how big, what it costs, how far it is.
+struct CloudBox: Codable, Hashable {
+    var id: String
+    var provider: String
+    var state: String
+    var phase: String?
+    /// The install's step while installing ("3/6 installing java 21"), and
+    /// what it installed once ready.
+    var setupStep: String?
+    var versions: String?
+    /// An action under way (starting, stopping, deleting) since
+    /// pendingSince, and the last action's failure.
+    var pending: String?
+    var pendingSince: Int64?
+    var actionError: String?
+    var vcpu: Int
+    var memoryGib: Int
+    var diskGib: Int
+    var repos: [String]?
+    var pricePerHour: Double
+    /// What it costs an hour while stopped (its disk); nil from an older
+    /// daemon.
+    var stoppedPerHour: Double?
+    var costSoFar: Double
+    var autoStopMinutes: Int?
+    var createdAt: Int64?
+    var startedAt: Int64?
+    var error: String?
+    var logTail: String?
+    /// The works building on it, its sync and forwarded ports.
+    var sync: BoxSync?
 }
 
 /// How much a machine has and uses (GET /machine).
@@ -481,4 +644,12 @@ struct MachineStats: Codable, Hashable {
 struct Battery: Codable, Hashable {
     var onBattery: Bool
     var percent: Int
+}
+
+/// A repo in the work dir (GET /repos).
+struct RepoName: Codable, Hashable, Identifiable {
+    var name: String
+    var path: String
+
+    var id: String { name }
 }

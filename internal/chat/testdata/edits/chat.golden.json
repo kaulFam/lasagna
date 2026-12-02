@@ -23,7 +23,8 @@
         "ok": true,
         "at": "2026-11-20T10:00:05Z",
         "path": "/work/api/internal/limit/limit.go",
-        "added": 4
+        "added": 4,
+        "id": "toolu_e_write"
       },
       {
         "tool": "Edit",
@@ -32,14 +33,16 @@
         "at": "2026-11-20T10:00:08Z",
         "path": "/work/api/internal/search/routes.go",
         "added": 2,
-        "removed": 1
+        "removed": 1,
+        "id": "toolu_e_edit"
       },
       {
         "tool": "Edit",
         "summary": "/work/api/README.md",
         "ok": false,
         "at": "2026-11-20T10:00:10Z",
-        "path": "/work/api/README.md"
+        "path": "/work/api/README.md",
+        "id": "toolu_e_bad"
       },
       {
         "tool": "Agent",
@@ -54,17 +57,20 @@
               "tool": "Grep",
               "summary": "func Test.*Search",
               "ok": true,
-              "at": "2026-11-20T10:00:15Z"
+              "at": "2026-11-20T10:00:15Z",
+              "id": "toolu_s_grep"
             },
             {
               "tool": "Bash",
               "summary": "go test ./internal/search/...",
               "ok": true,
-              "at": "2026-11-20T10:00:17Z"
+              "at": "2026-11-20T10:00:17Z",
+              "id": "toolu_s_bash"
             }
           ],
           "took_ms": 26000
-        }
+        },
+        "id": "toolu_e_agent"
       }
     ]
   },

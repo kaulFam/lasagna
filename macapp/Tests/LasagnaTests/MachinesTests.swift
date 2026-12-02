@@ -48,3 +48,37 @@ final class MachinesTests: XCTestCase {
         MachineStats(name: "m", cores: 8, load1: 1, memTotal: 1, memUsed: 0, diskFree: 1, diskTotal: 1, room: room)
     }
 }
+
+final class NewMachineDraftTests: XCTestCase {
+    /// Each step needs its choice before it goes on; the scan's size is
+    /// taken in within the provider's limits; skipped needs stay out of
+    /// the request.
+    func testWizard() {
+        let p = SampleData.providersConnected[0]
+        var d = NewMachineDraft()
+        XCTAssertFalse(d.canContinue([p]), "no provider chosen")
+        d.provider = "daytona"
+        XCTAssertTrue(d.canContinue([p]))
+        XCTAssertFalse(d.canContinue(SampleData.providersEmpty), "a provider that isn't set up")
+        d.step = .repos
+        XCTAssertFalse(d.canContinue([p]))
+        d.repos = ["web", "api"]
+        XCTAssertTrue(d.canContinue([p]))
+
+        var big = SampleData.scan
+        big.vcpu = 64
+        big.memoryGib = 512
+        d.apply(big, provider: p)
+        XCTAssertEqual(d.vcpu, 16, "kept within the provider's CPU limit")
+        XCTAssertEqual(d.memoryGib, 32, "kept within the provider's memory limit")
+        XCTAssertEqual(d.name, "", "the daemon suggests a pasta name, not the repos")
+
+        d.skipped = ["service/postgres"]
+        let req = d.request()
+        XCTAssertEqual(req.repos, ["api", "web"])
+        XCTAssertFalse(req.needs.contains { $0.name == "postgres" })
+        XCTAssertEqual(req.needs.count, 4)
+        XCTAssertEqual(CloudFormat.price(p, vcpu: 8, memoryGib: 16), 8 * 0.0504 + 16 * 0.0162, accuracy: 0.0001)
+        XCTAssertEqual(CloudFormat.hourly(0.6624), "$0.66/h")
+    }
+}

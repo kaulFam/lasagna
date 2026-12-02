@@ -13,6 +13,14 @@ import (
 type Repo struct {
 	Name string `yaml:"name"`
 	Path string `yaml:"path"`
+	// BuildBox tunes how the repo's commands go to a build box.
+	BuildBox RepoBuildBox `yaml:"build_box,omitempty"`
+}
+
+// RepoBuildBox is a repo's build box settings: more programs that count as
+// heavy (they run on the box), beyond Lasagna's own list.
+type RepoBuildBox struct {
+	Heavy []string `yaml:"heavy,omitempty"`
 }
 
 // Config is the node's config file.

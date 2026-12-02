@@ -70,6 +70,8 @@ enum Palette {
     static let danger = Color(light: NSColor(hex: 0xb91c1c), dark: NSColor(hex: 0xf87171))
     static let dangerSurface = Color(light: NSColor(hex: 0xfef2f2), dark: NSColor(hex: 0x3b1214))
     static let merged = Color(light: NSColor(hex: 0x7c3aed), dark: NSColor(hex: 0xa78bfa))
+    /// Build boxes: commands that ran on one, and a work building there.
+    static let box = Color(light: NSColor(hex: 0x0f766e), dark: NSColor(hex: 0x2dd4bf))
     static let node = Color(light: NSColor(hex: 0x7c3aed), dark: NSColor(hex: 0xc4b5fd))
     static let brand = Color(hex: 0xe2412b)
 

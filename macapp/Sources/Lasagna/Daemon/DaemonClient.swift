@@ -121,6 +121,36 @@ final class DaemonClient: @unchecked Sendable {
     func nodes() async throws -> [Node] { (try await get("/nodes") as [Node]?) ?? [] }
     func machines() async throws -> [Machine] { (try await get("/machines") as [Machine]?) ?? [] }
 
+    func providers() async throws -> [Provider] { try await get("/providers") }
+    /// Saves a provider's key after the daemon checks it. The key is sent
+    /// once, over the local authenticated API, and never comes back.
+    func setProviderKey(_ name: String, key: String) async throws -> Provider {
+        try await call("POST", "/providers/" + name, ["key": key])
+    }
+    func removeProviderKey(_ name: String) async throws -> Provider {
+        try await JSON.decoder.decode(Provider.self, from: send(request("DELETE", "/providers/" + name)))
+    }
+    func repos() async throws -> [RepoName] { try await get("/repos") }
+    func scan(repos: [String]) async throws -> ScanResult {
+        try await get("/machines/scan", query: [URLQueryItem(name: "repos", value: repos.joined(separator: ","))])
+    }
+    func newMachine(_ req: NewMachineRequest) async throws -> CloudBox { try await call("POST", "/machines/new", req) }
+    /// A pasta name no machine has yet ("crispy-rigatoni").
+    func machineName() async throws -> String {
+        struct N: Decodable { var name: String }
+        let n: N = try await get("/machines/name")
+        return n.name
+    }
+    /// start, stop or delete a cloud machine.
+    func cloudMachine(_ box: CloudBox, _ action: String) async throws {
+        let path = "/machines/cloud/\(box.provider)/\(box.id)"
+        if action == "delete" {
+            _ = try await send(request("DELETE", path))
+        } else {
+            _ = try await send(request("POST", path + "/" + action))
+        }
+    }
+
     func create(_ req: CreateWork) async throws -> Work { try await call("POST", "/works", req) }
     func start(_ id: String) async throws -> Work { try await call("POST", work(id) + "/start", [String: String]()) }
     func resume(_ id: String) async throws -> Work { try await call("POST", work(id) + "/resume", [String: String]()) }
@@ -184,6 +214,12 @@ final class DaemonClient: @unchecked Sendable {
 
     func setPinned(_ id: String, _ pinned: Bool) async throws -> Work {
         try await call("PATCH", work(id), ["pinned": pinned])
+    }
+
+    /// Moves the work's heavy commands to a build box, or back to this Mac
+    /// with BuildBox.thisMac.
+    func setBuildBox(_ id: String, _ box: BuildBox) async throws -> Work {
+        try await call("PATCH", work(id), ["build_box": box])
     }
 
     /// Asks to open a PR. The daemon holds it until the user says yes on

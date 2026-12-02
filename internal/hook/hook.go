@@ -81,22 +81,35 @@ type Asker interface {
 // agent by being down.
 func Guard(a Asker, workID string, stdin io.Reader, stdout io.Writer) {
 	var ev struct {
-		Tool  string         `json:"tool_name"`
-		Input map[string]any `json:"tool_input"`
-		Cwd   string         `json:"cwd"`
+		Tool      string         `json:"tool_name"`
+		Input     map[string]any `json:"tool_input"`
+		Cwd       string         `json:"cwd"`
+		ToolUseID string         `json:"tool_use_id"`
 	}
 	if err := json.NewDecoder(io.LimitReader(stdin, 1<<20)).Decode(&ev); err != nil || ev.Tool == "" {
 		return
 	}
-	d, err := a.Guard(api.Guard{Work: workID, Tool: ev.Tool, Input: ev.Input, Cwd: ev.Cwd})
-	if err != nil || d.Decision != "deny" {
+	d, err := a.Guard(api.Guard{Work: workID, Tool: ev.Tool, Input: ev.Input, Cwd: ev.Cwd, ToolUseID: ev.ToolUseID})
+	if err != nil {
 		return
 	}
-	_ = json.NewEncoder(stdout).Encode(map[string]any{"hookSpecificOutput": map[string]any{
-		"hookEventName":            "PreToolUse",
-		"permissionDecision":       "deny",
-		"permissionDecisionReason": d.Reason,
-	}})
+	out := map[string]any{"hookEventName": "PreToolUse"}
+	switch {
+	case d.Decision == "deny":
+		out["permissionDecision"] = "deny"
+		out["permissionDecisionReason"] = d.Reason
+	case d.UpdatedInput != nil:
+		// No permissionDecision: Claude Code's own permissions decide the
+		// changed call, so rewriting a command never approves it.
+		out["updatedInput"] = d.UpdatedInput
+	}
+	if d.Context != "" && d.Decision != "deny" {
+		out["additionalContext"] = d.Context
+	}
+	if len(out) == 1 {
+		return
+	}
+	_ = json.NewEncoder(stdout).Encode(map[string]any{"hookSpecificOutput": out})
 }
 
 type socketAsker struct {

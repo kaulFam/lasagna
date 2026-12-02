@@ -10,6 +10,8 @@ struct NewWorkSheet: View {
     @State private var summary = ""
     @State private var space = ""
     @State private var node = ""
+    /// The build box chosen for its builds, by id; "" is this Mac.
+    @State private var buildBox = ""
     @State private var images: [(name: String, data: Data)] = []
     @State private var busy = false
     @State private var error: String?
@@ -82,6 +84,9 @@ struct NewWorkSheet: View {
                     }
                 }
             }
+            if node.isEmpty && !store.buildBoxes.isEmpty {
+                BuildsRunOnPicker(boxes: store.buildBoxes, chosen: $buildBox)
+            }
             if let h = helpers ?? previewHelpers, h.tool("brigade")?.installed == true {
                 HelpersToggle(helpers: h, on: $useHelpers)
             }
@@ -141,13 +146,15 @@ struct NewWorkSheet: View {
         busy = true
         error = nil
         let keysFound = !Self.keys(summary).isEmpty
+        let box = node.isEmpty ? store.buildBoxes.first { $0.cloud?.id == buildBox } : nil
         Task {
             do {
                 try await store.create(summary: summary.trimmingCharacters(in: .whitespacesAndNewlines),
                                        jiraSpace: keysFound ? "" : space.trimmingCharacters(in: .whitespaces),
                                        node: node.isEmpty ? nil : node,
                                        images: images.map { ($0.name, $0.data) },
-                                       helpers: helpers?.tool("brigade")?.installed == true ? useHelpers : nil)
+                                       helpers: helpers?.tool("brigade")?.installed == true ? useHelpers : nil,
+                                       buildBox: box?.cloud.map { BuildBox(provider: $0.provider, id: $0.id, name: box?.name) })
                 dismiss()
             } catch {
                 self.error = error.localizedDescription
