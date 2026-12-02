@@ -226,6 +226,8 @@ func runDaemon(args []string) error {
 	// A daemon that stopped while a web viewer fitted a window left it
 	// sized by hand.
 	srv.ResetWindowSizes()
+	// Keep cloud build boxes' running-time meters current in the background.
+	go srv.MeterBoxes(context.Background())
 	go srv.Watch(context.Background())
 	go srv.CheckUpdates(context.Background())
 	go srv.Poll(context.Background())

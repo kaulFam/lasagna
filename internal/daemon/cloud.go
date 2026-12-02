@@ -258,6 +258,75 @@ type boxRecord struct {
 	ActionError  string `json:"action_error,omitempty"`
 }
 
+// boxMeter is a box's meter for CPU and memory, kept in a file of its own
+// so it never races the install's updates to the box's record:
+// RunSeconds is the running time of runs that have ended; RunStart is when
+// the current run began (0 when it isn't running), and RunSeen the last
+// time it was seen running. A run is closed at RunSeen once it's seen
+// stopped, so how often the box is looked at (the background check, every
+// couple of minutes) bounds how much a run can be undercounted.
+type boxMeter struct {
+	RunSeconds float64 `json:"run_seconds,omitempty"`
+	RunStart   int64   `json:"run_start,omitempty"`
+	RunSeen    int64   `json:"run_seen,omitempty"`
+}
+
+// meterRun brings a box's running-time meter up to date with what the
+// provider says now, and reports whether it changed. A run that began
+// after the last one was seen closes the last one at its last sighting.
+func meterRun(rec *boxMeter, running bool, startedAt, now time.Time) bool {
+	before := *rec
+	closeRun := func() {
+		if rec.RunStart > 0 && rec.RunSeen > rec.RunStart {
+			rec.RunSeconds += float64(rec.RunSeen - rec.RunStart)
+		}
+		rec.RunStart, rec.RunSeen = 0, 0
+	}
+	if running {
+		start := now.Unix()
+		if !startedAt.IsZero() {
+			start = startedAt.Unix()
+		}
+		if rec.RunStart != 0 && rec.RunStart != start {
+			closeRun()
+		}
+		if rec.RunStart == 0 {
+			rec.RunStart = start
+		}
+		rec.RunSeen = now.Unix()
+	} else if rec.RunStart != 0 {
+		closeRun()
+	}
+	return *rec != before
+}
+
+// runHours is how long a box has run in all, the current run included.
+func runHours(rec boxMeter, running bool, now time.Time) float64 {
+	secs := rec.RunSeconds
+	if running && rec.RunStart > 0 && now.Unix() > rec.RunStart {
+		secs += float64(now.Unix() - rec.RunStart)
+	}
+	return secs / 3600
+}
+
+// meterBoxes keeps every cloud box's running-time meter current, whether
+// or not anyone has the app open, so a box that ran and then stopped
+// itself is still charged for the hours it ran.
+func (s *Server) meterBoxes(ctx context.Context) {
+	t := time.NewTicker(2 * time.Minute)
+	defer t.Stop()
+	for {
+		if entries, _ := os.ReadDir(filepath.Join(s.StateDir, "boxes")); len(entries) > 0 {
+			s.cloudMachines(ctx)
+		}
+		select {
+		case <-ctx.Done():
+			return
+		case <-t.C:
+		}
+	}
+}
+
 func (s *Server) boxPath(id string) string {
 	return filepath.Join(s.StateDir, "boxes", filepath.Base(id)+".json")
 }
@@ -275,6 +344,25 @@ func (s *Server) saveBox(id string, r boxRecord) {
 	_ = os.MkdirAll(filepath.Dir(s.boxPath(id)), 0o700)
 	_ = writeJSONFile(s.boxPath(id), r)
 	s.forgetMachines()
+}
+
+func (s *Server) meterPath(id string) string {
+	return filepath.Join(s.StateDir, "boxes", filepath.Base(id)+".meter")
+}
+
+func (s *Server) boxMeter(id string) boxMeter {
+	var m boxMeter
+	if b, err := os.ReadFile(s.meterPath(id)); err == nil {
+		_ = json.Unmarshal(b, &m)
+	}
+	return m
+}
+
+// saveBoxMeter saves a box's meter without dropping the cached machine
+// list: the meter changes every time the list is built.
+func (s *Server) saveBoxMeter(id string, m boxMeter) {
+	_ = os.MkdirAll(filepath.Dir(s.meterPath(id)), 0o700)
+	_ = writeJSONFile(s.meterPath(id), m)
 }
 
 // NewMachine makes a cloud machine and, in the background, waits for it to
@@ -486,12 +574,21 @@ func (s *Server) cloudBox(p cloud.Provider, m cloud.Machine, provider string) ap
 	}
 	if !m.StartedAt.IsZero() {
 		box.StartedAt = m.StartedAt.Unix()
-		if state == api.CloudRunning {
-			// CPU and memory only while this run lasts (the disk is counted above).
-			box.CostSoFar += (box.PricePerHour - box.StoppedPerHour) * time.Since(m.StartedAt).Hours()
-		}
 	}
-	if rec, ok := s.boxRecord(m.ID); ok {
+	running := state == api.CloudRunning
+	rec, haveRec := s.boxRecord(m.ID)
+	if haveRec {
+		// CPU and memory for every run so far, not only the current one.
+		meter := s.boxMeter(m.ID)
+		if meterRun(&meter, running, m.StartedAt, time.Now()) {
+			s.saveBoxMeter(m.ID, meter)
+		}
+		box.CostSoFar += (box.PricePerHour - box.StoppedPerHour) * runHours(meter, running, time.Now())
+	} else if running && !m.StartedAt.IsZero() {
+		// A box Lasagna has no record of: only the current run is known.
+		box.CostSoFar += (box.PricePerHour - box.StoppedPerHour) * time.Since(m.StartedAt).Hours()
+	}
+	if haveRec {
 		box.Phase, box.SetupStep, box.Versions = rec.Phase, rec.Step, rec.Versions
 		box.Pending, box.PendingSince, box.ActionError = rec.Pending, rec.PendingSince, rec.ActionError
 		if rec.Phase == api.PhaseFailed {
@@ -575,6 +672,7 @@ func (s *Server) settle(p cloud.Provider, id, action string) {
 	done := func(msg string) {
 		if action == "delete" && msg == "" {
 			_ = os.Remove(s.boxPath(id))
+			_ = os.Remove(s.meterPath(id))
 			s.forgetMachines()
 			return
 		}
@@ -655,3 +753,6 @@ func tail(out string, n int) string {
 	}
 	return strings.Join(lines, "\n")
 }
+
+// MeterBoxes runs meterBoxes until ctx ends; the daemon starts it.
+func (s *Server) MeterBoxes(ctx context.Context) { s.meterBoxes(ctx) }
