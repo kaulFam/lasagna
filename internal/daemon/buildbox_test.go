@@ -28,6 +28,13 @@ func TestBuildBox(t *testing.T) {
 		return fakeCloud{key: key, mu: &mu, ms: machines, ran: &ran, polls: map[string]int{}, hold: map[string]bool{}}
 	})()
 	defer daemon.UseSSHProgram("/usr/bin/false")()
+	var made []string
+	defer daemon.UseRemoteMkdir(func(_ context.Context, _, alias, remote string) error {
+		mu.Lock()
+		defer mu.Unlock()
+		made = append(made, alias+":"+remote)
+		return nil
+	})()
 	var calls []string
 	var mmu sync.Mutex
 	sessions := map[string]bool{}
@@ -122,6 +129,11 @@ func TestBuildBox(t *testing.T) {
 	if !strings.HasPrefix(order, "sync list,sync create,sync resume,sync flush") {
 		t.Fatalf("mutagen calls: %s", order)
 	}
+	mu.Lock()
+	if len(made) == 0 || made[0] != p.Alias+":"+p.Dirs[tree] {
+		t.Fatalf("box folder not made before the sync: %v", made)
+	}
+	mu.Unlock()
 
 	// Busy: stopping waits for the commands to finish.
 	if err := c.CloudMachine("daytona", "sb-al-dente-penne", "stop"); err == nil || !strings.Contains(err.Error(), "running") {

@@ -160,7 +160,10 @@ func RemoteCwd(cwd string, dirs map[string]string) (string, bool) {
 // command in a login shell, which has the tools the box's setup installed.
 func RemoteScript(run, dir, command string) string {
 	pidFile := "$HOME/.lasagna-runs/" + run
+	// The box only holds this Mac's own worktrees, so mise trusts their
+	// config files (mise refuses an untrusted mise.toml).
 	return "mkdir -p \"$HOME/.lasagna-runs\" && echo $$ > " + pidFile +
+		" && export MISE_TRUSTED_CONFIG_PATHS=\"$HOME/lasagna\"" +
 		" && cd " + shellQuote(dir) + " && exec bash -lc " + shellQuote(command)
 }
 

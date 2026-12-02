@@ -19,7 +19,7 @@ func TestRemoteCwd(t *testing.T) {
 		t.Fatal("a directory outside the worktrees mapped")
 	}
 	s := RemoteScript("abc", "lasagna/w-1/web", "npm test -- --grep 'it works'")
-	if !strings.Contains(s, "cd 'lasagna/w-1/web'") || !strings.Contains(s, `exec bash -lc 'npm test -- --grep '\''it works'\'''`) || !strings.Contains(s, ".lasagna-runs/abc") {
+	if !strings.Contains(s, "cd 'lasagna/w-1/web'") || !strings.Contains(s, `exec bash -lc 'npm test -- --grep '\''it works'\'''`) || !strings.Contains(s, ".lasagna-runs/abc") || !strings.Contains(s, `MISE_TRUSTED_CONFIG_PATHS="$HOME/lasagna"`) {
 		t.Fatalf("script: %s", s)
 	}
 }

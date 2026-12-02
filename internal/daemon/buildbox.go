@@ -10,6 +10,7 @@ import (
 	"net"
 	"net/http"
 	"os/exec"
+	"path"
 	"path/filepath"
 	"sort"
 	"strconv"
@@ -51,6 +52,13 @@ func UseMutagen(f func(stateDir string) boxsync.Mutagen) func() {
 	old := newMutagen
 	newMutagen = f
 	return func() { newMutagen = old }
+}
+
+// UseRemoteMkdir swaps how the daemon makes a sync's parent folder on a box (tests).
+func UseRemoteMkdir(f func(ctx context.Context, stateDir, alias, remote string) error) func() {
+	old := makeRemoteParent
+	makeRemoteParent = f
+	return func() { makeRemoteParent = old }
 }
 
 // UseSSHProgram swaps the ssh the daemon runs (tests).
@@ -237,6 +245,11 @@ func (s *Server) PrepareBox(ctx context.Context, workID string, wait bool) (api.
 		remote := RemoteDir(w.ID, r.Name)
 		out.Dirs[r.Worktree] = remote
 		sctx, cancel := boxsync.Context()
+		// Mutagen won't make the folders above the synced one on the box.
+		if err := makeRemoteParent(sctx, s.StateDir, out.Alias, remote); err != nil {
+			cancel()
+			return api.BoxPrepare{}, fmt.Errorf("making %s on %s: %w", path.Dir(remote), b.Name, err)
+		}
 		err := mg.Ensure(sctx, boxsync.Sync{Work: workLabel(w.ID), Repo: r.Name, BoxID: b.ID,
 			Local: r.Worktree, Host: out.Alias, Remote: remote})
 		cancel()
@@ -901,4 +914,15 @@ func syncMoving(status string) bool {
 		return true
 	}
 	return false
+}
+
+// makeRemoteParent makes the folder a work's repo syncs into on the box
+// (Mutagen makes the repo folder itself, not the ones above it). Tests swap it.
+var makeRemoteParent = func(ctx context.Context, stateDir, alias, remote string) error {
+	out, err := exec.CommandContext(ctx, sshProgram, "-F", boxsync.ConfigPath(stateDir), alias,
+		"mkdir -p -- "+shellQuote(path.Dir(remote))).CombinedOutput()
+	if err != nil {
+		return fmt.Errorf("%w: %s", err, strings.TrimSpace(string(out)))
+	}
+	return nil
 }
