@@ -58,6 +58,13 @@ func TestScan(t *testing.T) {
 	plainMaven := repo(t, root, "billing-service", map[string]string{
 		"pom.xml": "<project><properties><maven.compiler.release>17</maven.compiler.release></properties></project>",
 	})
+	// Testcontainers in a module's build file, and a Dockerfile, need Docker.
+	containers := repo(t, root, "ledger", map[string]string{
+		"settings.gradle.kts":         "include(\"core\")\n",
+		"core/build.gradle.kts":       "dependencies {\n  testImplementation(\"org.testcontainers:postgresql\")\n}\n",
+		"Dockerfile":                  "FROM scratch\n",
+		"node_modules/x/package.json": "{}",
+	})
 	bare := repo(t, root, "docs", map[string]string{"README.md": "hi"})
 
 	for _, c := range []struct {
@@ -66,9 +73,10 @@ func TestScan(t *testing.T) {
 		want  string
 		vcpu  int
 	}{
-		{"node with services", []string{web}, "tool:node@22 tool:pnpm@9.12.0 service:postgres@16 service:redis@7", 4},
-		{"gradle, pinned node wins", []string{api_, web}, "tool:node@20.11.1 tool:java@25 tool:gradle@9.1.0 tool:pnpm@9.12.0 service:postgres@16 service:redis@7", 8},
-		{"go, python, mysql", []string{tools}, "tool:python@3.13 tool:go@1.26.3 service:mysql@8", 4},
+		{"node with services", []string{web}, "tool:node@22 tool:pnpm@9.12.0 service:postgres@16 service:redis@7 docker:docker", 4},
+		{"gradle, pinned node wins", []string{api_, web}, "tool:node@20.11.1 tool:java@25 tool:gradle@9.1.0 tool:pnpm@9.12.0 service:postgres@16 service:redis@7 docker:docker", 8},
+		{"go, python, mysql", []string{tools}, "tool:python@3.13 tool:go@1.26.3 service:mysql@8 docker:docker", 4},
+		{"testcontainers in a module", []string{containers}, "tool:java@21 tool:gradle docker:docker", 8},
 		{"maven", []string{plainMaven}, "tool:java@17 tool:maven", 8},
 		{"nothing to install", []string{bare}, "", 2},
 	} {

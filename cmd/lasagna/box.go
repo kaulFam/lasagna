@@ -9,6 +9,7 @@ import (
 	"path/filepath"
 	"strings"
 	"syscall"
+	"time"
 
 	"github.com/vaibhavkaul/lasagna/internal/api"
 	"github.com/vaibhavkaul/lasagna/internal/client"
@@ -65,15 +66,15 @@ func runBox(args []string) error {
 
 // boxExec runs command for work and returns its exit code.
 func boxExec(c *client.Client, work, command, cwd string) (int, error) {
+	stop := showProgress(c, work)
 	p, waking, err := c.PrepareBox(work, false)
+	if err == nil && waking {
+		fmt.Fprintf(os.Stderr, "Waking %s… (about 30s)\n", firstOf(p.Box.Name, p.Box.ID))
+		p, _, err = c.PrepareBox(work, true)
+	}
+	stop()
 	if err != nil {
 		return 0, err
-	}
-	if waking {
-		fmt.Fprintf(os.Stderr, "Waking %s… (about 30s)\n", firstOf(p.Box.Name, p.Box.ID))
-		if p, _, err = c.PrepareBox(work, true); err != nil {
-			return 0, err
-		}
 	}
 	if p.Local {
 		if p.Reason != "" && p.Box.ID != "" {
@@ -91,6 +92,49 @@ func boxExec(c *client.Client, work, command, cwd string) (int, error) {
 		fmt.Fprintln(os.Stderr, "lasagna: syncing back from the box:", err)
 	}
 	return code, nil
+}
+
+// progressEvery is how often the CLI asks the daemon what a box command
+// waits for; a note is printed when it changes, at most every few seconds.
+var progressEvery = time.Second
+
+// showProgress prints, on stderr, what the work's box command is waiting
+// for (the sync's progress) while it prepares, until the returned stop is
+// called.
+func showProgress(c *client.Client, work string) (stop func()) {
+	done := make(chan struct{})
+	finished := make(chan struct{})
+	go func() {
+		defer close(finished)
+		last, lastAt := "", time.Time{}
+		for {
+			select {
+			case <-done:
+				return
+			case <-time.After(progressEvery):
+			}
+			note, err := c.BoxProgress(work)
+			if err != nil || note == "" || note == last {
+				continue
+			}
+			if time.Since(lastAt) < 3*progressEvery && sameStem(note, last) {
+				continue
+			}
+			fmt.Fprintln(os.Stderr, note)
+			last, lastAt = note, time.Now()
+		}
+	}()
+	return func() {
+		close(done)
+		<-finished
+	}
+}
+
+// sameStem says two progress notes differ only in their counter (the part
+// after "…").
+func sameStem(a, b string) bool {
+	ai, bi := strings.LastIndex(a, "…"), strings.LastIndex(b, "…")
+	return ai >= 0 && bi >= 0 && a[:ai] == b[:bi]
 }
 
 // RemoteCwd maps a directory in one of the work's worktrees here to the

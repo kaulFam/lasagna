@@ -222,7 +222,8 @@ func daytonaState(s string) string {
 }
 
 // Create makes a persistent sandbox (only a persistent one can be stopped
-// and started again) on the platform's default image, sized as asked: the
+// and started again) on the platform's default image, or on Lasagna's
+// Docker image when spec.Docker, sized as asked: the
 // V2 API counts CPU in cores, one core being two vCPUs, and memory and
 // disk in MiB. It stops itself after AutoStopMinutes idle. Create returns
 // once the sandbox is accepted; Get follows it from there.
@@ -259,6 +260,13 @@ func (d *Daytona) Create(ctx context.Context, spec Spec) (Machine, error) {
 			"on_idle_timeout":     "stop",
 		},
 		"wait_seconds": 0,
+	}
+	if spec.Docker {
+		img, err := d.dockerImage(ctx)
+		if err != nil {
+			return Machine{}, fmt.Errorf("the Docker image: %w", err)
+		}
+		body["image"] = img
 	}
 	var op struct {
 		ID     string `json:"id"`
@@ -435,6 +443,94 @@ func (d *Daytona) SSH(ctx context.Context, id string) (SSHLogin, error) {
 		exp = time.Now().Add(sshTokenTTL * time.Second)
 	}
 	return SSHLogin{Host: s.Host, Port: s.Port, User: id + "#" + tok.Token, Expires: exp}, nil
+}
+
+// DockerImageName is Lasagna's image for boxes with Docker, registered once
+// per Daytona project and reused. Its Dockerfile is DockerImageDockerfile;
+// a change to it takes a new name.
+const DockerImageName = "lasagna-docker-v1"
+
+// DockerImageDockerfile is Debian-family (the install uses apt) with Docker
+// Engine, which Daytona starts at boot, and nothing in /var/lib/docker
+// (Daytona prepares Docker's storage itself and won't over a non-empty
+// one).
+const DockerImageDockerfile = `FROM ubuntu:24.04
+RUN apt-get update \
+ && DEBIAN_FRONTEND=noninteractive apt-get install -y --no-install-recommends docker.io containerd ca-certificates curl git sudo \
+ && rm -rf /var/lib/apt/lists/* /var/lib/docker
+`
+
+// dockerImageWait bounds the wait for the Docker image's first build.
+var dockerImageWait = 10 * time.Minute
+
+// dockerImage returns the id of Lasagna's Docker image, looking it up by
+// name (GET /images?name=) and registering it from its Dockerfile (POST
+// /images) when it isn't there, then waiting until it's built.
+func (d *Daytona) dockerImage(ctx context.Context) (string, error) {
+	type image struct {
+		ID     string  `json:"id"`
+		Status string  `json:"status"`
+		Error  *string `json:"error"`
+	}
+	var page struct {
+		Images []image `json:"images"`
+	}
+	q := url.Values{"name": {DockerImageName}}
+	if err := d.do(ctx, http.MethodGet, d.base()+"/images?"+q.Encode(), nil, &page); err != nil {
+		return "", err
+	}
+	var img image
+	for _, i := range page.Images {
+		if i.Status != "failed" {
+			img = i
+			break
+		}
+	}
+	if img.ID == "" {
+		body := map[string]any{"name": DockerImageName, "dockerfile": DockerImageDockerfile}
+		if err := d.do(ctx, http.MethodPost, d.base()+"/images", body, &img); err != nil {
+			return "", err
+		}
+	}
+	deadline := time.Now().Add(dockerImageWait)
+	for img.Status != "ready" {
+		if img.Status == "failed" {
+			why := "the build failed"
+			if img.Error != nil && *img.Error != "" {
+				why = *img.Error
+			}
+			return "", errors.New(why)
+		}
+		if time.Now().After(deadline) {
+			return "", fmt.Errorf("it was still %s after %s", img.Status, dockerImageWait)
+		}
+		wq := url.Values{"wait": {"ready"}, "timeout_ms": {"30000"}}
+		if err := d.do(ctx, http.MethodGet, d.base()+"/images/"+url.PathEscape(img.ID)+"?"+wq.Encode(), nil, &img); err != nil {
+			return "", err
+		}
+	}
+	return img.ID, nil
+}
+
+// DockerState reads the toolbox's GET /docker/status, waiting up to a
+// second for a starting engine to settle.
+func (d *Daytona) DockerState(ctx context.Context, id string) (string, string, error) {
+	base, err := d.toolbox(ctx, id)
+	if err != nil {
+		return "", "", err
+	}
+	var st struct {
+		State  string  `json:"state"`
+		Reason *string `json:"reason"`
+	}
+	if err := d.do(ctx, http.MethodGet, base+"/docker/status?waitMs=1000", nil, &st); err != nil {
+		return "", "", err
+	}
+	reason := ""
+	if st.Reason != nil {
+		reason = *st.Reason
+	}
+	return st.State, reason, nil
 }
 
 // KeepAlive resets the sandbox's idle timer (POST

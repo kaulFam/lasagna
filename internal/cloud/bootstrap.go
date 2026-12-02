@@ -65,6 +65,9 @@ func Bootstrap(needs []api.Need) string {
 			}
 			pkgs = append(pkgs, svc.packages)
 			services = append(services, svc.service)
+		case "docker":
+			// The box's image has Docker Engine and the provider starts it;
+			// the versions check below reports it.
 		}
 	}
 	total := 3 + len(tools) // base packages, mise, each tool, versions
@@ -114,6 +117,7 @@ grep -q 'mise/shims' "$HOME/.profile" 2>/dev/null || echo 'export PATH="$HOME/.l
 		"  command -v node >/dev/null && echo \"node $(node -v)\"\n" +
 		"  command -v psql >/dev/null && psql --version\n" +
 		"  command -v redis-server >/dev/null && redis-server --version | cut -d' ' -f1-3\n" +
+		"  command -v docker >/dev/null && { docker info >/dev/null 2>&1 && echo \"docker $(docker version -f '{{.Server.Version}}' 2>/dev/null) (running)\" || echo \"docker: not running\"; }\n" +
 		"  true\n} > " + SetupDir + "/versions\n")
 	b.WriteString("touch " + ReadyMarker + "\necho \"==> ready\"\n")
 	return b.String()

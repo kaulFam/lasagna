@@ -358,7 +358,7 @@ struct NewMachineWizard: View {
     // Needs: what the scan found, each one on or off.
     @ViewBuilder private var needsStep: some View {
         Text("It will install these at first boot").font(.system(size: 13, weight: .medium)).foregroundStyle(Palette.text2)
-        Text("Read from the repos' version files, package.json, Gradle and compose files. Untick what you don't want.")
+        Text("Read from the repos' version files, package.json, Gradle, compose files and Dockerfiles. Untick what you don't want.")
             .font(.system(size: 12)).foregroundStyle(Palette.muted)
         ScrollView {
             VStack(alignment: .leading, spacing: 2) {
@@ -366,9 +366,9 @@ struct NewMachineWizard: View {
                     Toggle(isOn: Binding(get: { !draft.skipped.contains(n.id) },
                                          set: { on in if on { draft.skipped.remove(n.id) } else { draft.skipped.insert(n.id) } })) {
                         HStack(spacing: 8) {
-                            Image(systemName: n.kind == "service" ? "server.rack" : "wrench.and.screwdriver")
+                            Image(systemName: n.kind == "service" ? "server.rack" : n.kind == "docker" ? "shippingbox" : "wrench.and.screwdriver")
                                 .font(.system(size: 11)).foregroundStyle(Palette.muted).frame(width: 14)
-                            Text(n.name + (n.version.map { " \($0)" } ?? "")).foregroundStyle(Palette.text)
+                            Text(n.kind == "docker" ? "Docker (for compose, Testcontainers and image builds)" : n.name + (n.version.map { " \($0)" } ?? "")).foregroundStyle(Palette.text)
                             Text((n.from ?? []).joined(separator: ", ")).foregroundStyle(Palette.faint).lineLimit(1)
                         }
                         .font(.system(size: 13))

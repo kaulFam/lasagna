@@ -582,6 +582,16 @@ func (c *Client) PrepareBox(id string, wait bool) (p api.BoxPrepare, waking bool
 	return p, err == nil && !wait && !p.Local && p.Alias == "", err
 }
 
+// BoxProgress is what a work's next box command is waiting for (the sync's
+// progress), or "".
+func (c *Client) BoxProgress(id string) (string, error) {
+	var out struct {
+		Note string `json:"note"`
+	}
+	err := c.do("GET", "/works/"+url.PathEscape(id)+"/box/progress", nil, &out)
+	return out.Note, err
+}
+
 // DoneBox ends a command's run on a work's box.
 func (c *Client) DoneBox(id, run string) error {
 	return c.do("POST", "/works/"+url.PathEscape(id)+"/box/done", api.BoxDone{Run: run}, nil)

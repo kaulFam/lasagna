@@ -137,6 +137,21 @@ func (f *fakeDaytona) serve(w http.ResponseWriter, r *http.Request) {
 			delete(f.sandboxes, id)
 			reply(202, map[string]any{"id": "op", "status": "pending"})
 		}
+	case path == "/images" && r.Method == http.MethodGet:
+		// Lasagna's Docker image isn't registered yet.
+		reply(200, map[string]any{"images": []any{}, "next_cursor": nil})
+	case path == "/images" && r.Method == http.MethodPost:
+		var body map[string]any
+		json.NewDecoder(r.Body).Decode(&body)
+		if body["name"] != DockerImageName || !strings.Contains(body["dockerfile"].(string), "docker.io") {
+			reply(400, map[string]any{"message": "unexpected image request"})
+			return
+		}
+		reply(202, map[string]any{"id": "img_sample", "status": "pending"})
+	case path == "/images/img_sample" && r.URL.Query().Get("wait") == "ready":
+		reply(200, map[string]any{"id": "img_sample", "status": "ready", "error": nil})
+	case path == "/toolbox/sb-1/docker/status":
+		reply(200, map[string]any{"state": "ready", "owner": "entrypoint"})
 	case path == "/toolbox/sb-1/processes" && r.Method == http.MethodPost:
 		var body map[string]any
 		json.NewDecoder(r.Body).Decode(&body)
@@ -197,6 +212,15 @@ func TestDaytona(t *testing.T) {
 	if err != nil || len(list) != 1 || list[0].Name != "api-box" || list[0].VCPU != 8 || list[0].MemoryGiB != 16 ||
 		list[0].State != Running || list[0].AutoStopMinutes != 60 || list[0].StartedAt.IsZero() {
 		t.Fatalf("list: %+v %v", list, err)
+	}
+
+	// A box with Docker boots Lasagna's Docker image, registered from its
+	// Dockerfile the first time and waited for, and reports the engine.
+	if _, err := d.Create(ctx, Spec{Name: "dind-box", VCPU: 2, MemoryGiB: 4, Docker: true}); err != nil || f.created["image"] != "img_sample" {
+		t.Fatalf("create with docker: %v %v", f.created["image"], err)
+	}
+	if st, _, err := d.DockerState(ctx, "sb-1"); err != nil || st != "ready" {
+		t.Fatalf("docker state: %q %v", st, err)
 	}
 
 	res, err := d.Run(ctx, "sb-1", "echo hello box", time.Minute)

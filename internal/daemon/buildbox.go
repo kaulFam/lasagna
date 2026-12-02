@@ -79,6 +79,13 @@ type boxState struct {
 	// polling says the port poller runs.
 	ports   map[int]int
 	polling bool
+	// note says what a command is waiting for while the box gets ready
+	// ("Syncing appian-server to cheesy-fettuccine… 28%"); the CLI shows it.
+	note string
+	// keeping says the sync keep-awake loop runs; cycles is each session's
+	// finished cycles at its last look, to see files changing.
+	keeping bool
+	cycles  map[string]int
 }
 
 type wakeOp struct {
@@ -141,6 +148,8 @@ func (s *Server) SetBuildBox(id string, b *api.BuildBox) (api.Work, error) {
 		if b.Name == "" {
 			b.Name = m.Name
 		}
+		rec, _ := s.boxRecord(b.ID)
+		b.Docker = rec.Docker()
 		if b.Fallback != "" && b.Fallback != api.FallbackLocal {
 			return api.Work{}, errors.New(`fallback is "" (fail) or "local"`)
 		}
@@ -236,12 +245,27 @@ func (s *Server) PrepareBox(ctx context.Context, workID string, wait bool) (api.
 		}
 	}
 	if len(out.Dirs) > 0 {
+		// A session paused, or left erroring when the box stopped mid-upload,
+		// picks up again before anything waits on it.
+		rctx, rcancel := boxsync.Context()
+		_ = mg.Resume(rctx, workLabel(w.ID))
+		rcancel()
 		fctx, cancel := boxsync.Context()
 		err := mg.Flush(fctx, workLabel(w.ID))
 		cancel()
 		if err != nil {
 			return api.BoxPrepare{}, fmt.Errorf("syncing to %s: %w", b.Name, err)
 		}
+		// Flush can return before a first big upload is done: the command
+		// would run in a folder that isn't there yet. Wait until every
+		// session is up to date.
+		wctx, wcancel := boxsync.Context()
+		err = s.waitSynced(wctx, p, b, w.ID, out.Dirs)
+		wcancel()
+		if err != nil {
+			return api.BoxPrepare{}, err
+		}
+		s.keepSyncAwake(p, b.ID)
 	}
 	out.Run = s.markBusy(p, b.ID, w.ID)
 	s.announceBox(w.ID)
@@ -334,6 +358,7 @@ func (s *Server) startAndWait(p cloud.Provider, id string) error {
 		switch {
 		case err == nil && m.State == cloud.Running:
 			s.forgetMachines()
+			s.afterWake(p, id)
 			return nil
 		case err == nil && m.State == cloud.Failed:
 			return errors.New("the provider says it failed: " + m.Error)
@@ -626,7 +651,8 @@ func (s *Server) boxSync(id string) *api.BoxSync {
 	return out
 }
 
-// HTTP: POST /works/{id}/box/prepare[?wait=1], POST /works/{id}/box/done.
+// HTTP: POST /works/{id}/box/prepare[?wait=1], POST /works/{id}/box/done,
+// GET /works/{id}/box/progress.
 
 func (s *Server) boxPrepareHandler(w http.ResponseWriter, r *http.Request) {
 	wait := r.URL.Query().Get("wait") == "1"
@@ -646,4 +672,233 @@ func (s *Server) boxDoneHandler(w http.ResponseWriter, r *http.Request) {
 	}
 	err := s.DoneBox(r.PathValue("id"), req.Run)
 	reply(w, http.StatusOK, map[string]bool{"ok": err == nil}, err)
+}
+
+// syncPollEvery is how often waitSynced looks at the work's sessions.
+var syncPollEvery = 2 * time.Second
+
+// waitSynced waits until every sync session of a work is up to date and
+// watching, keeping a note of the progress for the CLI. A session that
+// errors is reset once (a first upload broken by the box stopping leaves
+// it stuck); a second error, or the box stopping, fails the command so it
+// never runs against files that aren't there.
+func (s *Server) waitSynced(ctx context.Context, p cloud.Provider, b api.BuildBox, work string, dirs map[string]string) error {
+	mg := s.mutagen()
+	st := s.box(b.ID)
+	defer func() {
+		st.mu.Lock()
+		st.note = ""
+		st.mu.Unlock()
+		s.announceBox(work)
+	}()
+	repoOf := map[string]string{}
+	w, _ := s.Store.Get(work)
+	for _, r := range w.Repos {
+		repoOf[boxsync.SessionName(workLabel(work), r.Name)] = r.Name
+	}
+	name := firstNonEmpty(b.Name, b.ID)
+	reset := map[string]bool{}
+	started := time.Now()
+	lastCheck := time.Now()
+	for {
+		lctx, cancel := context.WithTimeout(ctx, listTimeout)
+		hs, err := mg.ForWork(lctx, workLabel(work))
+		cancel()
+		if err != nil {
+			return fmt.Errorf("checking the sync to %s: %w", name, err)
+		}
+		done := true
+		var waiting []string
+		pct := -1
+		for _, h := range hs {
+			if h.Error != "" && !h.Synced() {
+				if !reset[h.Name] {
+					reset[h.Name] = true
+					rctx, rcancel := context.WithTimeout(ctx, listTimeout)
+					_ = mg.Reset(rctx, h.Name)
+					rcancel()
+					done = false
+					continue
+				}
+				return fmt.Errorf("syncing %s to %s failed: %s", firstNonEmpty(repoOf[h.Name], h.Name), name, h.Error)
+			}
+			if !h.Synced() {
+				done = false
+				waiting = append(waiting, firstNonEmpty(repoOf[h.Name], h.Name))
+				if h.Percent >= 0 && (pct < 0 || h.Percent < pct) {
+					pct = h.Percent
+				}
+			}
+		}
+		if done {
+			return nil
+		}
+		note := fmt.Sprintf("Syncing %s to %s (the first time can take a few minutes)…", strings.Join(waiting, ", "), name)
+		if pct >= 0 {
+			note += fmt.Sprintf(" %d%%", pct)
+		} else {
+			note += fmt.Sprintf(" %s", time.Since(started).Round(time.Second))
+		}
+		st.mu.Lock()
+		changed := st.note != note
+		st.note = note
+		st.mu.Unlock()
+		if changed {
+			s.announceBox(work)
+		}
+		// A box that stopped can't finish the sync: say so now.
+		if time.Since(lastCheck) > 15*time.Second {
+			lastCheck = time.Now()
+			gctx, gcancel := context.WithTimeout(ctx, listTimeout)
+			m, gerr := p.Get(gctx, b.ID)
+			gcancel()
+			if gerr == nil && m.State != cloud.Running {
+				return fmt.Errorf("%s stopped (%s) while syncing", name, m.State)
+			}
+		}
+		select {
+		case <-ctx.Done():
+			return fmt.Errorf("syncing to %s took too long: %w", name, ctx.Err())
+		case <-time.After(syncPollEvery):
+		}
+	}
+}
+
+// BoxNote is what a work's next command is waiting for on its box, for
+// GET /works/{id}/box/progress; empty when nothing.
+func (s *Server) BoxNote(work string) string {
+	w, err := s.Store.Get(work)
+	if err != nil || w.BuildBox == nil {
+		return ""
+	}
+	st := s.box(w.BuildBox.ID)
+	st.mu.Lock()
+	defer st.mu.Unlock()
+	return st.note
+}
+
+func (s *Server) boxProgressHandler(w http.ResponseWriter, r *http.Request) {
+	writeJSON(w, http.StatusOK, map[string]string{"note": s.BoxNote(r.PathValue("id"))})
+}
+
+// afterWake runs once a box is running again after a start: its idle
+// timer is reset (the provider may count idle time from before it
+// stopped), and on a box with Docker it waits for the engine, which the
+// provider starts at boot, so a Docker build doesn't race it.
+func (s *Server) afterWake(p cloud.Provider, id string) {
+	ctx, cancel := context.WithTimeout(context.Background(), listTimeout)
+	_ = p.KeepAlive(ctx, id)
+	cancel()
+	if rec, ok := s.boxRecord(id); ok && rec.Docker() {
+		waitDocker(p, id, dockerWait)
+	}
+}
+
+// dockerWait bounds the wait for a box's Docker Engine after a boot.
+var dockerWait = time.Minute
+
+// waitDocker waits up to limit for Docker Engine on a box to be ready and
+// returns its last state ("ready", or why not), "" when the provider
+// can't tell.
+func waitDocker(p cloud.Provider, id string, limit time.Duration) string {
+	dr, ok := p.(cloud.DockerReady)
+	if !ok {
+		return ""
+	}
+	deadline := time.Now().Add(limit)
+	for {
+		ctx, cancel := context.WithTimeout(context.Background(), listTimeout)
+		state, reason, err := dr.DockerState(ctx, id)
+		cancel()
+		switch {
+		case err == nil && state == "ready":
+			return state
+		case err == nil && state != "starting" && state != "deferred":
+			return strings.TrimSpace(state + " " + reason)
+		case time.Now().After(deadline):
+			if err != nil {
+				return "unknown (" + err.Error() + ")"
+			}
+			return strings.TrimSpace(state + " " + reason)
+		}
+		time.Sleep(time.Second)
+	}
+}
+
+// keepSyncAwake keeps a box awake while its sync sessions move files or
+// pick up changes, so a first big upload or active editing isn't cut off
+// by the provider's idle stop (which doesn't count ssh or sync traffic).
+// It looks every keepAliveEvery and resets the idle timer only when a
+// session is staging or scanning, or finished a cycle since the last look.
+// Once nothing changes, it stops resetting and the provider's own idle
+// timer stops the box after its auto-stop time. It ends when the box isn't
+// running or has no sessions left.
+func (s *Server) keepSyncAwake(p cloud.Provider, id string) {
+	st := s.box(id)
+	st.mu.Lock()
+	if st.keeping {
+		st.mu.Unlock()
+		return
+	}
+	st.keeping = true
+	if st.cycles == nil {
+		st.cycles = map[string]int{}
+	}
+	st.mu.Unlock()
+	go func() {
+		defer func() {
+			st.mu.Lock()
+			st.keeping = false
+			st.mu.Unlock()
+		}()
+		for {
+			if !s.syncKeepTick(p, id) {
+				return
+			}
+			time.Sleep(keepAliveEvery)
+		}
+	}()
+}
+
+// syncKeepTick is one look of keepSyncAwake; false ends the loop.
+func (s *Server) syncKeepTick(p cloud.Provider, id string) bool {
+	gctx, gcancel := context.WithTimeout(context.Background(), listTimeout)
+	m, err := p.Get(gctx, id)
+	gcancel()
+	if err != nil || m.State != cloud.Running {
+		return false
+	}
+	lctx, lcancel := context.WithTimeout(context.Background(), listTimeout)
+	hs, err := s.mutagen().List(lctx, id)
+	lcancel()
+	if err != nil || len(hs) == 0 {
+		return false
+	}
+	st := s.box(id)
+	busy := false
+	st.mu.Lock()
+	for _, h := range hs {
+		if syncMoving(h.Status) || h.Cycles != st.cycles[h.Name] {
+			busy = true
+		}
+		st.cycles[h.Name] = h.Cycles
+	}
+	st.mu.Unlock()
+	if busy {
+		kctx, kcancel := context.WithTimeout(context.Background(), listTimeout)
+		_ = p.KeepAlive(kctx, id)
+		kcancel()
+	}
+	return true
+}
+
+// syncMoving reports a Mutagen session status of a sync at work: scanning,
+// staging files, or applying them.
+func syncMoving(status string) bool {
+	switch {
+	case strings.HasPrefix(status, "staging"), status == "scanning", status == "reconciling",
+		status == "transitioning", status == "saving", status == "waiting-for-rescan":
+		return true
+	}
+	return false
 }

@@ -205,7 +205,7 @@ func TestCloudMachines(t *testing.T) {
 		t.Fatal(err)
 	}
 	scan, err := c.ScanRepos([]string{"web"})
-	if err != nil || len(scan.Needs) != 2 || scan.VCPU != 4 {
+	if err != nil || len(scan.Needs) != 3 || !api.WantsDocker(scan.Needs) || scan.VCPU != 4 {
 		t.Fatalf("scan: %+v %v", scan, err)
 	}
 

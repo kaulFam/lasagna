@@ -185,6 +185,46 @@ type Health struct {
 	Conflicts int    `json:"conflicts"`
 	Error     string `json:"error,omitempty"`
 	Paused    bool   `json:"paused"`
+	// Cycles counts the session's finished sync cycles: it grows when a
+	// change synced, so the box isn't idle.
+	Cycles int `json:"cycles,omitempty"`
+	// Percent is how far a staging (an upload or download of changed
+	// files) has got, by files, or -1 when nothing is staging.
+	Percent int `json:"percent"`
+}
+
+// Synced reports a session that is up to date and watching for changes.
+func (h Health) Synced() bool { return h.Status == "watching" && h.Error == "" && !h.Paused }
+
+// Busy reports a session moving files or catching up, which should keep
+// the box awake.
+func (h Health) Busy() bool {
+	return !h.Paused && h.Status != "watching" && h.Status != "disconnected" && h.Status != "halted-on-root-deletion" &&
+		h.Status != "halted-on-root-type-change"
+}
+
+// ForWork lists Lasagna's sessions for one work.
+func (m Mutagen) ForWork(ctx context.Context, work string) ([]Health, error) {
+	out, err := m.call(ctx, "sync", "list", "--label-selector", LabelWork+"="+clean(work), "--template", "{{json .}}")
+	if err != nil {
+		return nil, err
+	}
+	return parseList(out)
+}
+
+// Resume resumes a work's paused sessions; resuming a running one is a
+// no-op.
+func (m Mutagen) Resume(ctx context.Context, work string) error {
+	_, err := m.call(ctx, "sync", "resume", "--label-selector", LabelWork+"="+clean(work))
+	return err
+}
+
+// Reset resets one session's history, so a session stuck after a broken
+// first upload starts over cleanly. It loses no files: both sides are
+// scanned again.
+func (m Mutagen) Reset(ctx context.Context, name string) error {
+	_, err := m.call(ctx, "sync", "reset", name)
+	return err
 }
 
 // List reports Lasagna's sessions for a box.
@@ -197,12 +237,22 @@ func (m Mutagen) List(ctx context.Context, boxID string) ([]Health, error) {
 }
 
 func parseList(out []byte) ([]Health, error) {
+	type staging struct {
+		ReceivedFiles int `json:"receivedFiles"`
+		ExpectedFiles int `json:"expectedFiles"`
+	}
+	type endpoint struct {
+		StagingProgress *staging `json:"stagingProgress"`
+	}
 	var raw []struct {
-		Name      string            `json:"name"`
-		Status    string            `json:"status"`
-		Paused    bool              `json:"paused"`
-		LastError string            `json:"lastError"`
-		Conflicts []json.RawMessage `json:"conflicts"`
+		Name             string            `json:"name"`
+		Status           string            `json:"status"`
+		Paused           bool              `json:"paused"`
+		LastError        string            `json:"lastError"`
+		Conflicts        []json.RawMessage `json:"conflicts"`
+		SuccessfulCycles int               `json:"successfulCycles"`
+		Alpha            endpoint          `json:"alpha"`
+		Beta             endpoint          `json:"beta"`
 	}
 	if len(bytes.TrimSpace(out)) == 0 {
 		return nil, nil
@@ -212,7 +262,15 @@ func parseList(out []byte) ([]Health, error) {
 	}
 	hs := make([]Health, 0, len(raw))
 	for _, r := range raw {
-		hs = append(hs, Health{Name: r.Name, Status: r.Status, Paused: r.Paused, Error: r.LastError, Conflicts: len(r.Conflicts)})
+		pct := -1
+		for _, p := range []*staging{r.Beta.StagingProgress, r.Alpha.StagingProgress} {
+			if p != nil && p.ExpectedFiles > 0 {
+				pct = 100 * p.ReceivedFiles / p.ExpectedFiles
+				break
+			}
+		}
+		hs = append(hs, Health{Name: r.Name, Status: r.Status, Paused: r.Paused, Error: r.LastError,
+			Conflicts: len(r.Conflicts), Cycles: r.SuccessfulCycles, Percent: pct})
 	}
 	return hs, nil
 }

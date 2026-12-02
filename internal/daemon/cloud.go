@@ -258,6 +258,9 @@ type boxRecord struct {
 	ActionError  string `json:"action_error,omitempty"`
 }
 
+// Docker says the box was set up with Docker.
+func (r boxRecord) Docker() bool { return api.WantsDocker(r.Needs) }
+
 // boxMeter is a box's meter for CPU and memory, kept in a file of its own
 // so it never races the install's updates to the box's record:
 // RunSeconds is the running time of runs that have ended; RunStart is when
@@ -391,8 +394,13 @@ func (s *Server) NewMachine(ctx context.Context, req api.NewMachine) (api.CloudB
 		return api.CloudBox{}, fmt.Errorf("a machine is already called %s", name)
 	}
 	spec := cloud.Spec{Name: name, VCPU: req.VCPU, MemoryGiB: req.MemoryGiB,
-		DiskGiB: cloud.DefaultDiskGiB, AutoStopMinutes: req.AutoStopMinutes, Labels: labels}
-	cctx, cancel := context.WithTimeout(ctx, time.Minute)
+		DiskGiB: cloud.DefaultDiskGiB, AutoStopMinutes: req.AutoStopMinutes, Labels: labels, Docker: api.WantsDocker(req.Needs)}
+	createWait := time.Minute
+	if spec.Docker {
+		// The first box with Docker on an account waits for its image to build.
+		createWait = 12 * time.Minute
+	}
+	cctx, cancel := context.WithTimeout(ctx, createWait)
 	m, err := p.Create(cctx, spec)
 	cancel()
 	if err != nil {
@@ -496,6 +504,12 @@ func (s *Server) install(p cloud.Provider, id string, needs []api.Need, rec *box
 		}
 		rec.Phase, rec.Step, rec.Error, rec.LogTail = api.PhaseReady, "", "", ""
 		rec.Verified, rec.Versions = true, strings.TrimSpace(chk.Output)
+		if api.WantsDocker(needs) {
+			// Docker not coming up leaves the box usable; the versions say so.
+			if st := waitDocker(p, id, dockerWait); st != "" {
+				rec.Versions += "\ndocker engine: " + st
+			}
+		}
 		s.saveBox(id, *rec)
 		return
 	}

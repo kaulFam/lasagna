@@ -36,12 +36,12 @@ func TestRoute(t *testing.T) {
 		{"FOO=1 make build", tree, true, ""},
 		{"buf generate", tree, false, ""},
 	} {
-		d := Route(c.cmd, c.cwd, trees, nil)
+		d := Route(c.cmd, c.cwd, trees, nil, false)
 		if d.Remote != c.remote || (c.reason == "") != (d.Reason == "") || (c.reason != "" && !strings.Contains(d.Reason, c.reason)) {
 			t.Errorf("Route(%q in %s) = %+v, want remote %v reason %q", c.cmd, c.cwd, d, c.remote, c.reason)
 		}
 	}
-	if !Route("buf generate", tree, trees, []string{"buf"}).Remote {
+	if !Route("buf generate", tree, trees, []string{"buf"}, false).Remote {
 		t.Error("a repo's extra heavy program didn't go to the box")
 	}
 }
@@ -113,19 +113,23 @@ func TestWriteSSH(t *testing.T) {
 // line after `docker info` stays here and says why.
 func TestRouteUnwrapsShellWrappers(t *testing.T) {
 	wt := "/w/appian-server"
-	d := Route(`zsh -lc 'eval "$(mise activate zsh)"; ./gradlew ktlintFormat -q 2>&1 | tail -20'`, wt, []string{wt}, nil)
+	d := Route(`zsh -lc 'eval "$(mise activate zsh)"; ./gradlew ktlintFormat -q 2>&1 | tail -20'`, wt, []string{wt}, nil, false)
 	if !d.Remote || d.Command != "./gradlew ktlintFormat -q 2>&1 | tail -20" {
 		t.Fatalf("wrapped gradle: %+v", d)
 	}
-	d = Route(`bash -c "npm test"`, wt, []string{wt}, nil)
+	d = Route(`bash -c "npm test"`, wt, []string{wt}, nil, false)
 	if !d.Remote || d.Command != "npm test" {
 		t.Fatalf("bash -c: %+v", d)
 	}
-	d = Route(`docker info >/dev/null 2>&1 && echo docker-ok; zsh -lc 'eval "$(mise activate zsh)"; ./gradlew testClasses'`, wt, []string{wt}, nil)
+	d = Route(`docker info >/dev/null 2>&1 && echo docker-ok; zsh -lc 'eval "$(mise activate zsh)"; ./gradlew testClasses'`, wt, []string{wt}, nil, false)
 	if d.Remote || d.Reason == "" {
 		t.Fatalf("docker plus wrapped gradle should stay here with a reason: %+v", d)
 	}
-	if d := Route(`zsh -lc 'ls -la'`, wt, []string{wt}, nil); d.Remote {
+	// On a box with Docker, docker runs there with the build.
+	if d := Route(`docker compose up -d && ./gradlew test`, wt, []string{wt}, nil, true); !d.Remote {
+		t.Fatalf("docker with gradle on a Docker box should go there: %+v", d)
+	}
+	if d := Route(`zsh -lc 'ls -la'`, wt, []string{wt}, nil, false); d.Remote {
 		t.Fatalf("a wrapped light command went remote: %+v", d)
 	}
 }

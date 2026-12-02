@@ -119,7 +119,7 @@ func TestBuildBox(t *testing.T) {
 	mmu.Lock()
 	order := strings.Join(calls, ",")
 	mmu.Unlock()
-	if !strings.HasPrefix(order, "sync list,sync create,sync flush") {
+	if !strings.HasPrefix(order, "sync list,sync create,sync resume,sync flush") {
 		t.Fatalf("mutagen calls: %s", order)
 	}
 

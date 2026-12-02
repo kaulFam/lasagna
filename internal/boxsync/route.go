@@ -60,6 +60,10 @@ var MacOnly = map[string]bool{
 	"claude": true, "codex": true, "agy": true, "brigade": true, "acli": true, "say": true,
 }
 
+// dockerProgs need the Mac's Docker, unless the box has its own: then
+// they run there, next to the builds that use them.
+var dockerProgs = map[string]bool{"docker": true, "docker-compose": true}
+
 // LocalEnv, set on a command (`LASAGNA_LOCAL=1 npm test`), keeps it on
 // this Mac.
 const LocalEnv = "LASAGNA_LOCAL"
@@ -106,9 +110,10 @@ var separators = regexp.MustCompile(`&&|\|\||;|\||&|\n`)
 // Route decides where command runs for a work whose builds go to a box.
 // cwd is the agent's directory; worktrees are the work's own worktrees,
 // the only places synced to the box; extra is more heavy programs this
-// repo names (config build_box.heavy). A line goes to the box when it has
-// a heavy command and nothing that needs this Mac.
-func Route(command, cwd string, worktrees, extra []string) Decision {
+// repo names (config build_box.heavy); docker says the box runs Docker. A
+// line goes to the box when it has a heavy command and nothing that needs
+// this Mac.
+func Route(command, cwd string, worktrees, extra []string, docker bool) Decision {
 	line := strings.TrimSpace(command)
 	if line == "" {
 		return Decision{}
@@ -120,7 +125,7 @@ func Route(command, cwd string, worktrees, extra []string) Decision {
 		return Decision{}
 	}
 	if inner, ok := unwrap(line); ok {
-		d := Route(inner, cwd, worktrees, extra)
+		d := Route(inner, cwd, worktrees, extra, docker)
 		if d.Remote && d.Command == "" {
 			d.Command = inner
 		}
@@ -133,6 +138,10 @@ func Route(command, cwd string, worktrees, extra []string) Decision {
 			continue
 		}
 		prog := filepath.Base(words[0])
+		if docker && dockerProgs[prog] {
+			heavy = true
+			continue
+		}
 		if MacOnly[prog] {
 			if heavy || anyHeavy(line, extra) {
 				return Decision{Reason: "it also runs " + prog + ", which needs this Mac"}

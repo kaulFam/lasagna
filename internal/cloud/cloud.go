@@ -34,6 +34,16 @@ type Spec struct {
 	DiskGiB         int
 	AutoStopMinutes int
 	Labels          map[string]string
+	// Docker asks for a machine whose image runs Docker Engine.
+	Docker bool
+}
+
+// DockerReady is a provider that reports whether Docker Engine is up on a
+// machine made with Spec.Docker.
+type DockerReady interface {
+	// DockerState is the engine's state ("ready", "starting", "failed",
+	// "not_present"…) and, when there is one, why.
+	DockerState(ctx context.Context, id string) (state, reason string, err error)
 }
 
 // Machine states, the provider's own mapped to these.

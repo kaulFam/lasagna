@@ -104,8 +104,13 @@ func ClaudeMD(w api.Work) string {
 		}
 		b.WriteString("\n## Builds run on build box " + name + "\n\n")
 		b.WriteString("This work's heavy commands (builds, installs, tests, type checks: gradle, npm/pnpm/yarn, tsc, jest, pytest, go, make and the like) run on the cloud build box " + name + ", not on this Mac. Lasagna sends them there for you and syncs this work's worktrees both ways; you don't need to do anything to use it. To make that work:\n")
-		b.WriteString("- Run them from this work's worktrees, plainly, one per command: `./gradlew test`, not wrapped in `zsh -lc '…'` and not on the same line as git, gh, docker or paths outside the worktrees (a mixed line runs on this Mac).\n")
-		b.WriteString("- The box has no Docker. Don't start Docker on this Mac for these builds; tests that need Docker (Testcontainers) are left to CI, or run on this Mac only if the user asks.\n")
+		if w.BuildBox.Docker {
+			b.WriteString("- Run them from this work's worktrees, plainly, one per command: `./gradlew test`, not wrapped in `zsh -lc '…'` and not on the same line as git, gh or paths outside the worktrees (a mixed line runs on this Mac).\n")
+			b.WriteString("- The box has Docker: docker and docker compose run there, and tests that need Docker (Testcontainers) work on the box. Don't start Docker on this Mac for these builds.\n")
+		} else {
+			b.WriteString("- Run them from this work's worktrees, plainly, one per command: `./gradlew test`, not wrapped in `zsh -lc '…'` and not on the same line as git, gh, docker or paths outside the worktrees (a mixed line runs on this Mac).\n")
+			b.WriteString("- The box has no Docker. Don't start Docker on this Mac for these builds; tests that need Docker (Testcontainers) are left to CI, or run on this Mac only if the user asks.\n")
+		}
 		b.WriteString("- The box has the repos' tools already (mise, JDK, Node, Postgres or Redis when the repo uses them).\n")
 	}
 	return b.String()

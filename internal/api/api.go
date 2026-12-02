@@ -83,6 +83,9 @@ type BuildBox struct {
 	ID       string `json:"id"`
 	Name     string `json:"name,omitempty"`
 	Fallback string `json:"fallback,omitempty"`
+	// Docker says the box was set up with Docker (set by the daemon from
+	// the box's needs), so docker commands run there too.
+	Docker bool `json:"docker,omitempty"`
 }
 
 // FallbackLocal runs a command on this Mac when its box can't wake.
@@ -1036,6 +1039,16 @@ type Need struct {
 	Name    string   `json:"name"`
 	Version string   `json:"version,omitempty"`
 	From    []string `json:"from,omitempty"`
+}
+
+// WantsDocker says the needs include Docker on the box.
+func WantsDocker(needs []Need) bool {
+	for _, n := range needs {
+		if n.Kind == "docker" {
+			return true
+		}
+	}
+	return false
 }
 
 // ScanResult is GET /machines/scan: what the repos need, and the machine

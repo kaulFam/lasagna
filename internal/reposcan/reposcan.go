@@ -7,6 +7,7 @@ package reposcan
 import (
 	"bufio"
 	"encoding/json"
+	"io/fs"
 	"os"
 	"path/filepath"
 	"regexp"
@@ -155,8 +156,55 @@ func (s *scanner) repo(dir string) {
 			for _, svc := range composeServices(text) {
 				s.add("service", svc.name, svc.version, rel(f))
 			}
+			s.add("docker", "docker", "", rel(f))
 		}
 	}
+	if exists("Dockerfile") {
+		s.add("docker", "docker", "", rel("Dockerfile"))
+	}
+	if f := testcontainers(dir); f != "" {
+		s.add("docker", "docker", "", rel(f))
+	}
+}
+
+// buildFiles are the files that name a repo's test dependencies.
+var buildFiles = map[string]bool{
+	"build.gradle": true, "build.gradle.kts": true, "libs.versions.toml": true,
+	"pom.xml": true, "package.json": true,
+}
+
+// skipDirs are never looked in for build files.
+var skipDirs = map[string]bool{
+	".git": true, "node_modules": true, "build": true, "target": true, ".gradle": true, "dist": true,
+}
+
+// testcontainers returns the first build file (relative to dir) within
+// three levels that uses Testcontainers, whose tests need Docker; "" if
+// none.
+func testcontainers(dir string) string {
+	found := ""
+	_ = filepath.WalkDir(dir, func(path string, d fs.DirEntry, err error) error {
+		if err != nil {
+			return nil
+		}
+		rel, _ := filepath.Rel(dir, path)
+		if d.IsDir() {
+			if path != dir && (skipDirs[d.Name()] || strings.Count(rel, string(filepath.Separator)) >= 3) {
+				return filepath.SkipDir
+			}
+			return nil
+		}
+		if !buildFiles[d.Name()] {
+			return nil
+		}
+		b, err := os.ReadFile(path)
+		if err == nil && strings.Contains(strings.ToLower(string(b)), "testcontainers") {
+			found = filepath.ToSlash(rel)
+			return filepath.SkipAll
+		}
+		return nil
+	})
+	return found
 }
 
 // tool records a tool, noting JVM and Node repos for the size guess.
