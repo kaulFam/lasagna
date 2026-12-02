@@ -93,6 +93,24 @@ enum SampleData {
         ChatCall(tool: "Bash", summary: "lasagna box exec --work w-cac8 -- 'pnpm build'", ok: false, running: true, at: ago(41)),
     ])
 
+    /// The same turn as the daemon marks it now: the transcript keeps the
+    /// commands as Claude wrote them, and the calls carry the box (or why
+    /// one stayed on this Mac).
+    static let markedChat = ChatItem(id: "m1", kind: ChatKind.tools, tookMs: 252_000, calls: [
+        ChatCall(tool: "Edit", summary: "/work/w-cac8/web/src/login/session.ts", ok: true,
+                 path: "/work/w-cac8/web/src/login/session.ts", added: 12, removed: 4),
+        ChatCall(tool: "Bash", summary: "pnpm test -- src/login", ok: true, box: "crispy-rigatoni"),
+        ChatCall(tool: "Bash", summary: "pnpm lint", ok: true, box: "crispy-rigatoni"),
+        ChatCall(tool: "Bash", summary: "pnpm test && open coverage/index.html", ok: true,
+                 local: "it also runs open, which needs this Mac"),
+        ChatCall(tool: "Bash", summary: "pnpm build", ok: true, box: "crispy-rigatoni"),
+    ])
+
+    /// One routed command still running on the box.
+    static let runningOnBox = ChatItem(id: "m2", kind: ChatKind.tools, tookMs: 0, calls: [
+        ChatCall(tool: "Bash", summary: "./gradlew test", ok: false, running: true, at: ago(130), box: "crispy-rigatoni"),
+    ])
+
     /// A turn in progress on another machine: a reply, then a subagent
     /// still running, with a long test run under it.
     static let liveChat: [ChatItem] = [

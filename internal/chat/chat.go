@@ -200,7 +200,7 @@ func (p *Parser) assistant(l line, at time.Time) {
 					first: at, last: at})
 			}
 			g := p.open
-			call := api.ChatCall{Tool: b.Name, Summary: Summary(b.Name, b.Input), Running: true, At: stamp(at), Path: editPath(b.Name, b.Input)}
+			call := api.ChatCall{ID: b.ID, Tool: b.Name, Summary: Summary(b.Name, b.Input), Running: true, At: stamp(at), Path: editPath(b.Name, b.Input)}
 			if a, ok := p.agents[b.ID]; ok {
 				call.Agent = &a
 				delete(p.agents, b.ID)

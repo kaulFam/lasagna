@@ -359,6 +359,7 @@ func (s *Server) routeToBox(w api.Work, cfg setup.Config, g api.Guard, cmd strin
 	name := firstNonEmpty(w.BuildBox.Name, w.BuildBox.ID)
 	if !d.Remote {
 		if d.Reason != "" {
+			s.noteRoute(w.ID, g.ToolUseID, routeNote{Local: d.Reason})
 			return api.GuardDecision{Context: fmt.Sprintf("Ran on this Mac, not on build box %s: %s. Split it so the heavy part is its own command to run it on the box.", name, d.Reason)}
 		}
 		return api.GuardDecision{}
@@ -372,6 +373,7 @@ func (s *Server) routeToBox(w api.Work, cfg setup.Config, g api.Guard, cmd strin
 		run = d.Command
 	}
 	in["command"] = "lasagna box exec --work " + w.ID + " -- " + shellQuote(run)
+	s.noteRoute(w.ID, g.ToolUseID, routeNote{Box: name})
 	return api.GuardDecision{UpdatedInput: in, Context: "This command ran on build box " + name + "; files it wrote are synced back."}
 }
 

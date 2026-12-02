@@ -22,6 +22,7 @@ struct Elapsed: View {
 /// terminal's spinner: "Working · 9m 28s".
 struct WorkingLine: View {
     let since: Date?
+    @Environment(\.boxActivity) private var box
 
     var body: some View {
         HStack(spacing: 8) {
@@ -31,6 +32,11 @@ struct WorkingLine: View {
                 if since != nil {
                     Text("·").foregroundStyle(Palette.faint)
                     Elapsed(since: since)
+                }
+                if let box, box.isBusy {
+                    Text("·").foregroundStyle(Palette.faint)
+                    Image(systemName: "server.rack").font(.system(size: 10, weight: .semibold)).foregroundStyle(Palette.box)
+                    Text(box.isWaking ? "waking \(box.box)" : "building on \(box.box)").foregroundStyle(Palette.box)
                 }
             }
         }
@@ -42,12 +48,17 @@ struct WorkingLine: View {
 }
 
 /// A call still running: "Running Bash: gh pr checks 815 --watch · 6m 32s".
+/// On a build box it says so first ("Running on cheesy-fettuccine · Bash:
+/// ./gradlew test · 2m 10s"), or "Waking cheesy-fettuccine…" while the box
+/// starts for it.
 struct RunningCallRow: View {
     let call: ChatCall
     @Environment(\.buildBoxName) private var boxName
+    @Environment(\.boxActivity) private var activity
 
     var body: some View {
-        let onBox = call.tool == "Bash" ? BoxCommand.inner(call.summary) : nil
+        let box = call.ranOn(boxName)
+        let command = (call.tool == "Bash" ? BoxCommand.inner(call.summary) : nil) ?? call.summary
         HStack(spacing: 6) {
             ProgressView().controlSize(.mini).scaleEffect(0.8)
             if let h = call.helper {
@@ -57,16 +68,39 @@ struct RunningCallRow: View {
                 if let cli = HelperRunGroup.harness(h.harness) {
                     Text("in \(cli)").foregroundStyle(Palette.muted)
                 }
-            } else {
-                Text("Running \(ToolName.pretty(call.tool))\(call.summary.isEmpty ? "" : ":")")
-                    .foregroundStyle(Palette.text2)
+            } else if let box, activity?.isWaking == true {
+                Image(systemName: "server.rack").font(.system(size: 10, weight: .semibold)).foregroundStyle(Palette.box)
+                Text("Waking \(box)…")
+                    .fontWeight(.medium)
+                    .foregroundStyle(Palette.box)
                     .layoutPriority(1)
-                Text(onBox ?? call.summary)
+                Text(command)
                     .font(Theme.mono)
                     .foregroundStyle(Palette.muted)
                     .lineLimit(1)
                     .truncationMode(.middle)
-                if onBox != nil { OnBoxBadge(name: boxName) }
+            } else if let box {
+                Text("Running on").foregroundStyle(Palette.text2)
+                OnBoxBadge(name: box)
+                Text("·").foregroundStyle(Palette.faint)
+                Text("\(ToolName.pretty(call.tool)):")
+                    .foregroundStyle(Palette.text2)
+                    .layoutPriority(1)
+                Text(command)
+                    .font(Theme.mono)
+                    .foregroundStyle(Palette.muted)
+                    .lineLimit(1)
+                    .truncationMode(.middle)
+            } else {
+                Text("Running \(ToolName.pretty(call.tool))\(call.summary.isEmpty ? "" : ":")")
+                    .foregroundStyle(Palette.text2)
+                    .layoutPriority(1)
+                Text(call.summary)
+                    .font(Theme.mono)
+                    .foregroundStyle(Palette.muted)
+                    .lineLimit(1)
+                    .truncationMode(.middle)
+                if let why = call.local { OnThisMacBadge(reason: why) }
             }
             if let at = call.date {
                 Text("·").foregroundStyle(Palette.faint)
@@ -85,6 +119,7 @@ struct CallRow: View {
     @Environment(\.buildBoxName) private var boxName
 
     var body: some View {
+        let box = call.ranOn(boxName)
         let onBox = call.tool == "Bash" ? BoxCommand.inner(call.summary) : nil
         HStack(alignment: .firstTextBaseline, spacing: 8) {
             Image(systemName: call.isRunning ? "circle.dotted" : call.ok ? "checkmark" : "xmark")
@@ -100,7 +135,7 @@ struct CallRow: View {
                 .truncationMode(.middle)
                 .foregroundStyle(Palette.muted)
                 .textSelection(.enabled)
-            if onBox != nil { OnBoxBadge(name: boxName) }
+            if let box { OnBoxBadge(name: box) } else if let why = call.local { OnThisMacBadge(reason: why) }
             if let a = call.added, let r = call.removed, a + r > 0 {
                 LineCounts(added: a, removed: r)
             }

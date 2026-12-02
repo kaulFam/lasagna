@@ -15,13 +15,15 @@
         "tool": "Bash",
         "summary": "git status --short",
         "ok": true,
-        "at": "2026-10-20T15:28:32Z"
+        "at": "2026-10-20T15:28:32Z",
+        "id": "toolu_01XWqHhm4Vh4CdXD6NbV51A8"
       },
       {
         "tool": "Agent",
         "summary": "Read the unit log",
         "ok": true,
-        "at": "2026-10-20T15:28:41Z"
+        "at": "2026-10-20T15:28:41Z",
+        "id": "toolu_01Bk1ZJ65ZLmgsDp1Lqu9E8X"
       }
     ]
   },
@@ -47,19 +49,22 @@
         "tool": "Agent",
         "summary": "Read the integration log",
         "ok": true,
-        "at": "2026-10-20T15:29:02Z"
+        "at": "2026-10-20T15:29:02Z",
+        "id": "toolu_018FtzXJdQzhQunJcHw43ns7"
       },
       {
         "tool": "Agent",
         "summary": "Read the e2e log",
         "ok": true,
-        "at": "2026-10-20T15:29:10Z"
+        "at": "2026-10-20T15:29:10Z",
+        "id": "toolu_01AP45952qaNrdt5x3A3pmx6"
       },
       {
         "tool": "Agent",
         "summary": "Check the summary table",
         "ok": true,
-        "at": "2026-10-20T15:29:17Z"
+        "at": "2026-10-20T15:29:17Z",
+        "id": "toolu_01VBLztu8mfr5EErraigNBN3"
       }
     ]
   },
@@ -79,7 +84,8 @@
         "tool": "Bash",
         "summary": "gh pr view 123 --json state,title",
         "ok": true,
-        "at": "2026-10-20T15:29:22Z"
+        "at": "2026-10-20T15:29:22Z",
+        "id": "toolu_018XpKnYXjGb1RSUhGbYvSPd"
       }
     ]
   }

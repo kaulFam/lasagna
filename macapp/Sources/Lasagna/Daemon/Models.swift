@@ -150,6 +150,18 @@ struct Event: Codable {
     var detail: String?
     var items: [ChatItem]?
     var prompt: Prompt?
+    var boxActivity: BoxActivity?
+}
+
+/// What a work's build box is doing for it now: commands running there,
+/// and whether it's being woken for one ("box" events).
+struct BoxActivity: Codable, Hashable {
+    var box: String
+    var running: Int
+    var waking: Bool?
+
+    var isWaking: Bool { waking ?? false }
+    var isBusy: Bool { running > 0 || isWaking }
 }
 
 enum ChatKind {
@@ -196,8 +208,23 @@ struct ChatCall: Codable, Hashable {
     var agent: ChatAgent?
     /// A brigade run: a helper model doing a task for the agent.
     var helper: ChatHelper?
+    /// The call's id in the transcript.
+    var id: String?
+    /// The build box a routed command ran on (the daemon's record: the
+    /// transcript keeps Claude's command, not the rewritten one).
+    var box: String?
+    /// Why a heavy command ran on this Mac instead of the work's box.
+    var local: String?
 
     var isRunning: Bool { running ?? false }
+
+    /// The build box this call ran on: the daemon's mark, or a command
+    /// that still reads `lasagna box exec` (an older daemon).
+    func ranOn(_ workBox: String?) -> String? {
+        if let b = box, !b.isEmpty { return b }
+        if tool == "Bash", BoxCommand.inner(summary) != nil { return workBox ?? "build box" }
+        return nil
+    }
     var date: Date? { ChatItem.parse(at) }
 }
 

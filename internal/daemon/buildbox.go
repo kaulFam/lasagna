@@ -202,7 +202,10 @@ func (s *Server) PrepareBox(ctx context.Context, workID string, wait bool) (api.
 	if p == nil {
 		return s.fallback(out, errors.New(b.Provider+" isn't set up"))
 	}
-	if err := s.wakeBox(ctx, p, b.ID, wait); err != nil {
+	err = s.wakeBox(ctx, p, b.ID, wait)
+	// The chat shows "Waking <box>…" while it starts, and stops once it runs.
+	s.announceBox(w.ID)
+	if err != nil {
 		if errors.Is(err, errBoxWaking) {
 			return out, err
 		}
@@ -241,6 +244,7 @@ func (s *Server) PrepareBox(ctx context.Context, workID string, wait bool) (api.
 		}
 	}
 	out.Run = s.markBusy(p, b.ID, w.ID)
+	s.announceBox(w.ID)
 	s.pollPorts(p, b.ID)
 	return out, nil
 }
@@ -425,6 +429,7 @@ func (s *Server) DoneBox(workID, run string) error {
 		}
 	}
 	b.mu.Unlock()
+	s.announceBox(workID)
 	ctx, cancel := boxsync.Context()
 	defer cancel()
 	return s.mutagen().Flush(ctx, workLabel(workID))

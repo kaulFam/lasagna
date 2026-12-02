@@ -22,20 +22,23 @@
         "tool": "Bash",
         "summary": "unzip -o ~/Downloads/test-logs.zip -d /tmp/logs",
         "ok": true,
-        "at": "2026-10-22T14:00:00Z"
+        "at": "2026-10-22T14:00:00Z",
+        "id": "toolu_01EwQJ7S4Ps5dQHb2o6KYEaJ"
       },
       {
         "tool": "bash",
         "summary": "recent failures",
         "ok": false,
-        "at": "2026-10-22T14:00:02Z"
+        "at": "2026-10-22T14:00:02Z",
+        "id": "toolu_01R18gYwW8t2ydr8vRdvuyzc"
       },
       {
         "tool": "Bash",
         "summary": "ls /tmp/logs/missing",
         "ok": false,
         "running": true,
-        "at": "2026-10-22T14:00:09Z"
+        "at": "2026-10-22T14:00:09Z",
+        "id": "toolu_01TG3WXncXZzPLcXPQGPWKJQ"
       }
     ]
   }

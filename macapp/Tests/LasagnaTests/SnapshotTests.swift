@@ -22,6 +22,11 @@ final class SnapshotTests: XCTestCase {
             ("live-progress", SampleData.store(selected: "mini:w-92fa")),
             ("asking", SampleData.store(selected: "w-1a2b")),
             ("build-box-work", SampleData.store(selected: "w-cac8")),
+            ("build-box-building", {
+                let s = SampleData.store(selected: "w-cac8")
+                s.state.boxes["w-cac8"] = BoxActivity(box: "crispy-rigatoni", running: 1)
+                return s
+            }()),
         ]
         let down = SampleData.store()
         down.daemonDown = true
@@ -101,6 +106,35 @@ final class SnapshotTests: XCTestCase {
             .padding(24)
             .background(Palette.canvas)
             .environment(SampleData.store())), CGSize(width: 760, height: 420)),
+            ("box-running", AnyView(VStack(alignment: .leading, spacing: 14) {
+                ToolGroup(item: SampleData.runningOnBox)
+                WorkingLine(since: Date().addingTimeInterval(-568))
+            }
+            .padding(24)
+            .frame(width: 760, alignment: .leading)
+            .background(Palette.canvas)
+            .environment(\.buildBoxName, "crispy-rigatoni")
+            .environment(\.boxActivity, BoxActivity(box: "crispy-rigatoni", running: 1))
+            .environment(SampleData.store(selected: "w-cac8"))), CGSize(width: 760, height: 140)),
+            ("box-waking", AnyView(VStack(alignment: .leading, spacing: 14) {
+                ToolGroup(item: SampleData.runningOnBox)
+                WorkingLine(since: Date().addingTimeInterval(-40))
+            }
+            .padding(24)
+            .frame(width: 760, alignment: .leading)
+            .background(Palette.canvas)
+            .environment(\.buildBoxName, "crispy-rigatoni")
+            .environment(\.boxActivity, BoxActivity(box: "crispy-rigatoni", running: 0, waking: true))
+            .environment(SampleData.store(selected: "w-cac8"))), CGSize(width: 760, height: 140)),
+            ("box-group-done", AnyView(VStack(alignment: .leading, spacing: 18) {
+                ToolGroup(item: SampleData.markedChat)
+                ToolGroup(item: SampleData.markedChat, open: true)
+            }
+            .padding(24)
+            .frame(width: 760, alignment: .leading)
+            .background(Palette.canvas)
+            .environment(\.buildBoxName, "crispy-rigatoni")
+            .environment(SampleData.store(selected: "w-cac8"))), CGSize(width: 760, height: 330)),
             ("routed-command", AnyView(VStack(alignment: .leading, spacing: 18) {
                 ToolGroup(item: SampleData.routedChat, open: true)
                 Spacer()

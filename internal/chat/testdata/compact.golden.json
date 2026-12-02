@@ -9,7 +9,8 @@
         "tool": "Bash",
         "summary": "ls -la ~/Downloads | tail -5",
         "ok": true,
-        "at": "2026-10-20T18:26:25Z"
+        "at": "2026-10-20T18:26:25Z",
+        "id": "toolu_01C8our3H42SJs8rYDDbd5QD"
       }
     ]
   },

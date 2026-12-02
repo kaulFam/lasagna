@@ -186,7 +186,7 @@ func (s *Server) chatNews(id string) {
 		changed = changed[len(changed)-freshTail:]
 	}
 	s.mu.Lock()
-	s.broadcast(api.Event{Type: "chat", ID: id, Items: changed})
+	s.broadcast(api.Event{Type: "chat", ID: id, Items: s.markRoutes(id, changed)})
 	s.mu.Unlock()
 }
 
@@ -266,10 +266,10 @@ func (s *Server) chatHandler(w http.ResponseWriter, r *http.Request) {
 	if len(changed) > 0 && !fresh {
 		// Read here first: the other clients hear of it too.
 		s.mu.Lock()
-		s.broadcast(api.Event{Type: "chat", ID: wk.ID, Items: changed})
+		s.broadcast(api.Event{Type: "chat", ID: wk.ID, Items: s.markRoutes(wk.ID, changed)})
 		s.mu.Unlock()
 	}
-	writeJSON(w, http.StatusOK, chat.Page(all, r.URL.Query().Get("after"), limit))
+	writeJSON(w, http.StatusOK, chat.Page(s.markRoutes(wk.ID, all), r.URL.Query().Get("after"), limit))
 }
 
 // modeHandler is GET /works/{id}/mode: the model the agent last answered

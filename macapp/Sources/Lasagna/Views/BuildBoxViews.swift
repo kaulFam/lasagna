@@ -28,6 +28,10 @@ private struct BuildBoxNameKey: EnvironmentKey {
     static let defaultValue: String? = nil
 }
 
+private struct BoxActivityKey: EnvironmentKey {
+    static let defaultValue: BoxActivity? = nil
+}
+
 extension EnvironmentValues {
     /// The build box of the work whose chat is shown, for the "on <box>"
     /// badge on commands that ran there.
@@ -35,23 +39,67 @@ extension EnvironmentValues {
         get { self[BuildBoxNameKey.self] }
         set { self[BuildBoxNameKey.self] = newValue }
     }
+
+    /// What the shown work's build box is doing now (waking, running).
+    var boxActivity: BoxActivity? {
+        get { self[BoxActivityKey.self] }
+        set { self[BoxActivityKey.self] = newValue }
+    }
 }
 
-/// "on crispy-rigatoni": a command ran on the work's build box.
+/// The box a command ran on: a server icon and its name in a teal pill,
+/// so a command that ran on a build box can't be mistaken for one that
+/// ran here.
 struct OnBoxBadge: View {
     let name: String?
 
     var body: some View {
-        HStack(spacing: 3) {
-            Image(systemName: "server.rack").font(.system(size: 9, weight: .medium))
-            Text("on " + ((name ?? "").isEmpty ? "build box" : name!))
+        HStack(spacing: 4) {
+            Image(systemName: "server.rack").font(.system(size: 9, weight: .semibold))
+            Text((name ?? "").isEmpty ? "build box" : name!)
+        }
+        .font(.system(size: 11, weight: .semibold))
+        .foregroundStyle(Palette.box)
+        .padding(.horizontal, 7)
+        .frame(height: 18)
+        .background(Palette.box.opacity(0.16), in: Capsule())
+        .fixedSize()
+        .help("Ran on build box \((name ?? "").isEmpty ? "" : name!)")
+    }
+}
+
+/// A heavy command that ran on this Mac although the work builds on a
+/// box, with why as the tooltip.
+struct OnThisMacBadge: View {
+    let reason: String
+
+    var body: some View {
+        HStack(spacing: 4) {
+            Image(systemName: "laptopcomputer").font(.system(size: 9, weight: .semibold))
+            Text("on this Mac")
         }
         .font(.system(size: 11, weight: .medium))
-        .foregroundStyle(Palette.primary)
-        .padding(.horizontal, 6)
+        .foregroundStyle(Palette.muted)
+        .padding(.horizontal, 7)
         .frame(height: 18)
-        .background(Palette.primary.opacity(0.12), in: Capsule())
+        .background(Palette.raised, in: Capsule())
         .fixedSize()
+        .help("Ran on this Mac, not the build box: " + reason)
+    }
+}
+
+/// A small dot that pulses while a work's build box runs its commands.
+struct PulsingDot: View {
+    var color: Color = Palette.box
+    @State private var on = false
+
+    var body: some View {
+        Circle()
+            .fill(color)
+            .frame(width: 6, height: 6)
+            .opacity(on ? 0.35 : 1)
+            .animation(.easeInOut(duration: 0.8).repeatForever(autoreverses: true), value: on)
+            .onAppear { on = true }
     }
 }
 
@@ -65,6 +113,7 @@ struct BuildsChip: View {
         let boxes = store.buildBoxes
         let current = work.buildBox.flatMap { b in boxes.first { $0.cloud?.id == b.id } }
         let ports = current?.cloud?.sync?.ports ?? []
+        HStack(spacing: 6) {
         Menu {
             Section("Builds run on") {
                 Toggle(isOn: Binding(get: { work.buildBox == nil }, set: { if $0 { store.setBuildBox(work.id, nil) } })) {
@@ -91,20 +140,25 @@ struct BuildsChip: View {
                 Image(systemName: work.buildBox == nil ? "laptopcomputer" : "server.rack")
                     .font(.system(size: 10, weight: .medium))
                 Text(work.buildBox.map { "Builds: " + $0.title } ?? "Builds: This Mac")
+
                 if !ports.isEmpty {
                     Text("· \(ports.count) port\(ports.count == 1 ? "" : "s")").foregroundStyle(Palette.muted)
                 }
             }
             .font(.system(size: 12, weight: .medium))
-            .foregroundStyle(work.buildBox == nil ? Palette.muted : Palette.primary)
+            .foregroundStyle(work.buildBox == nil ? Palette.muted : Palette.box)
             .padding(.horizontal, 7)
             .frame(height: 20)
-            .background((work.buildBox == nil ? Palette.raised : Palette.primary.opacity(0.12)), in: Capsule())
+            .background((work.buildBox == nil ? Palette.raised : Palette.box.opacity(0.12)), in: Capsule())
         }
         .menuStyle(.borderlessButton)
         .menuIndicator(.hidden)
         .fixedSize()
         .help("Where this work's builds and tests run")
+            if work.buildBox != nil, let a = store.state.boxes[work.id], a.isBusy {
+                BoxActivityPill(activity: a)
+            }
+        }
     }
 }
 
@@ -210,5 +264,25 @@ struct BoxSyncSection: View {
         if h.paused == true { return Palette.faint }
         if (h.conflicts ?? 0) > 0 { return Palette.warning }
         return Palette.success
+    }
+}
+
+/// Beside the Builds chip while the work's box runs its commands: a
+/// pulsing dot and "building" (or "waking" while it starts).
+struct BoxActivityPill: View {
+    let activity: BoxActivity
+
+    var body: some View {
+        HStack(spacing: 5) {
+            PulsingDot()
+            Text(activity.isWaking ? "waking" : activity.running > 1 ? "building · \(activity.running)" : "building")
+        }
+        .font(.system(size: 11, weight: .semibold))
+        .foregroundStyle(Palette.box)
+        .padding(.horizontal, 7)
+        .frame(height: 20)
+        .background(Palette.box.opacity(0.14), in: Capsule())
+        .fixedSize()
+        .help(activity.isWaking ? "Waking \(activity.box) for a command" : "Running on \(activity.box)")
     }
 }

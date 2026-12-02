@@ -79,6 +79,15 @@ struct ToolGroup: View {
     let item: ChatItem
     @State private var open: Bool
     @State private var hovering = false
+    @Environment(\.buildBoxName) private var boxName
+
+    /// How many of a group's calls ran on a build box, and its name
+    /// ("3 on cheesy-fettuccine"), or nil when none did.
+    static func onBox(_ calls: [ChatCall], _ workBox: String?) -> (count: Int, box: String)? {
+        let boxes = calls.compactMap { $0.ranOn(workBox) }
+        guard let first = boxes.first else { return nil }
+        return (boxes.count, first)
+    }
 
     init(item: ChatItem, open: Bool = false) {
         self.item = item
@@ -109,6 +118,11 @@ struct ToolGroup: View {
                         }
                     } else {
                         Text("Worked for \(Self.took(item.tookMs))")
+                        if let n = Self.onBox(calls, boxName) {
+                            Text("·").foregroundStyle(Palette.faint)
+                            Image(systemName: "server.rack").font(.system(size: 10, weight: .semibold)).foregroundStyle(Palette.box)
+                            Text("\(n.count) on \(n.box)").foregroundStyle(Palette.box)
+                        }
                     }
                     Image(systemName: "chevron.right")
                         .font(.system(size: 9, weight: .semibold))

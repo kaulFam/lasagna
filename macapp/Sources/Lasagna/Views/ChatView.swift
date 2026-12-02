@@ -17,6 +17,7 @@ struct WorkView: View {
             } else {
                 ChatView(work: work)
                     .environment(\.buildBoxName, work.buildBox?.title)
+                    .environment(\.boxActivity, work.buildBox == nil ? nil : store.state.boxes[work.id])
                 VStack(spacing: 10) {
                     if let p = store.prompt(work.id) {
                         PromptCard(work: work, prompt: p)

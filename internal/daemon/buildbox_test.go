@@ -50,7 +50,7 @@ func TestBuildBox(t *testing.T) {
 			}}
 	})()
 	t.Setenv("DAYTONA_API_KEY", "dtn_sample_123")
-	c, _ := start(t)
+	c, _, srv := startServer(t)
 	w, tree := workWithRepo(t, c, "Invoice retries")
 	mu.Lock()
 	machines["sb-al-dente-penne"] = &cloud.Machine{ID: "sb-al-dente-penne", Name: "al-dente-penne", State: cloud.Stopped}
@@ -62,12 +62,22 @@ func TestBuildBox(t *testing.T) {
 	}
 
 	// Routing, through the guard.
-	d, err := c.Guard(api.Guard{Work: w.ID, Tool: "Bash", Cwd: tree, Input: map[string]any{"command": "./gradlew test", "run_in_background": true}})
+	d, err := c.Guard(api.Guard{Work: w.ID, Tool: "Bash", Cwd: tree, ToolUseID: "toolu_heavy", Input: map[string]any{"command": "./gradlew test", "run_in_background": true}})
 	if err != nil || d.UpdatedInput == nil || d.UpdatedInput["command"] != "lasagna box exec --work "+w.ID+" -- './gradlew test'" || d.UpdatedInput["run_in_background"] != true {
 		t.Fatalf("heavy: %+v %v", d, err)
 	}
-	if d, _ := c.Guard(api.Guard{Work: w.ID, Tool: "Bash", Cwd: tree, Input: map[string]any{"command": "npm test && open coverage/index.html"}}); d.UpdatedInput != nil || !strings.Contains(d.Context, "open") {
+	if d, _ := c.Guard(api.Guard{Work: w.ID, Tool: "Bash", Cwd: tree, ToolUseID: "toolu_mixed", Input: map[string]any{"command": "npm test && open coverage/index.html"}}); d.UpdatedInput != nil || !strings.Contains(d.Context, "open") {
 		t.Fatalf("mixed: %+v", d)
+	}
+	// The chat marks each call with where it ran, from the daemon's own
+	// record: the transcript keeps Claude's command, not the rewritten one.
+	marked := srv.MarkRoutes(w.ID, []api.ChatItem{{Kind: api.ChatTools, Calls: []api.ChatCall{
+		{ID: "toolu_heavy", Tool: "Bash", Summary: "./gradlew test"},
+		{ID: "toolu_mixed", Tool: "Bash", Summary: "npm test && open coverage/index.html"},
+		{ID: "toolu_other", Tool: "Bash", Summary: "ls"},
+	}}})
+	if cs := marked[0].Calls; cs[0].Box != "al-dente-penne" || cs[1].Box != "" || !strings.Contains(cs[1].Local, "open") || cs[2].Box != "" || cs[2].Local != "" {
+		t.Fatalf("marked calls: %+v", cs)
 	}
 	if d, _ := c.Guard(api.Guard{Work: w.ID, Tool: "Bash", Cwd: tree, Input: map[string]any{"command": "LASAGNA_LOCAL=1 npm test"}}); d.UpdatedInput != nil || d.Context != "" {
 		t.Fatalf("forced local: %+v", d)

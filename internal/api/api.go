@@ -343,6 +343,9 @@ type Event struct {
 	// Prompt is the dialog a work's agent shows, on a "prompt" event; none
 	// means the dialog is gone.
 	Prompt *Prompt `json:"prompt,omitempty"`
+	// BoxActivity is what a work's build box is doing for it, on a "box"
+	// event.
+	BoxActivity *BoxActivity `json:"box_activity,omitempty"`
 }
 
 // Kinds of chat item.
@@ -423,6 +426,24 @@ type ChatCall struct {
 	// Helper is a run a brigade helper (another model in its own CLI) did
 	// for the agent.
 	Helper *ChatHelper `json:"helper,omitempty"`
+	// ID is the call's id in the transcript.
+	ID string `json:"id,omitempty"`
+	// Box is the build box a routed command ran on. The transcript keeps
+	// the command as Claude wrote it, not as Lasagna rewrote it, so this
+	// comes from the daemon's own record of what it routed.
+	Box string `json:"box,omitempty"`
+	// Local is why a heavy command ran on this Mac instead of the work's
+	// box (it also ran git, say), when that was the case.
+	Local string `json:"local,omitempty"`
+}
+
+// BoxActivity is what a work's build box is doing for it now, sent as a
+// "box" event: how many of its commands run there, and whether the box is
+// being woken for one.
+type BoxActivity struct {
+	Box     string `json:"box"`
+	Running int    `json:"running"`
+	Waking  bool   `json:"waking,omitempty"`
 }
 
 // ChatHelper is one brigade run: the helper it ran on (e.g. sol), the
@@ -682,6 +703,9 @@ type Guard struct {
 	Input map[string]any `json:"input,omitempty"`
 	// Cwd is the agent's working directory when it made the call.
 	Cwd string `json:"cwd,omitempty"`
+	// ToolUseID is the call's id in the transcript, so where it ran can be
+	// shown on it in the chat.
+	ToolUseID string `json:"tool_use_id,omitempty"`
 }
 
 // GuardDecision is the daemon's answer. Deny with a reason, or nothing to

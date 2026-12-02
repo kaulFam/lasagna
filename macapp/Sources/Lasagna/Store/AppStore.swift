@@ -37,6 +37,8 @@ struct StoreState: Equatable {
     var works: [Work] = []
     var chats: [String: ChatThread] = [:]
     var prompts: [String: Prompt] = [:]
+    /// What each work's build box is doing for it now.
+    var boxes: [String: BoxActivity] = [:]
 
     mutating func apply(_ ev: Event) {
         switch ev.type {
@@ -56,6 +58,7 @@ struct StoreState: Equatable {
             works.removeAll { $0.id == id }
             chats[id] = nil
             prompts[id] = nil
+            boxes[id] = nil
         case "status":
             guard let id = ev.id, let i = works.firstIndex(where: { $0.id == id }) else { return }
             works[i].status = ev.status ?? works[i].status
@@ -65,6 +68,9 @@ struct StoreState: Equatable {
             guard let id = ev.id, var t = chats[id], t.loaded else { return }
             t.merge(ev.items ?? [])
             chats[id] = t
+        case "box":
+            guard let id = ev.id else { return }
+            boxes[id] = (ev.boxActivity?.isBusy ?? false) ? ev.boxActivity : nil
         case "prompt":
             guard let id = ev.id else { return }
             if let p = ev.prompt, !p.isEmpty {
