@@ -8,7 +8,7 @@ Run it from the folder that holds your repos:
 
 ```sh
 cd ~/code/my-work-dir
-curl -fsSL https://raw.githubusercontent.com/kaulFam/lasagna/main/install.sh | sh
+curl -fsSL https://raw.githubusercontent.com/vaibhavkaul/lasagna/main/install.sh | sh
 ```
 
 `install.sh` downloads the binary for your OS and CPU from the latest GitHub release into `~/.local/bin/lasagna`, and tells you how to add that folder to your `PATH` if it isn't there. At a terminal it then asks "Run lasagna setup now in <folder>?" and runs [setup](#setup) for you (it reads your answers from the terminal even under `curl | sh`). Say no, or run it from a script, and it prints the next step instead. If Lasagna is already set up it skips the question, and if its daemon is running it restarts it on the new binary.

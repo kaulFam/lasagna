@@ -1,7 +1,7 @@
 #!/bin/sh
 # Installs the latest Lasagna release to ~/.local/bin/lasagna.
 #
-#   curl -fsSL https://raw.githubusercontent.com/kaulFam/lasagna/main/install.sh | sh
+#   curl -fsSL https://raw.githubusercontent.com/vaibhavkaul/lasagna/main/install.sh | sh
 #
 # Then, when a person is at a terminal, it offers to run `lasagna setup` in
 # the current folder, which finds the repos, checks logins and tools and
@@ -19,7 +19,7 @@
 # (tests use it in place of /dev/tty).
 set -eu
 
-repo="kaulFam/lasagna"
+repo="vaibhavkaul/lasagna"
 bin_dir="${LASAGNA_BIN_DIR:-$HOME/.local/bin}"
 
 case "$(uname -s)" in
