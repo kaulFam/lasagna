@@ -42,18 +42,13 @@ func TestWithStatus(t *testing.T) {
 	}
 }
 
-// agy keeps no login file, so it counts as signed in only when brigade
-// offers its models; a login Tools already read is kept.
-func TestSignedInFromRoster(t *testing.T) {
-	no := false
-	tools := []api.HelperTool{{Name: Brigade, Installed: true}, {Name: Codex, Installed: true, LoggedIn: &no}, {Name: Agy, Installed: true}}
-	roster := []api.HelperAgent{{Name: "sol", Harness: "codex"}}
-	got := SignedInFromRoster(tools, roster)
-	if got[0].LoggedIn != nil || *got[1].LoggedIn || got[2].LoggedIn == nil || *got[2].LoggedIn {
-		t.Fatalf("without agy's models: %+v", got)
-	}
-	got = SignedInFromRoster(tools, append(roster, api.HelperAgent{Name: "neon", Harness: "agy"}))
-	if !*got[2].LoggedIn {
-		t.Fatal("agy's models are offered, but it reads logged out")
+func TestOlderThan(t *testing.T) {
+	for _, c := range []struct {
+		a    string
+		want bool
+	}{{"0.15.0", true}, {"0.18.0", false}, {"0.18.1", false}, {"1.0.0", false}, {"v0.17.9", true}, {"garbled", false}} {
+		if got := OlderThan(c.a, MinBrigade); got != c.want {
+			t.Errorf("OlderThan(%q) = %v", c.a, got)
+		}
 	}
 }

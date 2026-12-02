@@ -18,32 +18,55 @@ enum HelperSetup {
         switch name {
         case "brigade":
             return Guide(what: "Runs a task on another model in its own CLI and hands back the reply.",
-                         steps: [Step(label: "Install", command: "mise use -g github:sddamico/brigade")],
+                         steps: [Step(label: "Install", command: "mise use -g github:sddamico/brigade@latest")],
                          docs: "https://github.com/sddamico/brigade")
         case "codex":
             return Guide(what: "OpenAI's CLI, for sol, astra and terra.",
-                         steps: [Step(label: "Install", command: "npm install -g @openai/codex"),
-                                 Step(label: "Log in", command: "codex login")],
+                         steps: [Step(label: "Install", command: "brew install --cask codex"),
+                                 Step(label: "Sign in", command: "codex login")],
                          docs: "https://github.com/openai/codex")
         case "agy":
-            return Guide(what: "Google's Antigravity CLI, for neon, hydrogen, carbon and argon.",
-                         steps: [], docs: "https://antigravity.google")
+            return Guide(what: "Google's Antigravity CLI, for neon, hydrogen and carbon.",
+                         steps: [Step(label: "Install", command: "brew install --cask antigravity-cli"),
+                                 Step(label: "Sign in", command: "agy login")],
+                         docs: "https://antigravity.google/product/antigravity-cli")
         default:
             return nil
         }
     }
 
+    /// The steps still to do: installing only while it isn't installed (or
+    /// brigade is too old), signing in only once it is.
+    static func todo(_ t: HelperTool) -> [Step] {
+        guard let g = guide(t.name) else { return [] }
+        if !t.installed || t.outdated == true { return g.steps.filter { $0.label == "Install" } }
+        return g.steps.filter { $0.label != "Install" }
+    }
+
     /// A tool's state in words.
     static func state(_ t: HelperTool) -> String {
         guard t.installed else { return "Not installed" }
+        if t.outdated == true { return "Version \(t.version ?? "?") is too old: update it" }
+        if t.name == "brigade" { return t.version.map { "Installed, \($0)" } ?? "Installed" }
         switch t.loggedIn {
-        case true?: return "Installed, logged in"
-        case false?: return "Installed, not logged in"
-        case nil: return "Installed"
+        case true?: return "Signed in"
+        case false?: return "Not signed in"
+        case nil: return "Installed, sign-in not checked"
         }
     }
 
-    static func ok(_ t: HelperTool) -> Bool { t.installed && t.loggedIn != false }
+    /// Ready to use: brigade installed and new enough; a model CLI
+    /// installed and known to be signed in.
+    static func ok(_ t: HelperTool) -> Bool {
+        guard t.installed, t.outdated != true else { return false }
+        return t.name == "brigade" || t.loggedIn == true
+    }
+
+    /// Whether the row should warn (yellow): missing, old or logged out,
+    /// as opposed to a login Lasagna can't check (grey).
+    static func warn(_ t: HelperTool) -> Bool {
+        !t.installed || t.outdated == true || t.loggedIn == false
+    }
 }
 
 /// Settings > Models: what helpers need and whether this Mac has it, who
@@ -143,17 +166,17 @@ struct ToolRow: View {
         let guide = HelperSetup.guide(tool.name)
         VStack(alignment: .leading, spacing: 6) {
             HStack(spacing: 8) {
-                Image(systemName: HelperSetup.ok(tool) ? "checkmark.circle.fill" : "circle.dashed")
-                    .foregroundStyle(HelperSetup.ok(tool) ? Palette.success : Palette.faint)
+                Image(systemName: HelperSetup.ok(tool) ? "checkmark.circle.fill" : HelperSetup.warn(tool) ? "exclamationmark.circle" : "questionmark.circle")
+                    .foregroundStyle(HelperSetup.ok(tool) ? Palette.success : HelperSetup.warn(tool) ? Palette.warning : Palette.faint)
                 Text(tool.title).fontWeight(.semibold)
                 Spacer()
                 Text(HelperSetup.state(tool)).font(Theme.meta)
-                    .foregroundStyle(HelperSetup.ok(tool) ? Color.secondary : Palette.warning)
+                    .foregroundStyle(HelperSetup.warn(tool) ? Palette.warning : Color.secondary)
             }
             if let guide {
                 Text(guide.what).font(Theme.meta).foregroundStyle(.secondary)
                 if !HelperSetup.ok(tool) {
-                    ForEach(guide.steps, id: \.self) { step in
+                    ForEach(HelperSetup.todo(tool), id: \.self) { step in
                         HStack(spacing: 8) {
                             Text(step.label).font(Theme.meta).foregroundStyle(.secondary).frame(width: 44, alignment: .leading)
                             Text(step.command).font(Theme.mono).textSelection(.enabled).lineLimit(1)
@@ -166,7 +189,7 @@ struct ToolRow: View {
                         }
                     }
                     if let url = URL(string: guide.docs) {
-                        SwiftUI.Link(guide.steps.isEmpty ? "How to install it" : "Its docs", destination: url).font(Theme.meta)
+                        SwiftUI.Link("Its docs", destination: url).font(Theme.meta)
                     }
                 }
             }

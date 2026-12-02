@@ -59,6 +59,15 @@ func (f Finder) Tools() []api.HelperTool {
 		return t
 	}
 	brigade := tool(Brigade, "brigade")
+	if brigade.Installed {
+		ctx, cancel := context.WithTimeout(context.Background(), 3*time.Second)
+		out, err := f.Run(ctx, brigade.Path, "--version")
+		cancel()
+		if err == nil {
+			brigade.Version = strings.TrimSpace(strings.TrimPrefix(strings.TrimSpace(string(out)), "brigade"))
+			brigade.Outdated = OlderThan(brigade.Version, MinBrigade)
+		}
+	}
 	codex := tool(Codex, "Codex CLI")
 	if codex.Installed {
 		// Codex keeps its login in $CODEX_HOME/auth.json.
@@ -238,24 +247,25 @@ func WithStatus(roster []api.HelperAgent, tools []api.HelperTool) []api.HelperAg
 	return out
 }
 
-// SignedInFromRoster fills in the login of a CLI that Tools couldn't read,
-// from brigade's roster. Brigade lists a CLI's models only once that CLI is
-// signed in, so an installed CLI with no models in the roster is logged out.
-// It only fills in what Tools left unknown (agy keeps no login file to read).
-func SignedInFromRoster(tools []api.HelperTool, roster []api.HelperAgent) []api.HelperTool {
-	offered := map[string]bool{}
-	for _, a := range roster {
-		if t := toolFor(a.Harness); t != "" {
-			offered[t] = true
+// MinBrigade is the oldest brigade Lasagna works with: older ones don't
+// offer Antigravity's models.
+const MinBrigade = "0.18.0"
+
+// OlderThan reports whether version a (like "0.15.0") is older than b. An
+// unreadable version isn't called older.
+func OlderThan(a, b string) bool {
+	pa, pb := strings.Split(strings.TrimPrefix(a, "v"), "."), strings.Split(strings.TrimPrefix(b, "v"), ".")
+	for i := 0; i < len(pb); i++ {
+		var x, y int
+		if i < len(pa) {
+			if _, err := fmt.Sscanf(pa[i], "%d", &x); err != nil {
+				return false
+			}
+		}
+		fmt.Sscanf(pb[i], "%d", &y)
+		if x != y {
+			return x < y
 		}
 	}
-	out := make([]api.HelperTool, len(tools))
-	for i, t := range tools {
-		if t.Installed && t.LoggedIn == nil && toolFor(t.Name) != "" {
-			in := offered[t.Name]
-			t.LoggedIn = &in
-		}
-		out[i] = t
-	}
-	return out
+	return false
 }

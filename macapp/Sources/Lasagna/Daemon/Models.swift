@@ -363,6 +363,8 @@ struct HelperTool: Codable, Hashable {
     var installed: Bool
     var loggedIn: Bool?
     var path: String?
+    var version: String?
+    var outdated: Bool?
 }
 
 struct HelperAgent: Codable, Hashable, Identifiable {
