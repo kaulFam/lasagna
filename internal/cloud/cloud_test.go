@@ -203,7 +203,7 @@ func TestDaytona(t *testing.T) {
 	lp, _ := body["lifecycle_policy"].(map[string]any)
 	labels, _ := body["labels"].(map[string]any)
 	if body["cpu"] != 4.0 || body["memory_mib"] != 16384.0 || body["disk_mib"] != float64(DefaultDiskGiB*1024) ||
-		body["persistent"] != true || lp["idle_expiry_seconds"] != 1800.0 || lp["on_idle_timeout"] != "stop" ||
+		body["persistent"] != true || lp["idle_expiry_seconds"] != 1800.0 || lp["on_idle_timeout"] != "stop" || lp["timeout_seconds"] != 86400.0 || lp["on_timeout"] != "stop" ||
 		labels[Label] != "1" || labels[LabelName] != "api-box" || labels[LabelRepos] != "api,web" {
 		t.Fatalf("create body: %v", body)
 	}

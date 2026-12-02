@@ -258,6 +258,10 @@ func (d *Daytona) Create(ctx context.Context, spec Spec) (Machine, error) {
 		"lifecycle_policy": map[string]any{
 			"idle_expiry_seconds": idle * 60,
 			"on_idle_timeout":     "stop",
+			// Daytona's default lifetime pauses a box 5 minutes after every
+			// start, busy or not: a build would be cut off mid-run.
+			"timeout_seconds": daytonaLifetime,
+			"on_timeout":      "stop",
 		},
 		"wait_seconds": 0,
 	}
@@ -323,8 +327,19 @@ func (d *Daytona) List(ctx context.Context) ([]Machine, error) {
 	return out, nil
 }
 
+// daytonaLifetime is the longest a box runs from a start (the plan's
+// maximum, 24h); the idle stop is what normally stops it.
+const daytonaLifetime = 86400
+
 func (d *Daytona) Start(ctx context.Context, id string) error {
-	return d.do(ctx, http.MethodPost, d.base()+"/sandboxes/"+url.PathEscape(id)+"/start", nil, nil)
+	if err := d.do(ctx, http.MethodPost, d.base()+"/sandboxes/"+url.PathEscape(id)+"/start", nil, nil); err != nil {
+		return err
+	}
+	// Boxes made before the lifetime was set at create still carry the
+	// 5-minute default. Best effort: the box runs either way.
+	_ = d.do(ctx, http.MethodPatch, d.base()+"/sandboxes/"+url.PathEscape(id)+"/lifecycle-policy",
+		map[string]any{"timeout_seconds": daytonaLifetime, "on_timeout": "stop"}, nil)
+	return nil
 }
 
 func (d *Daytona) Stop(ctx context.Context, id string) error {

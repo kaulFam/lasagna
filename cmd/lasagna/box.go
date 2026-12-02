@@ -164,6 +164,8 @@ func RemoteScript(run, dir, command string) string {
 	// config files (mise refuses an untrusted mise.toml).
 	return "mkdir -p \"$HOME/.lasagna-runs\" && echo $$ > " + pidFile +
 		" && export MISE_TRUSTED_CONFIG_PATHS=\"$HOME/lasagna\"" +
+		// Without a UTF-8 locale Java can't open non-ASCII file names.
+		" && export LANG=C.UTF-8 LC_ALL=C.UTF-8" +
 		" && cd " + shellQuote(dir) + " && exec bash -lc " + shellQuote(command)
 }
 
