@@ -3,9 +3,11 @@ package boxsync
 import (
 	"context"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"strings"
 	"testing"
+	"time"
 )
 
 // Heavy commands in the work's worktrees go to the box; a line that also
@@ -126,4 +128,37 @@ func TestRouteUnwrapsShellWrappers(t *testing.T) {
 	if d := Route(`zsh -lc 'ls -la'`, wt, []string{wt}, nil); d.Remote {
 		t.Fatalf("a wrapped light command went remote: %+v", d)
 	}
+}
+
+// With the real mutagen (LASAGNA_REAL_MUTAGEN=1), Lasagna starts its own
+// daemon on its own data directory even when Mutagen is registered as a
+// login service, and stops it again.
+func TestRealMutagenDaemon(t *testing.T) {
+	if os.Getenv("LASAGNA_REAL_MUTAGEN") == "" || !Installed() {
+		t.Skip("set LASAGNA_REAL_MUTAGEN=1 with mutagen installed")
+	}
+	m := Mutagen{DataDir: t.TempDir()}
+	ctx, cancel := context.WithTimeout(context.Background(), 20*time.Second)
+	defer cancel()
+	if _, err := m.call(ctx, "sync", "list"); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := os.Stat(filepath.Join(m.DataDir, "daemon", "daemon.lock")); err != nil {
+		t.Fatalf("no daemon in Lasagna's data dir: %v", err)
+	}
+	b, err := os.ReadFile(filepath.Join(m.DataDir, "daemon.pid"))
+	if err != nil {
+		t.Fatalf("no pid saved for Lasagna's daemon: %v", err)
+	}
+	pid := strings.TrimSpace(string(b))
+	if err := m.StopDaemon(); err != nil {
+		t.Fatal(err)
+	}
+	for i := 0; i < 20; i++ {
+		if exec.Command("kill", "-0", pid).Run() != nil {
+			return
+		}
+		time.Sleep(250 * time.Millisecond)
+	}
+	t.Fatal("Lasagna's mutagen daemon is still running after StopDaemon")
 }
