@@ -44,8 +44,10 @@ struct WorkingLine: View {
 /// A call still running: "Running Bash: gh pr checks 815 --watch · 6m 32s".
 struct RunningCallRow: View {
     let call: ChatCall
+    @Environment(\.buildBoxName) private var boxName
 
     var body: some View {
+        let onBox = call.tool == "Bash" ? BoxCommand.inner(call.summary) : nil
         HStack(spacing: 6) {
             ProgressView().controlSize(.mini).scaleEffect(0.8)
             if let h = call.helper {
@@ -59,11 +61,12 @@ struct RunningCallRow: View {
                 Text("Running \(ToolName.pretty(call.tool))\(call.summary.isEmpty ? "" : ":")")
                     .foregroundStyle(Palette.text2)
                     .layoutPriority(1)
-                Text(call.summary)
+                Text(onBox ?? call.summary)
                     .font(Theme.mono)
                     .foregroundStyle(Palette.muted)
                     .lineLimit(1)
                     .truncationMode(.middle)
+                if onBox != nil { OnBoxBadge(name: boxName) }
             }
             if let at = call.date {
                 Text("·").foregroundStyle(Palette.faint)
@@ -79,8 +82,10 @@ struct RunningCallRow: View {
 /// One tool call on a line: its mark, tool and main input.
 struct CallRow: View {
     let call: ChatCall
+    @Environment(\.buildBoxName) private var boxName
 
     var body: some View {
+        let onBox = call.tool == "Bash" ? BoxCommand.inner(call.summary) : nil
         HStack(alignment: .firstTextBaseline, spacing: 8) {
             Image(systemName: call.isRunning ? "circle.dotted" : call.ok ? "checkmark" : "xmark")
                 .font(.system(size: 10, weight: .bold))
@@ -89,12 +94,13 @@ struct CallRow: View {
             Text(ToolName.pretty(call.tool))
                 .font(.system(size: 12, weight: .medium))
                 .foregroundStyle(Palette.text2)
-            Text(call.summary)
+            Text(onBox ?? call.summary)
                 .font(Theme.mono)
                 .lineLimit(1)
                 .truncationMode(.middle)
                 .foregroundStyle(Palette.muted)
                 .textSelection(.enabled)
+            if onBox != nil { OnBoxBadge(name: boxName) }
             if let a = call.added, let r = call.removed, a + r > 0 {
                 LineCounts(added: a, removed: r)
             }

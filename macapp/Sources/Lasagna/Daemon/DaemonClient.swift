@@ -216,6 +216,12 @@ final class DaemonClient: @unchecked Sendable {
         try await call("PATCH", work(id), ["pinned": pinned])
     }
 
+    /// Moves the work's heavy commands to a build box, or back to this Mac
+    /// with BuildBox.thisMac.
+    func setBuildBox(_ id: String, _ box: BuildBox) async throws -> Work {
+        try await call("PATCH", work(id), ["build_box": box])
+    }
+
     /// Asks to open a PR. The daemon holds it until the user says yes on
     /// the work's approval card, so this waits as long as that can take.
     func openPR(_ id: String, _ pr: NewPR) async throws -> OpenedPR {

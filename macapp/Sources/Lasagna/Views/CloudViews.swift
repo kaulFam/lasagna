@@ -688,6 +688,9 @@ struct CloudMachineCard: View {
                 .foregroundStyle(Palette.faint)
             }
             .font(.system(size: 12)).foregroundStyle(Palette.muted)
+            if let sync = box.sync {
+                BoxSyncSection(sync: sync)
+            }
             if let busy {
                 HStack(spacing: 8) {
                     ProgressView().controlSize(.small)
@@ -725,6 +728,8 @@ struct CloudMachineCard: View {
                     Button("Start") { act("start") }.buttonStyle(LasagnaButton())
                 } else if box.state == "running" {
                     Button("Stop") { act("stop") }.buttonStyle(LasagnaButton())
+                        .disabled((box.sync?.busy ?? 0) > 0)
+                        .help((box.sync?.busy ?? 0) > 0 ? "A command is running on it; stop it once that finishes" : "")
                     if ["ready", "failed", "setup not confirmed"].contains(box.phase ?? "") {
                         Button("Re-run setup") { act("setup") }.buttonStyle(LasagnaButton())
                     }

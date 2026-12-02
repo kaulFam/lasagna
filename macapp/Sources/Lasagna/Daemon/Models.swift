@@ -35,6 +35,8 @@ struct Work: Codable, Identifiable, Hashable {
     var node: String?
     var offline: Bool?
     var pinned: Bool?
+    /// The build box its heavy commands run on; nil runs them on this Mac.
+    var buildBox: BuildBox?
 
     var isPinned: Bool { pinned ?? false }
     var isRemote: Bool { node != nil && node != "" }
@@ -342,6 +344,46 @@ struct CreateWork: Codable {
     var node: String?
     /// Helpers on or off for this work; nil takes the machine's default.
     var helpers: Bool?
+    /// The build box its heavy commands run on; nil is this Mac.
+    var buildBox: BuildBox?
+}
+
+/// Where a work's heavy commands run: a cloud machine at a provider. An
+/// empty id, sent in a PATCH, moves them back to this Mac.
+struct BuildBox: Codable, Hashable {
+    var provider: String
+    var id: String
+    var name: String?
+    /// "local" runs a command on this Mac when the box can't wake; nil
+    /// fails it with the reason.
+    var fallback: String?
+
+    var title: String { (name ?? "").isEmpty ? id : name! }
+    static let thisMac = BuildBox(provider: "", id: "")
+}
+
+/// A build box's sync for the works building on it: their ids, the ports
+/// forwarded from it, each sync session's state, and commands running.
+struct BoxSync: Codable, Hashable {
+    var works: [String]?
+    var ports: [BoxPort]?
+    var health: [SyncHealth]?
+    var busy: Int?
+}
+
+/// A port the box listens on, forwarded to local on this Mac.
+struct BoxPort: Codable, Hashable {
+    var remote: Int
+    var local: Int
+}
+
+/// One sync session's state, as Mutagen reports it.
+struct SyncHealth: Codable, Hashable {
+    var name: String
+    var status: String
+    var conflicts: Int?
+    var error: String?
+    var paused: Bool?
 }
 
 /// GET /helpers: the other models a work's agent can hand tasks to through
@@ -545,6 +587,8 @@ struct CloudBox: Codable, Hashable {
     var startedAt: Int64?
     var error: String?
     var logTail: String?
+    /// The works building on it, its sync and forwarded ports.
+    var sync: BoxSync?
 }
 
 /// How much a machine has and uses (GET /machine).

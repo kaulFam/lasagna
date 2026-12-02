@@ -21,6 +21,7 @@ final class SnapshotTests: XCTestCase {
             ("question", SampleData.store(prompt: SampleData.question)),
             ("live-progress", SampleData.store(selected: "mini:w-92fa")),
             ("asking", SampleData.store(selected: "w-1a2b")),
+            ("build-box-work", SampleData.store(selected: "w-cac8")),
         ]
         let down = SampleData.store()
         down.daemonDown = true
@@ -100,6 +101,14 @@ final class SnapshotTests: XCTestCase {
             .padding(24)
             .background(Palette.canvas)
             .environment(SampleData.store())), CGSize(width: 760, height: 420)),
+            ("routed-command", AnyView(VStack(alignment: .leading, spacing: 18) {
+                ToolGroup(item: SampleData.routedChat, open: true)
+                Spacer()
+            }
+            .padding(24)
+            .background(Palette.canvas)
+            .environment(\.buildBoxName, "crispy-rigatoni")
+            .environment(SampleData.store(selected: "w-cac8"))), CGSize(width: 760, height: 300)),
             ("new-work-helpers", AnyView(NewWorkSheet(previewHelpers: SampleData.helpers).environment(SampleData.store())),
              CGSize(width: 520, height: 540)),
         ]

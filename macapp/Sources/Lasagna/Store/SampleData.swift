@@ -34,7 +34,8 @@ enum SampleData {
         Work(id: "w-cac8", summary: "Speed up login on the web app", status: Status.idle,
              created: Int64(now - 3 * 3600),
              repos: [WorkRepo(name: "web", worktree: "/work/w-cac8/web", branch: "WEB-142-login"),
-                     WorkRepo(name: "api", worktree: "/work/w-cac8/api", branch: "WEB-142-login")]),
+                     WorkRepo(name: "api", worktree: "/work/w-cac8/api", branch: "WEB-142-login")],
+             buildBox: BuildBox(provider: "daytona", id: "sb-1", name: "crispy-rigatoni")),
         // A work that never edited code: it only tracks PRs in two repos.
         Work(id: "w-7e10", summary: "Merge the release PRs once they're green", status: Status.idle,
              created: Int64(now - 4 * 3600),
@@ -82,6 +83,15 @@ enum SampleData {
         ]),
         ChatItem(id: "c9", kind: ChatKind.assistant, markdown: "The footer is on every invoice page now, with the company address and VAT number. The PDF tests pass."),
     ]
+
+    /// A turn on a work that builds on a box: its heavy commands went there.
+    static let routedChat = ChatItem(id: "r1", kind: ChatKind.tools, tookMs: 94_000, calls: [
+        ChatCall(tool: "Edit", summary: "/work/w-cac8/web/src/login/session.ts", ok: true,
+                 path: "/work/w-cac8/web/src/login/session.ts", added: 12, removed: 4),
+        ChatCall(tool: "Bash", summary: "lasagna box exec --work w-cac8 -- 'pnpm test -- src/login'", ok: true),
+        ChatCall(tool: "Bash", summary: "git status --short", ok: true),
+        ChatCall(tool: "Bash", summary: "lasagna box exec --work w-cac8 -- 'pnpm build'", ok: false, running: true, at: ago(41)),
+    ])
 
     /// A turn in progress on another machine: a reply, then a subagent
     /// still running, with a long test run under it.
@@ -166,7 +176,11 @@ enum SampleData {
             versions: "java  temurin-21.0.5\nnode  22.11.0\npnpm  9.12.0\npsql (PostgreSQL) 16.4",
             vcpu: 8, memoryGib: 16, diskGib: 20,
             repos: ["api", "web"], pricePerHour: 0.66, stoppedPerHour: 0.00162, costSoFar: 1.32, autoStopMinutes: 60,
-            createdAt: Int64(now - 7200), startedAt: Int64(now - 7200))),
+            createdAt: Int64(now - 7200), startedAt: Int64(now - 7200),
+            sync: BoxSync(works: ["w-cac8"], ports: [BoxPort(remote: 5173, local: 5173), BoxPort(remote: 8080, local: 8081)],
+                          health: [SyncHealth(name: "lasagna-w-cac8-web", status: "Watching for changes"),
+                                   SyncHealth(name: "lasagna-w-cac8-api", status: "Watching for changes", conflicts: 1)],
+                          busy: 1))),
         Machine(name: "saucy-fusilli", kind: "build", online: true, cloud: CloudBox(
             id: "sb-2", provider: "daytona", state: "running", phase: "installing tools", setupStep: "3/6 installing java 21",
             vcpu: 4, memoryGib: 8, diskGib: 20,
@@ -266,7 +280,7 @@ enum SampleData {
             addr: "127.0.0.1:9", token: "sample")))
         s.state.works = works
         for w in works {
-            let items = w.id == "w-324c" ? chat : w.id == "mini:w-92fa" ? liveChat : []
+            let items = w.id == "w-324c" ? chat : w.id == "mini:w-92fa" ? liveChat : w.id == "w-cac8" ? [routedChat] : []
             s.state.chats[w.id] = ChatThread(items: items, cursor: nil, loaded: true)
         }
         s.agentStates["w-324c"] = AgentState(model: "claude-opus-5-5", mode: PermissionMode.plan)

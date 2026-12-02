@@ -195,7 +195,9 @@ Need more room for builds? A **build box** is a machine at a cloud provider (Day
    Its tools install at first boot. That takes a few minutes, and the box shows each step ("installing java 21 (3/6)"). It's ready only once the install has finished and checked what it installed, which the box then lists. It stops itself after the idle time you pick.
 3. **Watch it.** Select it to see its size, prices, cost so far and state. Start, Stop, Re-run setup and Destroy are there; while one is under way the box shows it with a spinner ("Deleting…") until the provider confirms.
 
-Running a work's builds on a box (synced worktrees, heavy commands sent there, waking a stopped box) comes next.
+4. **Build a work on it.** New work asks where **Builds run on**: This Mac (the default) or one of your boxes. The work's header has the same **Builds** chip to switch any time. Claude keeps running on this Mac; its heavy commands (Gradle, Maven, npm, pnpm, yarn, tsc, jest, pytest, go, cargo, make and the like) run on the box, and the chat marks each one **on crispy-rigatoni**. A repo can add programs of its own: in `~/.lasagna/config.yaml`, give its entry under `repos:` a `build_box: {heavy: [buf]}`. A line that also needs this Mac (`npm test && git push`, or a path outside the work's worktrees) stays here, and Claude is told why so it can split it. Put `LASAGNA_LOCAL=1` in front of a command to keep it here.
+
+   A stopped box wakes on the first command ("Waking crispy-rigatoni… (about 30s)"). The work's worktrees are kept in sync with [Mutagen](https://mutagen.io) (setup offers to install it), two ways, with this Mac's copy winning a conflict; `node_modules`, build output and `.env` files stay where they are. Servers a command starts on the box are forwarded to `localhost`, and the work's details and the box show them, with each sync's health. A box can't be stopped while a command runs on it. Lasagna keeps its own Mutagen sessions (`~/.lasagna/mutagen`) and ssh setup (`~/.lasagna/ssh`), and never touches yours.
 
 ## The terminal UI
 

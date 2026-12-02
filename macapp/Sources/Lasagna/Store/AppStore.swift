@@ -666,6 +666,18 @@ final class AppStore {
         }
     }
 
+    /// The cloud build boxes a work can build on.
+    var buildBoxes: [Machine] { machines.filter { $0.cloud != nil } }
+
+    /// Where the work's heavy commands run: a box, or this Mac with nil.
+    func setBuildBox(_ id: String, _ m: Machine?) {
+        let box = m?.cloud.map { BuildBox(provider: $0.provider, id: $0.id, name: m?.name) } ?? .thisMac
+        run {
+            let w = try await self.client.setBuildBox(id, box)
+            self.state.apply(Event(type: "updated", work: w))
+        }
+    }
+
     func pin(_ id: String, _ pinned: Bool) {
         run {
             let w = try await self.client.setPinned(id, pinned)
@@ -697,9 +709,9 @@ final class AppStore {
     }
 
     func create(summary: String, jiraSpace: String, node: String?, images: [(String, Data)],
-                helpers: Bool? = nil) async throws {
+                helpers: Bool? = nil, buildBox: BuildBox? = nil) async throws {
         let req = CreateWork(summary: summary, jiraSpace: jiraSpace.isEmpty ? nil : jiraSpace,
-                             hold: images.isEmpty ? nil : true, node: node, helpers: helpers)
+                             hold: images.isEmpty ? nil : true, node: node, helpers: helpers, buildBox: buildBox)
         var w = try await client.create(req)
         if !images.isEmpty {
             for (name, data) in images { _ = try await client.attach(w.id, name: name, data: data) }
