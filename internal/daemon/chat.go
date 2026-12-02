@@ -573,7 +573,7 @@ var promptWait = 5 * time.Second
 // asksDialog reports whether a status means the agent shows one of Claude
 // Code's dialogs.
 func asksDialog(status, detail string) bool {
-	return status == api.StatusNeedsInput && (strings.HasPrefix(detail, "asks permission") || detail == "has a question for you")
+	return status == api.StatusNeedsInput && (strings.HasPrefix(detail, "asks permission") || detail == "has a question for you" || detail == NeedsAnswer)
 }
 
 // promptStatus follows a work's status for its dialogs: one that starts

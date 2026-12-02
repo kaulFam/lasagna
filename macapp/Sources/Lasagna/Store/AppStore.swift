@@ -325,7 +325,7 @@ final class AppStore {
             if let id = selectedID {
                 // Missed while away: load the chat again.
                 state.chats[id]?.loaded = false
-                Task { await loadChat(id) }
+                Task { await loadChat(id); await loadPrompt(id) }
             }
         case .down:
             Task {

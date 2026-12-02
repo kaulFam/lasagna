@@ -969,6 +969,10 @@ func StatusOf(h api.Hook) (status, detail string) {
 	return status, ""
 }
 
+// NeedsAnswer is the detail of a work showing a dialog Claude Code didn't
+// name: a permission or a question.
+const NeedsAnswer = "needs your answer"
+
 // NotificationDetail turns Claude Code's notification text into what the
 // rail says the work waits on.
 func NotificationDetail(msg string) string {
@@ -977,6 +981,10 @@ func NotificationDetail(msg string) string {
 	switch {
 	case strings.HasPrefix(msg, permission):
 		return "asks permission: " + strings.TrimSpace(strings.TrimPrefix(msg, permission))
+	case strings.TrimSuffix(msg, ".") == "Claude needs your permission":
+		// Newer Claude Code says this, naming no tool, for every dialog:
+		// a permission or an AskUserQuestion question.
+		return NeedsAnswer
 	}
 	return msg
 }

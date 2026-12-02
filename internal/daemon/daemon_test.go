@@ -488,6 +488,7 @@ func TestHookStatusDetail(t *testing.T) {
 		status, detail string
 	}{
 		{api.Hook{Event: "Notification", Payload: map[string]any{"message": "Claude needs your permission to use Bash"}}, api.StatusNeedsInput, "asks permission: Bash"},
+		{api.Hook{Event: "Notification", Payload: map[string]any{"notification_type": "permission_prompt", "message": "Claude needs your permission"}}, api.StatusNeedsInput, "needs your answer"},
 		{api.Hook{Event: "Notification", Payload: map[string]any{"message": "Claude is waiting for your input"}}, "", ""},
 		{api.Hook{Event: "Notification", Payload: map[string]any{"notification_type": "idle_prompt", "message": "Claude is idle"}}, "", ""},
 		{api.Hook{Event: "Notification", Payload: map[string]any{"notification_type": "elicitation_dialog", "message": "Pick one"}}, api.StatusNeedsInput, "has a question for you"},
