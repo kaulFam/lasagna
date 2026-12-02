@@ -188,3 +188,22 @@ func TestTranscriptOnOldDatabase(t *testing.T) {
 		t.Fatalf("transcript after reopening = %q", got)
 	}
 }
+
+// A work's build box keeps whether it runs Docker: routing and the work's
+// CLAUDE.md read it back.
+func TestBuildBoxKeepsDocker(t *testing.T) {
+	s, err := Open(filepath.Join(t.TempDir(), "l.db"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer s.Close()
+	if _, err := s.Insert(api.Work{ID: "w-1", Summary: "Fix login", Folder: "/f", Session: "w-1"}); err != nil {
+		t.Fatal(err)
+	}
+	if err := s.SetBuildBox("w-1", &api.BuildBox{Provider: "daytona", ID: "sb-1", Name: "crispy-rigatoni", Docker: true}); err != nil {
+		t.Fatal(err)
+	}
+	if w, err := s.Get("w-1"); err != nil || w.BuildBox == nil || !w.BuildBox.Docker {
+		t.Fatalf("box: %+v %v", w.BuildBox, err)
+	}
+}

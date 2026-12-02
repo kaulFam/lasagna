@@ -134,6 +134,11 @@ func Open(path string) (*Store, error) {
 		db.Close()
 		return nil, fmt.Errorf("adding works.transcript: %w", err)
 	}
+	// Whether a work's build box runs Docker, so docker commands go there.
+	if err := addColumn(db, "work_build_box", "docker", "INTEGER NOT NULL DEFAULT 0"); err != nil {
+		db.Close()
+		return nil, fmt.Errorf("adding work_build_box.docker: %w", err)
+	}
 	// Pinned works stay at the top of the rail and the app's sidebar.
 	if err := addColumn(db, "works", "pinned", "INTEGER NOT NULL DEFAULT 0"); err != nil {
 		db.Close()
@@ -364,8 +369,8 @@ func (s *Store) fill(w *api.Work) error {
 		return err
 	}
 	var b api.BuildBox
-	err = s.db.QueryRow(`SELECT provider, box_id, box_name, fallback FROM work_build_box WHERE work_id = ?`, w.ID).
-		Scan(&b.Provider, &b.ID, &b.Name, &b.Fallback)
+	err = s.db.QueryRow(`SELECT provider, box_id, box_name, fallback, docker FROM work_build_box WHERE work_id = ?`, w.ID).
+		Scan(&b.Provider, &b.ID, &b.Name, &b.Fallback, &b.Docker)
 	if err == nil {
 		w.BuildBox = &b
 	} else if !errors.Is(err, sql.ErrNoRows) {
@@ -383,9 +388,9 @@ func (s *Store) SetBuildBox(id string, b *api.BuildBox) error {
 	if b == nil || b.ID == "" {
 		return s.exec(`DELETE FROM work_build_box WHERE work_id = ?`, id)
 	}
-	return s.exec(`INSERT INTO work_build_box (work_id, provider, box_id, box_name, fallback) VALUES (?, ?, ?, ?, ?)
-		ON CONFLICT(work_id) DO UPDATE SET provider = excluded.provider, box_id = excluded.box_id, box_name = excluded.box_name, fallback = excluded.fallback`,
-		id, b.Provider, b.ID, b.Name, b.Fallback)
+	return s.exec(`INSERT INTO work_build_box (work_id, provider, box_id, box_name, fallback, docker) VALUES (?, ?, ?, ?, ?, ?)
+		ON CONFLICT(work_id) DO UPDATE SET provider = excluded.provider, box_id = excluded.box_id, box_name = excluded.box_name, fallback = excluded.fallback, docker = excluded.docker`,
+		id, b.Provider, b.ID, b.Name, b.Fallback, b.Docker)
 }
 
 // BuildBoxWorks lists the works building on a box.
