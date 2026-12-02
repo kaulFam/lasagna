@@ -185,6 +185,8 @@ final class AppStore {
     /// This machine and the joined ones, with how much room each has.
     /// Empty until loaded, or from a daemon too old to say.
     var machines: [Machine] = []
+    /// Cloud providers and whether each is set up (Settings > Providers).
+    var providers: [Provider] = []
     var completedCount = 0
     var search = ""
     var showTerminal = false
@@ -371,6 +373,11 @@ final class AppStore {
 
     /// Reloads the machines and their room. An older daemon has no
     /// /machines; the list then stays empty.
+    /// Reloads the cloud providers. An older daemon has none.
+    func refreshProviders() async {
+        if let p = try? await client.providers() { providers = p }
+    }
+
     func refreshMachines() async {
         if let m = try? await client.machines() { machines = m }
     }

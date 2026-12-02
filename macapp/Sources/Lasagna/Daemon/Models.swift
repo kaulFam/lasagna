@@ -450,9 +450,80 @@ struct Machine: Codable, Hashable, Identifiable {
     var online: Bool
     var lastSeen: Int64?
     var stats: MachineStats?
+    /// Set for a cloud machine Lasagna made at a provider.
+    var cloud: CloudBox?
+
+    var id: String { cloud?.id ?? name }
+    var isThis: Bool { this ?? false }
+}
+
+/// A cloud provider (GET /providers). The key itself never comes back.
+struct Provider: Codable, Hashable, Identifiable {
+    var name: String
+    var title: String
+    var configured: Bool
+    var source: String?
+    var ok: Bool
+    var error: String?
+    var account: String?
+    var maxVcpu: Int?
+    var maxMemoryGib: Int?
+    var pricePerVcpu: Double
+    var pricePerGibMem: Double
+    var keyUrl: String?
 
     var id: String { name }
-    var isThis: Bool { this ?? false }
+    /// Set up and accepted by the provider.
+    var ready: Bool { configured && ok }
+}
+
+/// One thing a cloud machine needs: a tool or a service, its version and
+/// the repo files that said so.
+struct Need: Codable, Hashable, Identifiable {
+    var kind: String
+    var name: String
+    var version: String?
+    var from: [String]?
+
+    var id: String { kind + "/" + name }
+}
+
+/// What the chosen repos need, and the size the scan suggests.
+struct ScanResult: Codable, Hashable {
+    var needs: [Need]
+    var vcpu: Int
+    var memoryGib: Int
+    var why: String
+}
+
+/// POST /machines/new.
+struct NewMachineRequest: Codable, Hashable {
+    var provider: String
+    var name: String
+    var repos: [String]
+    var needs: [Need]
+    var vcpu: Int
+    var memoryGib: Int
+    var autoStopMinutes: Int
+}
+
+/// A cloud machine: where, how big, what it costs, how far it is.
+struct CloudBox: Codable, Hashable {
+    var id: String
+    var provider: String
+    var state: String
+    var phase: String?
+    var vcpu: Int
+    var memoryGib: Int
+    var diskGib: Int
+    var repos: [String]?
+    var pricePerHour: Double
+    var costSoFar: Double
+    var autoStopMinutes: Int?
+    var createdAt: Int64?
+    var startedAt: Int64?
+    var error: String?
+    var logTail: String?
 }
 
 /// How much a machine has and uses (GET /machine).
@@ -481,4 +552,12 @@ struct MachineStats: Codable, Hashable {
 struct Battery: Codable, Hashable {
     var onBattery: Bool
     var percent: Int
+}
+
+/// A repo in the work dir (GET /repos).
+struct RepoName: Codable, Hashable, Identifiable {
+    var name: String
+    var path: String
+
+    var id: String { name }
 }

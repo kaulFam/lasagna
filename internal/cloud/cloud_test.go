@@ -1,0 +1,256 @@
+package cloud
+
+import (
+	"context"
+	"encoding/json"
+	"errors"
+	"net/http"
+	"net/http/httptest"
+	"os"
+	"path/filepath"
+	"strings"
+	"sync"
+	"testing"
+	"time"
+
+	"github.com/vaibhavkaul/lasagna/internal/api"
+)
+
+// A saved key is readable by the person only, an env var wins over it,
+// and removing it leaves the env var's key.
+func TestKeys(t *testing.T) {
+	env := map[string]string{}
+	k := Keys{Dir: filepath.Join(t.TempDir(), "providers"), Getenv: func(n string) string { return env[n] }}
+	if key, src := k.Load("daytona"); key != "" || src != "" {
+		t.Fatalf("no key yet: %q %q", key, src)
+	}
+	if err := k.Save("daytona", "  "); !errors.Is(err, ErrEmptyKey) {
+		t.Fatalf("empty key saved: %v", err)
+	}
+	if err := k.Save("daytona", "dtn_sample_123\n"); err != nil {
+		t.Fatal(err)
+	}
+	for path, want := range map[string]os.FileMode{k.Dir: 0o700, filepath.Join(k.Dir, "daytona.key"): 0o600} {
+		info, err := os.Stat(path)
+		if err != nil || info.Mode().Perm() != want {
+			t.Fatalf("%s mode %v, want %v (%v)", path, info.Mode().Perm(), want, err)
+		}
+	}
+	if key, src := k.Load("daytona"); key != "dtn_sample_123" || src != SourceFile {
+		t.Fatalf("saved key: %q %q", key, src)
+	}
+	env["DAYTONA_API_KEY"] = "dtn_from_env"
+	if key, src := k.Load("daytona"); key != "dtn_from_env" || src != SourceEnv {
+		t.Fatalf("env key: %q %q", key, src)
+	}
+	if err := k.Remove("daytona"); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := os.Stat(filepath.Join(k.Dir, "daytona.key")); !os.IsNotExist(err) {
+		t.Fatal("key file still there")
+	}
+	if _, src := k.Load("daytona"); src != SourceEnv {
+		t.Fatal("removing the saved key dropped the env one")
+	}
+}
+
+// fakeDaytona serves the V2 API and toolbox paths Lasagna uses, from the
+// contract's shapes, and records what it was sent.
+type fakeDaytona struct {
+	mu        sync.Mutex
+	sandboxes map[string]map[string]any
+	created   map[string]any
+	calls     []string
+	srv       *httptest.Server
+}
+
+func newFake(t *testing.T) *fakeDaytona {
+	f := &fakeDaytona{sandboxes: map[string]map[string]any{}}
+	f.srv = httptest.NewServer(http.HandlerFunc(f.serve))
+	t.Cleanup(f.srv.Close)
+	return f
+}
+
+func (f *fakeDaytona) serve(w http.ResponseWriter, r *http.Request) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	f.calls = append(f.calls, r.Method+" "+r.URL.Path)
+	if r.Header.Get("Authorization") != "Bearer dtn_sample_123" {
+		w.WriteHeader(http.StatusUnauthorized)
+		json.NewEncoder(w).Encode(map[string]any{"code": "UNAUTHORIZED", "message": "invalid API key"})
+		return
+	}
+	reply := func(status int, v any) {
+		w.Header().Set("Content-Type", "application/json")
+		w.WriteHeader(status)
+		json.NewEncoder(w).Encode(v)
+	}
+	path := r.URL.Path
+	switch {
+	case path == "/api-keys/current":
+		reply(200, map[string]any{"id": "k1", "project_id": "p1", "context": map[string]any{"org_id": "org-1", "org_name": "Sample Org", "project_name": "default"}})
+	case path == "/orgs/org-1/limits":
+		reply(200, map[string]any{"sandbox_resources": map[string]any{"max_cores": 8, "max_memory_mib": 32768}})
+	case path == "/sandboxes" && r.Method == http.MethodPost:
+		var body map[string]any
+		json.NewDecoder(r.Body).Decode(&body)
+		f.created = body
+		if body["memory_mib"].(float64) > 32768 {
+			reply(400, map[string]any{"code": "RESOURCE_LIMIT_EXCEEDED", "message": "memory_mib is over the plan's cap", "limit": "memory_mib", "max": 32768})
+			return
+		}
+		id := "sb-1"
+		f.sandboxes[id] = map[string]any{"id": id, "name": "auto-name", "status": "running", "cpu": body["cpu"],
+			"memory_mib": body["memory_mib"], "disk_mib": body["disk_mib"], "labels": body["labels"],
+			"created_at": "2026-12-02T09:00:00Z", "started_at": "2026-12-02T09:00:05Z",
+			"toolbox_proxy_url": f.srv.URL + "/toolbox", "lifecycle_policy": map[string]any{"idle_expiry_seconds": 3600}}
+		reply(202, map[string]any{"id": id, "status": "queued"})
+	case path == "/sandboxes/search":
+		var want map[string]string
+		json.Unmarshal([]byte(r.URL.Query().Get("labels")), &want)
+		var list []any
+		for _, sb := range f.sandboxes {
+			labels, _ := sb["labels"].(map[string]any)
+			if labels[Label] == want[Label] {
+				list = append(list, sb)
+			}
+		}
+		reply(200, map[string]any{"sandboxes": list, "next_cursor": ""})
+	case strings.HasPrefix(path, "/sandboxes/"):
+		rest := strings.TrimPrefix(path, "/sandboxes/")
+		id, action, _ := strings.Cut(rest, "/")
+		sb := f.sandboxes[id]
+		if sb == nil {
+			reply(404, map[string]any{"code": "SANDBOX_NOT_FOUND", "message": "no such sandbox"})
+			return
+		}
+		switch {
+		case r.Method == http.MethodGet && action == "":
+			reply(200, sb)
+		case action == "start":
+			sb["status"] = "running"
+			reply(202, map[string]any{"id": "op", "status": "pending"})
+		case action == "stop":
+			sb["status"] = "stopped"
+			reply(202, map[string]any{"id": "op", "status": "pending"})
+		case r.Method == http.MethodDelete:
+			delete(f.sandboxes, id)
+			reply(202, map[string]any{"id": "op", "status": "pending"})
+		}
+	case path == "/toolbox/sb-1/processes" && r.Method == http.MethodPost:
+		var body map[string]any
+		json.NewDecoder(r.Body).Decode(&body)
+		if body["shellCommand"] == "" {
+			reply(400, map[string]any{"message": "no command"})
+			return
+		}
+		reply(201, map[string]any{"id": "proc-1", "state": "running"})
+	case path == "/toolbox/sb-1/processes/proc-1/wait":
+		reply(200, map[string]any{"exitCode": 0})
+	case path == "/toolbox/sb-1/processes/proc-1/logs":
+		if r.URL.Query().Get("cursor") == "" {
+			reply(200, map[string]any{"frames": []any{map[string]any{"channel": "stdout", "data": "hello "}}, "nextCursor": "c1", "eof": false})
+		} else {
+			reply(200, map[string]any{"frames": []any{map[string]any{"channel": "stdout", "data": "box\n"}}, "nextCursor": "c2", "eof": true})
+		}
+	default:
+		reply(404, map[string]any{"message": "not in the fake: " + r.Method + " " + path})
+	}
+}
+
+// Check, create (sized in cores and MiB, persistent, labelled, stopping
+// when idle), list, a command, stop, start and delete, against the V2
+// shapes; the provider's own error comes back as it is.
+func TestDaytona(t *testing.T) {
+	f := newFake(t)
+	ctx := context.Background()
+	d := &Daytona{Key: "dtn_sample_123", BaseURL: f.srv.URL}
+
+	if _, err := (&Daytona{Key: "wrong", BaseURL: f.srv.URL}).Check(ctx); err == nil || !strings.Contains(err.Error(), "invalid API key") {
+		t.Fatalf("a bad key: %v", err)
+	}
+	acct, err := d.Check(ctx)
+	if err != nil || acct.Name != "Sample Org / default" || acct.MaxVCPU != 16 || acct.MaxMemoryGiB != 32 {
+		t.Fatalf("check: %+v %v", acct, err)
+	}
+
+	_, err = d.Create(ctx, Spec{Name: "api-box", VCPU: 8, MemoryGiB: 64})
+	var apiErr *APIError
+	if !errors.As(err, &apiErr) || !strings.Contains(err.Error(), "over the plan's cap") || !strings.Contains(err.Error(), "limit memory_mib: 32768") {
+		t.Fatalf("too big: %v", err)
+	}
+
+	m, err := d.Create(ctx, Spec{Name: "api-box", VCPU: 8, MemoryGiB: 16, AutoStopMinutes: 30, Labels: map[string]string{LabelRepos: "api,web"}})
+	if err != nil || m.ID != "sb-1" || m.State != Starting {
+		t.Fatalf("create: %+v %v", m, err)
+	}
+	body := f.created
+	lp, _ := body["lifecycle_policy"].(map[string]any)
+	labels, _ := body["labels"].(map[string]any)
+	if body["cpu"] != 4.0 || body["memory_mib"] != 16384.0 || body["disk_mib"] != float64(DefaultDiskGiB*1024) ||
+		body["persistent"] != true || lp["idle_expiry_seconds"] != 1800.0 || lp["on_idle_timeout"] != "stop" ||
+		labels[Label] != "1" || labels[LabelName] != "api-box" || labels[LabelRepos] != "api,web" {
+		t.Fatalf("create body: %v", body)
+	}
+
+	list, err := d.List(ctx)
+	if err != nil || len(list) != 1 || list[0].Name != "api-box" || list[0].VCPU != 8 || list[0].MemoryGiB != 16 ||
+		list[0].State != Running || list[0].AutoStopMinutes != 60 || list[0].StartedAt.IsZero() {
+		t.Fatalf("list: %+v %v", list, err)
+	}
+
+	res, err := d.Run(ctx, "sb-1", "echo hello box", time.Minute)
+	if err != nil || res.ExitCode != 0 || res.Output != "hello box\n" {
+		t.Fatalf("run: %+v %v", res, err)
+	}
+
+	if err := d.Stop(ctx, "sb-1"); err != nil {
+		t.Fatal(err)
+	}
+	if m, _ := d.Get(ctx, "sb-1"); m.State != Stopped {
+		t.Fatalf("after stop: %s", m.State)
+	}
+	if err := d.Start(ctx, "sb-1"); err != nil {
+		t.Fatal(err)
+	}
+	if err := d.Delete(ctx, "sb-1"); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := d.Get(ctx, "sb-1"); !errors.Is(err, ErrNotFound) {
+		t.Fatalf("after delete: %v", err)
+	}
+	if got := d.Price(8, 16, 20); got < 0.66 || got > 0.67 {
+		t.Fatalf("price for 8 vCPU / 16 GiB: %v", got)
+	}
+}
+
+// The install takes each tool at its version through mise and each
+// service through apt; anything that could break the shell is skipped.
+func TestBootstrap(t *testing.T) {
+	s := Bootstrap([]api.Need{
+		{Kind: "tool", Name: "node", Version: "22"},
+		{Kind: "tool", Name: "java", Version: "21"},
+		{Kind: "tool", Name: "pnpm"},
+		{Kind: "tool", Name: "go", Version: "1.26; rm -rf /"},
+		{Kind: "tool", Name: "zig", Version: "0.13"},
+		{Kind: "service", Name: "postgres", Version: "16"},
+		{Kind: "service", Name: "redis"},
+	})
+	for _, want := range []string{
+		"mise use -g --yes node@22 java@21 pnpm@latest\n",
+		"apt-get install -y -qq postgresql postgresql-contrib redis-server",
+		"$SUDO service postgresql start",
+		"skipped (not installed automatically): go zig",
+		"touch " + ReadyMarker,
+	} {
+		if !strings.Contains(s, want) {
+			t.Errorf("missing %q in:\n%s", want, s)
+		}
+	}
+	if strings.Contains(s, "rm -rf") {
+		t.Fatal("an unsafe version reached the script")
+	}
+	if strings.Contains(Bootstrap(nil), "apt-get install -y -qq postgresql") {
+		t.Fatal("services installed with none asked for")
+	}
+}

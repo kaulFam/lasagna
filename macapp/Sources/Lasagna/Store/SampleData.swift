@@ -161,7 +161,48 @@ enum SampleData {
             memTotal: 64 << 30, memUsed: 18 << 30, memPressure: "normal", diskFree: 1500 << 30, diskTotal: 1800 << 30,
             works: 2, working: 1, waiting: 0, agents: 2, agentMem: 2 << 30, room: 23)),
         Machine(name: "studio", version: "v0.2.1", online: false, lastSeen: Int64(now - 3 * 3600)),
+        Machine(name: "api-web-box", online: true, cloud: CloudBox(
+            id: "sb-1", provider: "daytona", state: "running", phase: "ready", vcpu: 8, memoryGib: 16, diskGib: 20,
+            repos: ["api", "web"], pricePerHour: 0.66, costSoFar: 1.32, autoStopMinutes: 60,
+            createdAt: Int64(now - 7200), startedAt: Int64(now - 7200))),
+        Machine(name: "billing-box", online: true, cloud: CloudBox(
+            id: "sb-2", provider: "daytona", state: "running", phase: "installing tools", vcpu: 4, memoryGib: 8, diskGib: 20,
+            repos: ["billing-service"], pricePerHour: 0.33, costSoFar: 0, autoStopMinutes: 30,
+            createdAt: Int64(now - 120), startedAt: Int64(now - 90))),
     ]
+
+    /// Daytona, not set up yet.
+    static let providersEmpty = [Provider(name: "daytona", title: "Daytona", configured: false, ok: false,
+                                          pricePerVcpu: 0.0504, pricePerGibMem: 0.0162,
+                                          keyUrl: "https://app.daytona.io/dashboard/keys")]
+
+    /// Daytona, connected.
+    static let providersConnected = [Provider(name: "daytona", title: "Daytona", configured: true, source: "file", ok: true,
+                                              account: "Sample Org / default", maxVcpu: 16, maxMemoryGib: 32,
+                                              pricePerVcpu: 0.0504, pricePerGibMem: 0.0162,
+                                              keyUrl: "https://app.daytona.io/dashboard/keys")]
+
+    static let repoNames = [RepoName(name: "api", path: "/code/api"), RepoName(name: "web", path: "/code/web"),
+                            RepoName(name: "billing-service", path: "/code/billing-service")]
+
+    static let scan = ScanResult(needs: [
+        Need(kind: "tool", name: "node", version: "22", from: ["web/package.json"]),
+        Need(kind: "tool", name: "pnpm", version: "9.12.0", from: ["web/package.json"]),
+        Need(kind: "tool", name: "java", version: "21", from: ["api/build.gradle.kts"]),
+        Need(kind: "tool", name: "gradle", version: "9.1.0", from: ["api/gradle/wrapper/gradle-wrapper.properties"]),
+        Need(kind: "service", name: "postgres", version: "16", from: ["web/compose.yaml"]),
+    ], vcpu: 8, memoryGib: 16, why: "Gradle or Maven builds want more cores and memory")
+
+    /// The New machine wizard at a step, with the sample scan taken in.
+    static func draft(_ step: NewMachineDraft.Step) -> NewMachineDraft {
+        var d = NewMachineDraft()
+        d.provider = "daytona"
+        d.repos = ["api", "web"]
+        d.apply(scan, provider: providersConnected[0])
+        d.skipped = ["service/postgres"]
+        d.step = step
+        return d
+    }
 
     /// A machine's helpers: brigade and Codex set up, Antigravity's CLI
     /// missing, so neon waits.
@@ -207,7 +248,8 @@ enum SampleData {
     ]
 
     @MainActor
-    static func store(selected: String = "w-324c", prompt: Prompt? = nil, terminal: Bool = false) -> AppStore {
+    static func store(selected: String = "w-324c", prompt: Prompt? = nil, terminal: Bool = false,
+                      providers: [Provider] = providersConnected) -> AppStore {
         // Nothing listens there, so nothing reaches a real daemon.
         let s = AppStore(client: DaemonClient(config: DaemonConfig(
             home: FileManager.default.temporaryDirectory.appendingPathComponent("lasagna-sample"),
@@ -229,6 +271,7 @@ enum SampleData {
         s.connection = .live
         s.nodes = nodes
         s.machines = machines
+        s.providers = providers
         s.completedCount = 12
         s.showTerminal = terminal
         for w in works { s.commands[w.id] = commands }

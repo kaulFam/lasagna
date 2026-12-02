@@ -122,6 +122,7 @@ func (s *Server) Machines(ctx context.Context) []api.Machine {
 	}
 	wg.Wait()
 	list = append(list, out...)
+	list = append(list, s.cloudMachines(ctx)...)
 	c.mu.Lock()
 	c.list, c.listAt = list, time.Now()
 	c.mu.Unlock()

@@ -8,6 +8,7 @@ struct SettingsView: View {
             GeneralSettings().tabItem { Label("General", systemImage: "gearshape") }
             WebSettings().tabItem { Label("Web", systemImage: "globe") }
             MachineSettings().tabItem { Label("Machines", systemImage: "desktopcomputer") }
+            ProvidersSettings().tabItem { Label("Providers", systemImage: "cloud") }
             ModelsSettings().tabItem { Label("Models", systemImage: "cpu") }
             JiraSettings().tabItem { Label("Jira", systemImage: "ticket") }
         }

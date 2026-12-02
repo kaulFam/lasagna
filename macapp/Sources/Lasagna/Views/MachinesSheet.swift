@@ -7,13 +7,36 @@ struct MachinesSheet: View {
     @Environment(\.dismiss) private var dismiss
     /// Off in previews and snapshots, which show the store as it is.
     var live = true
+    /// Set while the New machine wizard is open in the sheet.
+    @State var wizard: NewMachineDraft?
+    var wizardRepos: [RepoName] = []
 
     var body: some View {
+        Group {
+            if let draft = wizard {
+                NewMachineWizard(draft: draft, repos: wizardRepos, live: live) { _ in wizard = nil }
+                    .padding(22)
+                    .frame(width: 640, height: 620)
+                    .background(Palette.card)
+            } else {
+                list
+            }
+        }
+    }
+
+    private var list: some View {
         VStack(alignment: .leading, spacing: 14) {
             HStack {
                 Text("Machines").font(.system(size: 17, weight: .semibold)).foregroundStyle(Palette.text)
                 Text("\(store.machines.count)").font(.system(size: 14)).foregroundStyle(Palette.faint)
                 Spacer()
+                Button {
+                    wizard = NewMachineDraft()
+                } label: {
+                    Label("New machine", systemImage: "plus")
+                }
+                .buttonStyle(LasagnaButton())
+                .help("Make a cloud machine for builds")
                 Button("Done") { dismiss() }
                     .buttonStyle(LasagnaButton())
                     .keyboardShortcut(.cancelAction)
@@ -26,17 +49,21 @@ struct MachinesSheet: View {
                 ScrollView {
                     VStack(spacing: 10) {
                         ForEach(store.machines) { m in
-                            MachineCard(machine: m, mainVersion: store.machines.first(where: \.isThis)?.version)
+                            if let box = m.cloud {
+                                CloudMachineCard(machine: m, box: box)
+                            } else {
+                                MachineCard(machine: m, mainVersion: store.machines.first(where: \.isThis)?.version)
+                            }
                         }
                     }
                 }
             }
-            Text("Room is an estimate from free memory, CPU load and disk. Join another Mac with lasagna node invite.")
+            Text("Room is an estimate from free memory, CPU load and disk. Join another Mac with lasagna node invite, or make a cloud machine for builds.")
                 .font(.system(size: 11))
                 .foregroundStyle(Palette.faint)
         }
         .padding(22)
-        .frame(width: 560, height: 560)
+        .frame(width: 640, height: 620)
         .background(Palette.card)
         .task {
             guard live else { return }

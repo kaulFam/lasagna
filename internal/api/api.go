@@ -844,6 +844,8 @@ type Machine struct {
 	LastSeen int64 `json:"last_seen,omitempty"`
 	// Stats is nil for a machine that is offline or too old to say.
 	Stats *MachineStats `json:"stats,omitempty"`
+	// Cloud is set for a cloud machine: one Lasagna made at a provider.
+	Cloud *CloudBox `json:"cloud,omitempty"`
 }
 
 // MachineStats is GET /machine: how much a machine has and uses, and how
@@ -881,4 +883,106 @@ type MachineStats struct {
 type Battery struct {
 	OnBattery bool `json:"on_battery"`
 	Percent   int  `json:"percent"`
+}
+
+// Provider is GET /providers: a cloud provider Lasagna can make machines
+// at. The key itself is never sent back, only where it comes from.
+type Provider struct {
+	Name  string `json:"name"`
+	Title string `json:"title"`
+	// Configured says a key is set; Source is "file" (saved in Settings)
+	// or "env" (DAYTONA_API_KEY and the like, which wins).
+	Configured bool   `json:"configured"`
+	Source     string `json:"source,omitempty"`
+	// OK says the provider accepted the key when last checked; Error is
+	// its answer when it didn't.
+	OK    bool   `json:"ok"`
+	Error string `json:"error,omitempty"`
+	// Account names who the key acts as, as the provider says it.
+	Account string `json:"account,omitempty"`
+	// The largest machine the account may make, when the provider says.
+	MaxVCPU      int `json:"max_vcpu,omitempty"`
+	MaxMemoryGiB int `json:"max_memory_gib,omitempty"`
+	// Prices, in US dollars an hour, for the estimate.
+	PricePerVCPU   float64 `json:"price_per_vcpu"`
+	PricePerGiBMem float64 `json:"price_per_gib_mem"`
+	// KeyURL is where to get a key.
+	KeyURL string `json:"key_url,omitempty"`
+}
+
+// SetProviderKey is POST /providers/{name}.
+type SetProviderKey struct {
+	Key string `json:"key"`
+}
+
+// Need is one thing a cloud machine needs to build the chosen repos: a
+// tool (node, java, go, python, pnpm, gradle...) or a service (postgres,
+// redis, mysql), the version pinned if any, and the files that said so.
+type Need struct {
+	Kind    string   `json:"kind"`
+	Name    string   `json:"name"`
+	Version string   `json:"version,omitempty"`
+	From    []string `json:"from,omitempty"`
+}
+
+// ScanResult is GET /machines/scan: what the repos need, and the machine
+// size the scan suggests and why.
+type ScanResult struct {
+	Needs     []Need `json:"needs"`
+	VCPU      int    `json:"vcpu"`
+	MemoryGiB int    `json:"memory_gib"`
+	Why       string `json:"why"`
+}
+
+// NewMachine is POST /machines/new: a cloud machine to make.
+type NewMachine struct {
+	Provider        string   `json:"provider"`
+	Name            string   `json:"name"`
+	Repos           []string `json:"repos"`
+	Needs           []Need   `json:"needs"`
+	VCPU            int      `json:"vcpu"`
+	MemoryGiB       int      `json:"memory_gib"`
+	AutoStopMinutes int      `json:"auto_stop_minutes"`
+}
+
+// Cloud machine states, as Lasagna reports them.
+const (
+	CloudStarting = "starting"
+	CloudRunning  = "running"
+	CloudStopping = "stopping"
+	CloudStopped  = "stopped"
+	CloudFailed   = "failed"
+	CloudDeleting = "deleting"
+)
+
+// Phases of a new cloud machine coming up.
+const (
+	PhaseCreating   = "creating"
+	PhaseInstalling = "installing tools"
+	PhaseReady      = "ready"
+	PhaseFailed     = "failed"
+)
+
+// CloudBox is a cloud machine: where it is, how big, what it costs, and how
+// far it is with coming up.
+type CloudBox struct {
+	ID        string   `json:"id"`
+	Provider  string   `json:"provider"`
+	State     string   `json:"state"`
+	Phase     string   `json:"phase,omitempty"`
+	VCPU      int      `json:"vcpu"`
+	MemoryGiB int      `json:"memory_gib"`
+	DiskGiB   int      `json:"disk_gib"`
+	Repos     []string `json:"repos,omitempty"`
+	// PricePerHour is the estimate while it runs; CostSoFar estimates this
+	// run's cost since it last started.
+	PricePerHour    float64 `json:"price_per_hour"`
+	CostSoFar       float64 `json:"cost_so_far"`
+	AutoStopMinutes int     `json:"auto_stop_minutes,omitempty"`
+	CreatedAt       int64   `json:"created_at,omitempty"`
+	StartedAt       int64   `json:"started_at,omitempty"`
+	Error           string  `json:"error,omitempty"`
+	// LogTail is the end of the first-boot install's output, when it
+	// failed.
+	LogTail string `json:"log_tail,omitempty"`
 }

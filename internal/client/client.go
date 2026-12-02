@@ -506,3 +506,56 @@ func (c *Client) JoinMain(req api.JoinMain) (api.RemoteStatus, error) {
 
 // LeaveMain disconnects this machine from its main and forgets it.
 func (c *Client) LeaveMain() error { return c.do("DELETE", "/remote", nil, nil) }
+
+// Providers is GET /providers.
+func (c *Client) Providers() ([]api.Provider, error) {
+	var out []api.Provider
+	err := c.do(http.MethodGet, "/providers", nil, &out)
+	return out, err
+}
+
+// SetProviderKey is POST /providers/{name}: the daemon checks the key and
+// saves it when it works.
+func (c *Client) SetProviderKey(name, key string) (api.Provider, error) {
+	var out api.Provider
+	err := c.do(http.MethodPost, "/providers/"+url.PathEscape(name), api.SetProviderKey{Key: key}, &out)
+	return out, err
+}
+
+// RemoveProviderKey is DELETE /providers/{name}.
+func (c *Client) RemoveProviderKey(name string) (api.Provider, error) {
+	var out api.Provider
+	err := c.do(http.MethodDelete, "/providers/"+url.PathEscape(name), nil, &out)
+	return out, err
+}
+
+// ScanRepos is GET /machines/scan.
+func (c *Client) ScanRepos(repos []string) (api.ScanResult, error) {
+	var out api.ScanResult
+	err := c.do(http.MethodGet, "/machines/scan?repos="+url.QueryEscape(strings.Join(repos, ",")), nil, &out)
+	return out, err
+}
+
+// NewMachine is POST /machines/new.
+func (c *Client) NewMachine(req api.NewMachine) (api.CloudBox, error) {
+	var out api.CloudBox
+	err := c.do(http.MethodPost, "/machines/new", req, &out)
+	return out, err
+}
+
+// CloudMachine starts, stops or deletes a cloud machine: action is start,
+// stop or delete.
+func (c *Client) CloudMachine(provider, id, action string) error {
+	path := "/machines/cloud/" + url.PathEscape(provider) + "/" + url.PathEscape(id)
+	if action == "delete" {
+		return c.do(http.MethodDelete, path, nil, nil)
+	}
+	return c.do(http.MethodPost, path+"/"+action, nil, nil)
+}
+
+// Machines is GET /machines: this machine, joined ones and cloud ones.
+func (c *Client) Machines() ([]api.Machine, error) {
+	var out []api.Machine
+	err := c.do(http.MethodGet, "/machines", nil, &out)
+	return out, err
+}

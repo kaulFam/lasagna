@@ -48,6 +48,7 @@ Then open **Lasagna** from your Applications folder (or run `lasagna app`), pres
 - [The Mac app](#the-mac-app): [chat](#a-live-chat-with-each-agent) · [commands and pickers](#commands-models-and-modes) · [other models](#other-models-brigade) · [diffs and PRs](#diffs-and-pull-requests) · [shortcuts](#notifications-and-shortcuts)
 - [Works](#works): tickets, links, approvals, hand-offs, finishing
 - [More machines](#more-machines)
+- [Cloud machines](#cloud-machines)
 - [The terminal UI](#the-terminal-ui)
 - [Web and phone](#web-and-phone)
 - [What the agent can do](#what-the-agent-can-do)
@@ -179,6 +180,21 @@ lasagna join mac.tail1234.ts.net:7433 3f9a1c2b7d04
 - If it drops off, its works go grey and pick up again when it's back. Nothing on the main ever stops an agent there.
 - Its agents use its own Claude and GitHub logins. When one expires, type `/login` in that work from the main, or run `claude auth login` on that Mac. The Machines view and `lasagna node ls` warn you.
 - `lasagna node ls` lists machines, `lasagna node remove <name>` cuts one off, and `lasagna join --leave` disconnects a machine from its side.
+
+## Cloud machines
+
+Need more room for builds? Make a machine at a cloud provider (Daytona for now) and run your builds there. Only commands run on it: Claude stays on your Mac, and no secrets go to the machine.
+
+1. **Set up the provider.** In Settings > Providers, paste a Daytona API key ("Get a key" opens the Daytona dashboard) and Save. Lasagna checks the key with Daytona, then keeps it in `~/.lasagna/providers`, readable only by you. A `DAYTONA_API_KEY` environment variable works too, and wins.
+2. **Make a machine.** In Machines (⇧⌘M), choose **New machine**:
+   - which repos it's for;
+   - what they need, read from their version files, `package.json`, Gradle and compose files;
+   - how many vCPUs and how much memory, with a suggestion from the repos and a running price per hour.
+
+   Its tools install at first boot, which takes a few minutes, and it stops itself after the idle time you pick.
+3. **Watch it.** Its card in Machines shows its size, price, cost so far and how far it is with coming up. Start, Stop and Destroy are on the card.
+
+Running a work's builds on it (synced worktrees, heavy commands sent there, waking a stopped machine) comes next.
 
 ## The terminal UI
 
