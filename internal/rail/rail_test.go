@@ -437,3 +437,22 @@ func TestNeedsWords(t *testing.T) {
 		}
 	}
 }
+
+// A theme other than Lasagna draws the rail in the 16 colours each
+// viewer's terminal takes from the theme's palette, and Lasagna's comes
+// back unchanged.
+func TestCardFollowsTheTheme(t *testing.T) {
+	lipgloss.SetColorProfile(termenv.ANSI256)
+	t.Cleanup(func() { lipgloss.SetColorProfile(termenv.Ascii); ApplyTheme("lasagna") })
+	w := api.Work{ID: "w-1", Summary: "Retry failed invoice webhooks", Status: api.StatusWorking}
+	ApplyTheme("Solarized")
+	for _, card := range []string{Card(w, 34, true, true, ""), Card(w, 34, true, false, "")} {
+		if strings.Contains(card, "38;5;") || strings.Contains(card, "48;5;") {
+			t.Fatalf("a themed card uses 256 colours:\n%q", card)
+		}
+	}
+	ApplyTheme("lasagna")
+	if shown := Card(w, 34, true, true, ""); !strings.Contains(shown, "48;5;236") || !strings.Contains(shown, "38;5;214") {
+		t.Fatalf("Lasagna's card changed:\n%q", shown)
+	}
+}
