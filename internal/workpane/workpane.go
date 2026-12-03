@@ -1202,7 +1202,7 @@ func activityLine(a api.BoxActivity) string {
 }
 
 // cmdLine is one of the work's recent heavy commands: "▣ ./gradlew test"
-// when it ran on the box, "⌂ npm test · this Mac: …" when it ran here.
+// when it ran on the box, "⌂ npm test" and why when it ran on this Mac.
 func cmdLine(c boxCmd, width int) string {
 	if c.box != "" {
 		lead := "  ▣ "
@@ -1211,7 +1211,9 @@ func cmdLine(c boxCmd, width int) string {
 		}
 		return boxStyle.Render(lead) + dimStyle.Render(rail.Truncate(c.command, width-4))
 	}
-	return dimStyle.Render("  ⌂ " + rail.Truncate(c.command+" · this Mac: "+c.local, width-4))
+	// Why it ran here gets a line of its own: it's the part that matters.
+	return dimStyle.Render("  ⌂ "+rail.Truncate(c.command, width-4)) + "\n" +
+		dimStyle.Render("    "+rail.Truncate("on this Mac: "+c.local, width-4))
 }
 
 // indentWrap wraps s to width under an indent.

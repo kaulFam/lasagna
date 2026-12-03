@@ -346,7 +346,7 @@ func TestBuildsOnABox(t *testing.T) {
 	m, _ = m.Update(cmd())
 	view := ansi.Strip(m.View())
 	for _, want := range []string{"Builds", "▣ crispy-rigatoni · Ready", "◌ waking crispy-rigatoni…", "Syncing api to crispy-rigatoni… 42%",
-		"⇄ localhost:3000", "▣ ./gradlew test", "⌂ npm test && git status · this Mac: it also ran git"} {
+		"⇄ localhost:3000", "▣ ./gradlew test", "⌂ npm test && git status", "on this Mac: it also ran git"} {
 		if !strings.Contains(view, want) {
 			t.Fatalf("view lacks %q:\n%s", want, view)
 		}
