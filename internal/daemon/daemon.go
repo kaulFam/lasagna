@@ -196,6 +196,8 @@ func (s *Server) routes(guard func(http.HandlerFunc) http.HandlerFunc) http.Hand
 	mux.HandleFunc("GET /providers", guard(s.providersHandler))
 	mux.HandleFunc("POST /providers/{name}", guard(s.setProviderHandler))
 	mux.HandleFunc("DELETE /providers/{name}", guard(s.removeProviderHandler))
+	mux.HandleFunc("GET /appearance", guard(s.appearanceHandler))
+	mux.HandleFunc("PUT /appearance", guard(s.setAppearanceHandler))
 	mux.HandleFunc("GET /helpers", guard(s.helpersHandler))
 	mux.HandleFunc("POST /helpers", guard(s.setHelpersHandler))
 	mux.HandleFunc("POST /nodes/invite", guard(s.inviteHandler))
@@ -1172,6 +1174,7 @@ func (s *Server) serverOptions() {
 		mouse = "off"
 	}
 	_, _ = s.Tmux.Run("set-option", "-g", "mouse", mouse)
+	s.tmuxTheme(s.appearance().Theme)
 }
 
 // markPane records what one of Lasagna's own panes is, so `lasagna update`

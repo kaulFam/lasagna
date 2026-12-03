@@ -4,6 +4,8 @@ package api
 import (
 	"encoding/json"
 	"fmt"
+
+	"github.com/vaibhavkaul/lasagna/internal/theme"
 )
 
 // Statuses a work's agent can be in. They come from Claude Code hooks, not
@@ -349,6 +351,9 @@ type Event struct {
 	// BoxActivity is what a work's build box is doing for it, on a "box"
 	// event.
 	BoxActivity *BoxActivity `json:"box_activity,omitempty"`
+	// Appearance is the machine's new look, on an "appearance" event. It
+	// carries no themes; a client has them from GET /appearance.
+	Appearance *Appearance `json:"appearance,omitempty"`
 }
 
 // Kinds of chat item.
@@ -527,6 +532,20 @@ const (
 	HelperNotInstalled = "not_installed"
 	HelperNotSignedIn  = "not_signed_in"
 )
+
+// Appearance is GET /appearance: the machine's appearance mode (system,
+// light or dark) and theme id, and every built-in theme, resolved.
+type Appearance struct {
+	Mode   string        `json:"mode"`
+	Theme  string        `json:"theme"`
+	Themes []theme.Theme `json:"themes,omitempty"`
+}
+
+// SetAppearance is PUT /appearance; an empty field is left as it is.
+type SetAppearance struct {
+	Mode  string `json:"mode,omitempty"`
+	Theme string `json:"theme,omitempty"`
+}
 
 // SetHelpers is POST /helpers.
 type SetHelpers struct {
