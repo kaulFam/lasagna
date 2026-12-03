@@ -180,6 +180,8 @@ lasagna join 192.168.1.20:7433 3f9a1c2b7d04
 - If it drops off, its works go grey and pick up again when it's back. Nothing on the main ever stops an agent there.
 - Its agents use its own Claude and GitHub logins. When one expires, type `/login` in that work from the main, or run `claude auth login` on that Mac. Settings > Machines and `lasagna node ls` warn you.
 - `lasagna node ls` lists machines, `lasagna node remove <name>` cuts one off, and `lasagna join --leave` disconnects a machine from its side.
+- Settings > Machines shows each machine's version. When one is behind, **Update** runs `lasagna update` on it from here (the same as running it there: it restarts that machine's daemon, and its agents keep running), and **Update all** does every machine that's behind. One update runs at a time on a machine. A machine on a release from before this was added says to update it on that machine.
+- **Move a work to another machine** with **Move to mini…** in the work's menu, while its agent is idle or ended. Its branches are pushed, the work is made again there with the same summary, tickets, docs, pin and build box (when that machine has the provider), on the same branches, and a fresh agent starts with a note in its CLAUDE.md saying where the work came from. The copy it left is completed, its folder and worktrees kept. Uncommitted changes stop the move: commit them first. Both machines need the repos, and a Lasagna with this feature.
 
 ## Build boxes
 
@@ -193,9 +195,11 @@ Need more room for builds? A **build box** is a machine at a cloud provider (Day
    - its name: a pasta one is suggested, and the dice rolls another.
 
    Its tools install at first boot. That takes a few minutes, and the box shows each step ("installing java 21 (3/6)"). It's ready only once the install has finished and checked what it installed, which the box then lists. It stops itself after the idle time you pick.
-3. **Watch it.** Select it to see its size, prices, cost so far and state. Start, Stop, Re-run setup and Destroy are there; while one is under way the box shows it with a spinner ("Deleting…") until the provider confirms.
+3. **Watch it.** Select it to see its size, prices, cost so far and state. Start, Stop, Re-run setup, Resize and Destroy are there; while one is under way the box shows it with a spinner ("Deleting…") until the provider confirms.
 
-4. **Build a work on it.** New work asks where **Builds run on**: This Mac (the default) or one of your boxes. The work's header has the same **Builds** chip to switch any time. Claude keeps running on this Mac; its heavy commands (Gradle, Maven, npm, pnpm, yarn, tsc, jest, pytest, go, cargo, make and the like) run on the box, and the chat marks each one **on crispy-rigatoni**. A repo can add programs of its own: in `~/.lasagna/config.yaml`, give its entry under `repos:` a `build_box: {heavy: [buf]}`. A line that also needs this Mac (`npm test && git push`, or a path outside the work's worktrees) stays here, and Claude is told why so it can split it. Put `LASAGNA_LOCAL=1` in front of a command to keep it here.
+   Providers can't resize a box, so **Resize…** replaces it: pick the new size with the same sliders and prices, and Lasagna makes a new box with the same repos, tools, Docker and auto-stop under a new pasta name, waits for its setup, moves every work building on the old box to it, then deletes the old one. If any step fails, the old box and its works stay as they were. The size the wizard suggests reads `gradle.properties` too: a repo that gives the Gradle daemon `-Xmx6g` and the Kotlin daemon `-Xmx12g` is offered 32 GiB, not 16.
+
+4. **Build a work on it.** New work asks where **Builds run on**: This Mac (the default) or one of your boxes. The work's header has the same **Builds** chip to switch any time. Claude keeps running on this Mac; its heavy commands (Gradle, Maven, npm, pnpm, yarn, bun, tsc, jest, pytest, uv, poetry, deno, dotnet, go, cargo, make and the like) run on the box, and the chat marks each one **on crispy-rigatoni**. Settings > Machines > **Commands that run on the box** turns any of these off, adds your own (`just`, say) and resets to the defaults; the next command follows it. A repo can add programs of its own too: in `~/.lasagna/config.yaml`, give its entry under `repos:` a `build_box: {heavy: [buf]}`. A line that also needs this Mac (`npm test && git push`, or a path outside the work's worktrees) stays here, and Claude is told why so it can split it. Put `LASAGNA_LOCAL=1` in front of a command to keep it here.
 
    A stopped box wakes on the first command ("Waking crispy-rigatoni… (about 30s)"). The work's worktrees are kept in sync with [Mutagen](https://mutagen.io) (setup offers to install it), two ways, with this Mac's copy winning a conflict; `node_modules`, build output and `.env` files stay where they are. Servers a command starts on the box are forwarded to `localhost`, and the work's details and the box show them, with each sync's health. A box can't be stopped while a command runs on it. Lasagna keeps its own Mutagen sessions (`~/.lasagna/mutagen`) and ssh setup (`~/.lasagna/ssh`), and never touches yours.
 
@@ -280,7 +284,7 @@ Scripts and other agents can drive the same thing from the command line: `lasagn
 
 | To | Do |
 | --- | --- |
-| Update | `lasagna update`, or `U` on the rail when it says there's a new version. Agents keep running. Then quit the Mac app (⌘Q; closing the window leaves it in the menu bar) and open it again. With more than one Mac, update each. |
+| Update | `lasagna update`, or `U` on the rail when it says there's a new version. Agents keep running. Then quit the Mac app (⌘Q; closing the window leaves it in the menu bar) and open it again. With more than one Mac, **Update all** in Settings > Machines updates the joined ones from the main. |
 | Stop everything | `lasagna stop`. It lists what it will end and asks first. Your works are kept, and opening one resumes it. |
 | Remove everything | `lasagna uninstall`. It lists what goes, and won't run while a work holds changes that exist nowhere else. |
 
