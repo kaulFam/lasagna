@@ -1,6 +1,7 @@
 // Package dialog is the small forms the UI shows in tmux popups: new work
 // (a summary, an optional Jira space and any screenshots), edit summary,
-// attach screenshots to a running work, and add a link to it.
+// attach screenshots to a running work, add a link to it, pick the build
+// box it builds on, and the machines Lasagna runs works and builds on.
 package dialog
 
 import (
@@ -62,6 +63,11 @@ type Form struct {
 	// runOnNote is a note per machine to show while it's picked, such as
 	// its Claude being logged out.
 	runOnNote []string
+	// boxes are the build boxes a new work can build on, after this
+	// machine (boxPick 0); empty means the choice isn't shown. It shows
+	// only while this machine runs the work.
+	boxes   []api.BuildBox
+	boxPick int
 }
 
 // thisMachine is how the "run on" choice names the machine it runs on.
@@ -99,6 +105,35 @@ func (f Form) WithRunOn(nodes []api.Node) Form {
 	return f
 }
 
+// WithBuildsOn adds the choice of where the new work's builds and tests
+// run, when there are build boxes: this machine, picked unless changed,
+// then each box.
+func (f Form) WithBuildsOn(machines []api.Machine) Form {
+	for _, m := range machines {
+		if m.Cloud != nil {
+			f.boxes = append(f.boxes, api.BuildBox{Provider: m.Cloud.Provider, ID: m.Cloud.ID, Name: m.Name})
+		}
+	}
+	if len(f.boxes) > 0 {
+		f.Help += "\n←/→ on builds on picks this machine or a build box (it wakes when needed)"
+	}
+	return f
+}
+
+// BuildsOn is the build box picked for the work's builds, or nil for
+// this machine.
+func (f Form) BuildsOn() *api.BuildBox {
+	if f.boxPick == 0 || f.boxPick > len(f.boxes) || !f.showsBoxes() {
+		return nil
+	}
+	b := f.boxes[f.boxPick-1]
+	return &b
+}
+
+// showsBoxes reports whether the "builds on" choice is shown: there are
+// boxes, and this machine runs the work.
+func (f Form) showsBoxes() bool { return len(f.boxes) > 0 && f.RunOn() == "" }
+
 // RunOn is the joined machine picked to run the work, or "" for this one.
 func (f Form) RunOn() string {
 	if f.pick == 0 || f.pick >= len(f.runOn) {
@@ -110,17 +145,33 @@ func (f Form) RunOn() string {
 // fields counts the rows focus moves through: the text fields, then the
 // "run on" choice when shown.
 func (f Form) fields() int {
+	n := len(f.values)
 	if len(f.runOn) > 0 {
-		return len(f.values) + 1
+		n++
 	}
-	return len(f.values)
+	if f.showsBoxes() {
+		n++
+	}
+	return n
 }
 
-// onChoice reports whether the "run on" choice has the focus.
+// onChoice reports whether a choice ("run on" or "builds on") has the
+// focus.
 func (f Form) onChoice() bool { return f.focus >= len(f.values) }
 
-// step moves the "run on" choice to the next machine that can be picked.
+// onBoxes reports whether the "builds on" choice has the focus: it comes
+// after "run on" when both show.
+func (f Form) onBoxes() bool {
+	return f.showsBoxes() && f.focus == f.fields()-1
+}
+
+// step moves the focused choice to the next option that can be picked.
 func (f *Form) step(by int) {
+	if f.onBoxes() {
+		n := len(f.boxes) + 1
+		f.boxPick = (f.boxPick + by + n) % n
+		return
+	}
 	n := len(f.runOn)
 	for i := 1; i < n; i++ {
 		next := (f.pick + by*i + n*n) % n
@@ -348,6 +399,29 @@ func (f Form) View() string {
 			}
 		}
 	}
+	if f.showsBoxes() {
+		cursor := " "
+		if f.onBoxes() {
+			cursor = focusStyle.Render(">")
+		}
+		names := []string{thisMachine()}
+		for _, bx := range f.boxes {
+			names = append(names, bx.Name)
+		}
+		var opts []string
+		for i, name := range names {
+			if i == f.boxPick {
+				name = focusStyle.Render("[" + name + "]")
+			}
+			opts = append(opts, name)
+		}
+		line := cursor + " " + labelStyle.Render("builds on:") + " " + strings.Join(opts, "  ")
+		w := 0
+		if inner > 0 {
+			w = inner
+		}
+		b.WriteString(strings.Join(wrap(line, w), "\n") + "\n")
+	}
 	if len(f.Images) > 0 {
 		names := make([]string, 0, len(f.Images))
 		for _, im := range f.Images {
@@ -459,12 +533,13 @@ func RunPopup(args []string) error {
 	case "new":
 		last, _ := os.ReadFile(lastSpaceFile())
 		nodes, _ := c.Nodes()
-		form := NewWorkForm(strings.TrimSpace(string(last))).WithRunOn(nodes)
+		machines, _ := c.Machines()
+		form := NewWorkForm(strings.TrimSpace(string(last))).WithRunOn(nodes).WithBuildsOn(machines)
 		p = popup{form: form, submit: func(f Form) error {
 			if f.Value(0) == "" {
 				return errors.New("a work needs a summary")
 			}
-			w, err := CreateWithImages(c, api.CreateWork{Summary: f.Value(0), JiraSpace: f.Value(1), Node: f.RunOn()}, f.Images)
+			w, err := CreateWithImages(c, api.CreateWork{Summary: f.Value(0), JiraSpace: f.Value(1), Node: f.RunOn(), BuildBox: f.BuildsOn()}, f.Images)
 			if err != nil {
 				return err
 			}
@@ -551,8 +626,21 @@ func RunPopup(args []string) error {
 		return err
 	case "web":
 		return runWebPopup(c)
+	case "machines":
+		_, err = tea.NewProgram(NewMachinesModel(c)).Run()
+		return err
+	case "box":
+		if len(args) < 2 {
+			return errors.New("usage: lasagna dialog box <work id>")
+		}
+		w, err := c.Get(args[1])
+		if err != nil {
+			return err
+		}
+		_, err = tea.NewProgram(NewBoxModel(c, w)).Run()
+		return err
 	default:
-		return errors.New("usage: lasagna dialog new | edit <work id> | attach <work id> | link <work id> | complete <work id> | history | web")
+		return errors.New("usage: lasagna dialog new | edit <work id> | attach <work id> | link <work id> | complete <work id> | history | web | machines | box <work id>")
 	}
 	_, err = tea.NewProgram(p).Run()
 	return err

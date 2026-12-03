@@ -25,13 +25,20 @@ var (
 	webStyle     = lipgloss.NewStyle().Foreground(lipgloss.Color("10"))
 	nodeStyle    = lipgloss.NewStyle().Foreground(lipgloss.Color("13"))
 	warnStyle    = lipgloss.NewStyle().Foreground(lipgloss.Color("11"))
+	// boxStyle is a build box's colour, the Mac app's teal.
+	boxStyle  = lipgloss.NewStyle().Foreground(lipgloss.Color("37"))
+	waitStyle = lipgloss.NewStyle().Bold(true).Foreground(lipgloss.Color("12"))
 )
 
 type eventMsg api.Event
 type errMsg string
 
 type model struct {
-	works   []api.Work
+	// works are in the daemon's order (oldest first). The rail draws
+	// shown(): pinned first, then the rest, each in that order, so a
+	// work's status never moves it.
+	works []api.Work
+	// cursor indexes shown().
 	cursor  int
 	current string
 	err     string
@@ -59,6 +66,51 @@ type model struct {
 	// pin pins or unpins a work; nil means the daemon's PATCH. Tests
 	// replace it.
 	pin func(id string, pinned bool) error
+	// boxes is what each work's build box does for it now, from "box"
+	// events: waking it, or running its commands.
+	boxes map[string]api.BoxActivity
+	// query narrows the rail to the works it matches; searching is set
+	// while it's being typed.
+	query     string
+	searching bool
+}
+
+// shown is the works as the rail draws them: those the search matches,
+// pinned first, then the rest in the daemon's order.
+func (m model) shown() []api.Work {
+	return Pinned(Filter(m.works, m.query))
+}
+
+// Filter keeps the works whose summary, id, tickets or PRs contain query,
+// ignoring case, as the Mac app's search does.
+func Filter(works []api.Work, query string) []api.Work {
+	q := strings.ToLower(strings.TrimSpace(query))
+	if q == "" {
+		return works
+	}
+	var out []api.Work
+	for _, w := range works {
+		hay := []string{w.Summary, w.ID}
+		for _, t := range w.Tickets {
+			hay = append(hay, t.Key, t.Title)
+		}
+		for _, p := range w.LinkedPRs {
+			hay = append(hay, fmt.Sprintf("#%d", p.Number), p.Title, p.URL)
+		}
+		for _, r := range w.Repos {
+			hay = append(hay, r.Name)
+			for _, p := range r.PRs {
+				hay = append(hay, fmt.Sprintf("#%d", p.Number), p.Title, p.URL)
+			}
+		}
+		for _, h := range hay {
+			if strings.Contains(strings.ToLower(h), q) {
+				out = append(out, w)
+				break
+			}
+		}
+	}
+	return out
 }
 
 func (m model) pop(height int, args ...string) {
@@ -128,27 +180,25 @@ func (m model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		case "nodes":
 			m.nodes = api.Event(msg).Status
 			return m, nil
+		case "box":
+			if ev := api.Event(msg); ev.BoxActivity != nil {
+				boxes := make(map[string]api.BoxActivity, len(m.boxes)+1)
+				for k, v := range m.boxes {
+					boxes[k] = v
+				}
+				boxes[ev.ID] = *ev.BoxActivity
+				m.boxes = boxes
+			}
+			return m, nil
 		}
 		var at string
 		if w, ok := m.selected(); ok {
 			at = w.ID
 		}
-		m.works = Pinned(Apply(m.works, api.Event(msg)))
-		// A pin moves works: the cursor stays on its work.
-		for i, w := range m.works {
-			if at != "" && w.ID == at {
-				m.cursor = i
-			}
-		}
+		m.works = Apply(m.works, api.Event(msg))
+		m = m.keepCursor(at)
 		if api.Event(msg).Type == "snapshot" {
-			for i, w := range m.works {
-				if w.ID == m.current {
-					m.cursor = i
-				}
-			}
-		}
-		if m.cursor >= len(m.works) && m.cursor > 0 {
-			m.cursor = len(m.works) - 1
+			m = m.keepCursor(m.current)
 		}
 	case errMsg:
 		m.err = string(msg)
@@ -159,18 +209,21 @@ func (m model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 				m.cursor--
 			}
 		case msg.Button == tea.MouseButtonWheelDown:
-			if m.cursor < len(m.works)-1 {
+			if m.cursor < len(m.shown())-1 {
 				m.cursor++
 			}
 		case msg.Button == tea.MouseButtonLeft && msg.Action == tea.MouseActionPress:
 			// A click on a card does what Enter does on it.
 			if i, ok := m.cardAt(msg.Y); ok {
 				m.cursor = i
-				m = m.show(m.works[i])
+				m = m.show(m.shown()[i])
 			}
 		}
 	case tea.KeyMsg:
 		m.note = ""
+		if m.searching {
+			return m.search(msg), nil
+		}
 		switch msg.String() {
 		case "f":
 			fit := m.fit
@@ -183,7 +236,7 @@ func (m model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 				m.err, m.note = "", "fitted to this screen"
 			}
 		case "j", "down":
-			if m.cursor < len(m.works)-1 {
+			if m.cursor < len(m.shown())-1 {
 				m.cursor++
 			}
 		case "k", "up":
@@ -195,7 +248,7 @@ func (m model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 				m = m.show(w)
 			}
 		case "n":
-			Popup(m.exe, 23, "dialog", "new")
+			Popup(m.exe, 26, "dialog", "new")
 		case "a", "e", "l", "x":
 			w, ok := m.selected()
 			switch {
@@ -237,6 +290,31 @@ func (m model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 				} else {
 					m.note = "pinned to the top"
 				}
+			}
+		case "b":
+			// Where the work's heavy commands run: this Mac or a build box.
+			w, ok := m.selected()
+			switch {
+			case !ok:
+			case w.Offline:
+				m.err = offline(w)
+			case w.Node != "":
+				m.err = "build boxes for " + w.Node + "'s works are set on " + w.Node
+			default:
+				m.pop(16, "dialog", "box", w.ID)
+			}
+		case "M":
+			m.pop(32, "dialog", "machines")
+		case "/":
+			m.searching = true
+		case "esc":
+			if m.query != "" {
+				at := ""
+				if w, ok := m.selected(); ok {
+					at = w.ID
+				}
+				m.query = ""
+				m = m.keepCursor(at)
 			}
 		case "h":
 			Popup(m.exe, 24, "dialog", "history")
@@ -303,10 +381,57 @@ func (m model) show(w api.Work) model {
 }
 
 func (m model) selected() (api.Work, bool) {
-	if m.cursor < len(m.works) {
-		return m.works[m.cursor], true
+	shown := m.shown()
+	if m.cursor < len(shown) {
+		return shown[m.cursor], true
 	}
 	return api.Work{}, false
+}
+
+// keepCursor puts the cursor on work id when it's shown, and keeps it
+// inside the list either way.
+func (m model) keepCursor(id string) model {
+	shown := m.shown()
+	for i, w := range shown {
+		if id != "" && w.ID == id {
+			m.cursor = i
+		}
+	}
+	if m.cursor >= len(shown) {
+		m.cursor = max(len(shown)-1, 0)
+	}
+	return m
+}
+
+// search takes a key while the search is typed: text narrows the rail as
+// it's typed, enter keeps it, esc drops it.
+func (m model) search(k tea.KeyMsg) model {
+	at := ""
+	if w, ok := m.selected(); ok {
+		at = w.ID
+	}
+	switch k.Type {
+	case tea.KeyEnter:
+		m.searching = false
+		return m
+	case tea.KeyEsc:
+		m.searching, m.query = false, ""
+	case tea.KeyBackspace:
+		if r := []rune(m.query); len(r) > 0 {
+			m.query = string(r[:len(r)-1])
+		}
+	case tea.KeyRunes, tea.KeySpace:
+		m.query += string(k.Runes)
+	case tea.KeyUp, tea.KeyDown:
+		if k.Type == tea.KeyUp && m.cursor > 0 {
+			m.cursor--
+		}
+		if k.Type == tea.KeyDown && m.cursor < len(m.shown())-1 {
+			m.cursor++
+		}
+		return m
+	}
+	return m.keepCursor(at)
 }
 
 // Apply folds one event into a list of works.
@@ -375,7 +500,7 @@ func Truncate(s string, n int) string {
 // summaryLines is the most a card shows of a summary.
 const summaryLines = 5
 
-const railHelp = "↵ switch (resumes an ended agent) · n new · e edit · a image · l link · p pin · x complete · h history · w web · f fit · q leave · lasagna stop ends everything"
+const railHelp = "↵ switch (resumes an ended agent) · n new · e edit · a image · l link · p pin · b builds on · x complete · / search · h history · M machines · w web · f fit · q leave · lasagna stop ends everything"
 
 // frame is the rail as drawn: the header, the blocks under it (cards and
 // "more" markers), which work each block is (-1 for a marker), and the help.
@@ -405,7 +530,21 @@ func (m model) layout() frame {
 		}
 		head += "  " + style.Render("nodes "+m.nodes)
 	}
+	if n := Waiting(m.works); n > 0 {
+		// Beside the name when it fits, else on a line of its own.
+		sep := "  "
+		if lipgloss.Width(head)+2+len(itoa(n))+len(" waiting") > width {
+			sep = "\n"
+		}
+		head += sep + waitStyle.Render(itoa(n)+" waiting")
+	}
 	head += "\n"
+	switch {
+	case m.searching:
+		head += Truncate("/"+m.query+"▏", width) + "\n"
+	case m.query != "":
+		head += dimStyle.Render(Truncate("/"+m.query+" · esc clears", width)) + "\n"
+	}
 	if m.latest != "" {
 		head += dimStyle.Render(Truncate(m.latest+" available · U to update", width)) + "\n"
 	}
@@ -415,12 +554,16 @@ func (m model) layout() frame {
 	for _, w := range m.works {
 		summaries[w.ID] = w.Summary
 	}
-	for i, w := range m.works {
-		cards = append(cards, Card(w, width, i == m.cursor, w.ID == m.current, summaries[w.ParentID]))
+	for i, w := range m.shown() {
+		cards = append(cards, card(w, width, i == m.cursor, w.ID == m.current, summaries[w.ParentID], m.boxes[w.ID]))
 	}
 	if len(cards) == 0 {
+		empty := "no work yet: n starts one"
+		if m.query != "" {
+			empty = "nothing matches " + m.query
+		}
 		return frame{head: head, help: help, works: []int{-1},
-			blocks: []string{dimStyle.Render(strings.Join(wrapLines("no work yet: n starts one", width), "\n"))}}
+			blocks: []string{dimStyle.Render(strings.Join(wrapLines(empty, width), "\n"))}}
 	}
 	room := 0
 	if m.height > 0 {
@@ -598,6 +741,23 @@ func Label(w api.Work) string {
 	return "· running"
 }
 
+// NeedsAnswer is the daemon's detail for a dialog Claude Code showed
+// without naming it: a permission or a question, answered in Claude's pane.
+const NeedsAnswer = "needs your answer"
+
+// Waiting counts the works that wait on the user, as the Mac app's dock
+// badge does. Another machine's offline work can't be answered, so it
+// doesn't count.
+func Waiting(works []api.Work) int {
+	n := 0
+	for _, w := range works {
+		if w.Status == api.StatusNeedsInput && !w.Offline {
+			n++
+		}
+	}
+	return n
+}
+
 // needsWord says what a waiting work wants in the Mac app's words: an
 // approval (Claude's permission prompt, or Lasagna's OK for a ticket or
 // PR), or that it asked something.
@@ -611,6 +771,9 @@ func needsWord(detail string) string {
 		return "approval"
 	case detail == "has a question for you":
 		return "asked a question"
+	case detail == NeedsAnswer:
+		// A dialog Claude Code didn't name: a permission or a question.
+		return NeedsAnswer
 	case detail == "":
 		return "needs you"
 	}
@@ -641,12 +804,57 @@ func StatusLine(w api.Work, width int) string {
 	return statusStyle(w.Status).Render(label)
 }
 
+// BoxName is the name of the build box a work's heavy commands run on, or
+// "" when they run on this Mac.
+func BoxName(w api.Work) string {
+	if w.BuildBox == nil || w.BuildBox.ID == "" {
+		return ""
+	}
+	if w.BuildBox.Name != "" {
+		return w.BuildBox.Name
+	}
+	return w.BuildBox.ID
+}
+
+// BoxLine says where a work builds and what its box is doing for it, as
+// the Mac app's Builds chip and its pill do: "▣ waking crispy-rigatoni…",
+// "▣ building on crispy-rigatoni · 2", "▣ builds on crispy-rigatoni". ""
+// for a work that builds on this Mac.
+func BoxLine(w api.Work, a api.BoxActivity) string {
+	name := BoxName(w)
+	switch {
+	case name == "":
+		return ""
+	case a.Waking:
+		return "▣ waking " + name + "…"
+	case a.Running > 1:
+		return "▣ building on " + name + " · " + itoa(a.Running)
+	case a.Running == 1:
+		return "▣ building on " + name
+	}
+	return "▣ builds on " + name
+}
+
+// BoxStyle is BoxLine's colour: bold while the box is busy for the work.
+func BoxStyle(a api.BoxActivity) lipgloss.Style {
+	if a.Waking || a.Running > 0 {
+		return boxStyle.Bold(true)
+	}
+	return boxStyle
+}
+
 // Card is one work in the rail, width cells wide: up to five lines of its
 // summary, then its status. The border's colour is the work's status. The
 // work this session shows (current) is a filled card with a heavy border
 // and ▸; the cursor, when it's on another card, a white double border. A
 // work spun off from another names that one (parent, its summary).
 func Card(w api.Work, width int, selected, current bool, parent string) string {
+	return card(w, width, selected, current, parent, api.BoxActivity{})
+}
+
+// card is Card with what the work's build box is doing for it, shown on
+// its own line when the work builds on a box.
+func card(w api.Work, width int, selected, current bool, parent string, box api.BoxActivity) string {
 	inner := max(width-4, 4) // border and padding, two cells each side
 	gutter := ""
 	if current {
@@ -679,7 +887,15 @@ func Card(w api.Work, width int, selected, current bool, parent string) string {
 	if w.ParentID != "" && parent != "" {
 		b.WriteString(dimStyle.Render(Truncate("from: "+parent, inner)) + "\n")
 	}
-	line := StatusLine(w, inner)
+	if line := BoxLine(w, box); line != "" {
+		b.WriteString(BoxStyle(box).Render(Truncate(line, inner)) + "\n")
+	}
+	statusRoom := inner
+	if w.Pinned {
+		// The pin always shows: at least " ⇡" after the status.
+		statusRoom -= 2
+	}
+	line := StatusLine(w, statusRoom)
 	if w.Node != "" {
 		// Another machine's work says whose it is.
 		badge := " ⇢ " + w.Node
@@ -690,8 +906,11 @@ func Card(w api.Work, width int, selected, current bool, parent string) string {
 		}
 		line += nodeStyle.Render(badge)
 	}
-	if w.Pinned && lipgloss.Width(line)+len(" pinned") <= inner {
+	switch {
+	case w.Pinned && lipgloss.Width(line)+len(" pinned") <= inner:
 		line += dimStyle.Render(" pinned")
+	case w.Pinned:
+		line += dimStyle.Render(" ⇡")
 	}
 	if len(w.Tickets) > 0 && !strings.Contains(w.Summary, w.Tickets[0].Key) {
 		key := " " + w.Tickets[0].Key

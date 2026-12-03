@@ -321,3 +321,57 @@ func TestModelModeAndChanges(t *testing.T) {
 		}
 	}
 }
+
+// A work that builds on a box shows the box and its state, what it's
+// doing for the work with the sync's progress, the ports forwarded from it
+// (o opens one), and where its recent heavy commands ran; b picks the box.
+func TestBuildsOnABox(t *testing.T) {
+	w := api.Work{ID: "w-1", Summary: "Retry failed invoices", Status: api.StatusWorking,
+		Tickets:  []api.Ticket{{Key: "BIL-77", URL: "https://jira.example/BIL-77"}},
+		BuildBox: &api.BuildBox{Provider: "daytona", ID: "bx-1", Name: "crispy-rigatoni"}}
+	chat := []api.ChatItem{{ID: "a1", Kind: api.ChatTools, Calls: []api.ChatCall{
+		{Tool: "Bash", Summary: "lasagna box exec --work w-1 -- './gradlew test'", Box: "crispy-rigatoni"},
+		{Tool: "Bash", Summary: "npm test && git status", Local: "it also ran git"},
+	}}}
+	read := func(string) agentInfo {
+		return agentInfo{boxState: "Ready", ports: []api.BoxPort{{Remote: 3000, Local: 3000}}, cmds: boxCmds(chat)}
+	}
+	var opened, popped []string
+	var m tea.Model = Model{id: "w-1", width: 60, readInfo: read, readNote: func(string) string { return "Syncing api to crispy-rigatoni… 42%" },
+		openURL: func(u string) { opened = append(opened, u) },
+		popupFn: func(_ int, args ...string) { popped = append(popped, strings.Join(args, " ")) }}
+	m, cmd := m.Update(eventMsg(api.Event{Type: "snapshot", Works: []api.Work{w}}))
+	m, _ = m.Update(cmd())
+	m, cmd = m.Update(eventMsg(api.Event{Type: "box", ID: "w-1", BoxActivity: &api.BoxActivity{Box: "crispy-rigatoni", Waking: true}}))
+	m, _ = m.Update(cmd())
+	view := ansi.Strip(m.View())
+	for _, want := range []string{"Builds", "▣ crispy-rigatoni · Ready", "◌ waking crispy-rigatoni…", "Syncing api to crispy-rigatoni… 42%",
+		"⇄ localhost:3000", "▣ ./gradlew test", "⌂ npm test && git status", "on this Mac: it also ran git"} {
+		if !strings.Contains(view, want) {
+			t.Fatalf("view lacks %q:\n%s", want, view)
+		}
+	}
+	m, _ = m.Update(tea.KeyMsg{Type: tea.KeyRunes, Runes: []rune("j")}) // past the ticket, to the port
+	m, _ = m.Update(tea.KeyMsg{Type: tea.KeyRunes, Runes: []rune("o")})
+	m, _ = m.Update(tea.KeyMsg{Type: tea.KeyRunes, Runes: []rune("b")})
+	if len(opened) != 1 || opened[0] != "http://localhost:3000" || len(popped) != 1 || popped[0] != "dialog box w-1" {
+		t.Fatalf("opened %v, popped %v", opened, popped)
+	}
+}
+
+// A work waiting on one of Claude's own dialogs says to answer it in
+// Claude's pane; one waiting on a Lasagna approval doesn't.
+func TestNeedsAnswerHint(t *testing.T) {
+	for _, tc := range []struct {
+		w    api.Work
+		hint bool
+	}{
+		{api.Work{ID: "w-1", Status: api.StatusNeedsInput, StatusDetail: "needs your answer"}, true},
+		{api.Work{ID: "w-1", Status: api.StatusNeedsInput, Approvals: []api.Approval{{ID: "a1", Summary: "Open a PR in api"}}}, false},
+	} {
+		m := Model{id: "w-1", width: 46, works: []api.Work{tc.w}}
+		if got := strings.Contains(m.View(), "answer it in Claude's pane"); got != tc.hint {
+			t.Errorf("%+v: hint %v, want %v:\n%s", tc.w, got, tc.hint, m.View())
+		}
+	}
+}
