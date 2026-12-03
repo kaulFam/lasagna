@@ -1,11 +1,11 @@
 package daemon_test
 
 import (
-	"errors"
 	"io"
 	"net"
 	"net/http"
 	"net/http/httptest"
+	"strconv"
 	"strings"
 	"testing"
 
@@ -15,10 +15,11 @@ import (
 )
 
 // webServer is a daemon with only what the web routes need, on a set-up
-// node (it has a config), whose tailnet is the loopback address.
-func webServer(t *testing.T, dir string, tailnet func() (daemon.Tailnet, error)) (*daemon.Server, *client.Client) {
+// node (it has a config). Its network listener binds the loopback address,
+// and ip is the address it finds for itself.
+func webServer(t *testing.T, dir string, ip func() (string, error)) (*daemon.Server, *client.Client) {
 	t.Helper()
-	srv := &daemon.Server{Token: "test-token", StateDir: dir, Tailnet: tailnet}
+	srv := &daemon.Server{Token: "test-token", StateDir: dir, WebBind: "127.0.0.1", NetworkIP: ip}
 	hs := httptest.NewServer(srv.Handler())
 	srv.Addr = strings.TrimPrefix(hs.URL, "http://")
 	t.Cleanup(func() { srv.StopWeb(); hs.Close() })
@@ -34,9 +35,7 @@ func setUpNode(t *testing.T) string {
 	return dir
 }
 
-var loopback = func() (daemon.Tailnet, error) {
-	return daemon.Tailnet{IP: "127.0.0.1", Name: "mac.tail1234.ts.net"}, nil
-}
+var loopback = func() (string, error) { return "192.168.1.20", nil }
 
 // The link `lasagna web` prints signs a browser in and leaves the address
 // without the token.
@@ -59,9 +58,10 @@ func TestWebTokenLink(t *testing.T) {
 	}
 }
 
-// Turning the web UI on serves it on the tailnet address, remembers that
-// in the config for the next start, and turning it off stops it.
-func TestWebOnTailnet(t *testing.T) {
+// Turning the web UI on serves it to other devices at this machine's
+// address, remembers that in the config for the next start, and turning it
+// off stops it.
+func TestWebOnNetwork(t *testing.T) {
 	dir := setUpNode(t)
 	srv, c := webServer(t, dir, loopback)
 	st, err := c.SetWeb(true)
@@ -72,8 +72,8 @@ func TestWebOnTailnet(t *testing.T) {
 		t.Fatalf("on: %+v", st)
 	}
 	_, port, _ := net.SplitHostPort(st.Listening)
-	if want := "http://mac.tail1234.ts.net:" + port + "/?token=test-token"; st.URLTailnet != want {
-		t.Fatalf("tailnet link %q, want %q", st.URLTailnet, want)
+	if want := "http://192.168.1.20:" + port + "/?token=test-token"; st.URLNetwork != want {
+		t.Fatalf("network link %q, want %q", st.URLNetwork, want)
 	}
 	if want := c.Base + "/?token=test-token"; st.URLLocal != want {
 		t.Fatalf("local link %q, want %q", st.URLLocal, want)
@@ -83,9 +83,9 @@ func TestWebOnTailnet(t *testing.T) {
 	if st.Listening == srv.Addr {
 		t.Fatalf("served on the daemon's own listener %s", st.Listening)
 	}
-	onTailnet := &client.Client{Base: "http://" + st.Listening, Token: "test-token"}
-	if got, err := onTailnet.WebStatus(); err != nil || got.Listening != st.Listening {
-		t.Fatalf("the API over the tailnet: %+v %v", got, err)
+	onNetwork := &client.Client{Base: "http://" + st.Listening, Token: "test-token"}
+	if got, err := onNetwork.WebStatus(); err != nil || got.Listening != st.Listening {
+		t.Fatalf("the API over the network listener: %+v %v", got, err)
 	}
 	resp, err := http.Get("http://" + st.Listening + "/works")
 	if err != nil {
@@ -94,7 +94,7 @@ func TestWebOnTailnet(t *testing.T) {
 	io.Copy(io.Discard, resp.Body)
 	resp.Body.Close()
 	if resp.StatusCode != http.StatusUnauthorized {
-		t.Fatalf("the tailnet listener without a token: %d, want 401", resp.StatusCode)
+		t.Fatalf("the network listener without a token: %d, want 401", resp.StatusCode)
 	}
 	if cfg, _ := setup.Load(dir); !cfg.Web.Enabled {
 		t.Fatalf("config after on: %+v", cfg.Web)
@@ -109,25 +109,58 @@ func TestWebOnTailnet(t *testing.T) {
 	}
 
 	st, err = c2.SetWeb(false)
-	if err != nil || st.Enabled || st.Listening != "" || st.URLTailnet != "" {
+	if err != nil || st.Enabled || st.Listening != "" || st.URLNetwork != "" {
 		t.Fatalf("off: %+v %v", st, err)
 	}
-	if _, err := onTailnet.WebStatus(); err == nil {
-		t.Fatal("the tailnet listener still answers after off")
+	if _, err := onNetwork.WebStatus(); err == nil {
+		t.Fatal("the network listener still answers after off")
 	}
 	if cfg, _ := setup.Load(dir); cfg.Web.Enabled {
 		t.Fatalf("config after off: %+v", cfg.Web)
 	}
 }
 
-// Without Tailscale, turning it on fails and says why; nothing changes.
-func TestWebOnWithoutTailscale(t *testing.T) {
+// web.host in the config names the link's host, and a node invite's,
+// instead of the address this machine finds for itself.
+func TestWebHostFromConfig(t *testing.T) {
 	dir := setUpNode(t)
-	_, c := webServer(t, dir, func() (daemon.Tailnet, error) {
-		return daemon.Tailnet{}, errors.New("no Tailscale address on this machine")
-	})
+	cfg, _ := setup.Load(dir)
+	cfg.Web.Host = "mac.example.lan"
+	if err := setup.Save(dir, cfg); err != nil {
+		t.Fatal(err)
+	}
+	srv, c := webServer(t, dir, loopback)
 	st, err := c.SetWeb(true)
-	if err == nil || !strings.Contains(err.Error(), "no Tailscale") {
+	if err != nil {
+		t.Fatal(err)
+	}
+	_, port, _ := net.SplitHostPort(st.Listening)
+	if want := "http://mac.example.lan:" + port + "/?token=test-token"; st.URLNetwork != want {
+		t.Fatalf("network link %q, want %q", st.URLNetwork, want)
+	}
+	inv, err := srv.Invite()
+	if err != nil || inv.Main != "mac.example.lan:"+port || inv.Warning != "" {
+		t.Fatalf("invite %+v %v", inv, err)
+	}
+}
+
+// When the port is taken, turning it on fails and says why; nothing changes.
+func TestWebOnPortTaken(t *testing.T) {
+	dir := setUpNode(t)
+	ln, err := net.Listen("tcp", "127.0.0.1:0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer ln.Close()
+	_, port, _ := net.SplitHostPort(ln.Addr().String())
+	cfg, _ := setup.Load(dir)
+	cfg.Web.Port, _ = strconv.Atoi(port)
+	if err := setup.Save(dir, cfg); err != nil {
+		t.Fatal(err)
+	}
+	_, c := webServer(t, dir, loopback)
+	st, err := c.SetWeb(true)
+	if err == nil || !strings.Contains(err.Error(), "serving the web UI") {
 		t.Fatalf("err %v", err)
 	}
 	if st.Enabled || st.Listening != "" || st.URLLocal == "" {

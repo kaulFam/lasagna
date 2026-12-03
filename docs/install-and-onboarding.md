@@ -58,6 +58,8 @@ A bare `lasagna` on a machine with no config runs setup first, in the current fo
 | --- | --- | --- |
 | `jira.issue_type` | `Task` | The type of ticket a new work creates. |
 | `mouse` | on | `mouse: false` leaves the mouse to your terminal instead of Lasagna's tmux server. |
+| `web.port` | the daemon's port | The port the web UI listens on for other devices, on every interface, once `lasagna web on`. |
+| `web.host` | this machine's main IP | The host the web UI's link and node invites name, such as `mac.example.lan`. |
 
 ## Update
 
@@ -100,7 +102,7 @@ It refuses while a work holds uncommitted changes or commits that are on no remo
 
 Not in this stage yet:
 
-- **Remote nodes:** one UI over daemons on other machines (a token, over Tailscale).
+- **Remote nodes:** one UI over daemons on other machines (a token, over the network).
 - **Per-repo defaults learned with Claude:** setup commands, PR rules, which Jira project.
 - **The ticket prefix to repo map**, to suggest repos for a work.
 - **Homebrew:** a tap, once releases settle.

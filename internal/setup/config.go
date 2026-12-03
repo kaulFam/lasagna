@@ -31,7 +31,7 @@ type Config struct {
 	// Mouse turns tmux's mouse mode on for Lasagna's server: a click
 	// focuses a pane or picks a work, and the wheel scrolls. Unset means on.
 	Mouse *bool `yaml:"mouse,omitempty"`
-	// Web is the web UI on this machine's Tailscale address.
+	// Web is the web UI served to your other devices.
 	Web Web `yaml:"web,omitempty"`
 	// Remote is the main machine this one joined, if any.
 	Remote Remote `yaml:"remote,omitempty"`
@@ -50,12 +50,17 @@ type Helpers struct {
 // HelpersOn reports whether works get helpers by default.
 func (c Config) HelpersOn() bool { return c.Helpers.Enabled == nil || *c.Helpers.Enabled }
 
-// Web says whether the daemon serves the web UI on the tailnet, and on
-// which port. It is changed with `lasagna web on|off` or w on the rail.
+// Web says whether the daemon serves the web UI on every interface, on
+// which port, and which host its link names. Enabled is changed with
+// `lasagna web on|off` or w on the rail.
 type Web struct {
 	Enabled bool `yaml:"enabled,omitempty"`
-	// Port is the port on the Tailscale address; zero means the daemon's.
+	// Port is the port it listens on; zero means the daemon's own, or the
+	// next free one.
 	Port int `yaml:"port,omitempty"`
+	// Host is the name or address the link names; empty means this
+	// machine's primary IP address.
+	Host string `yaml:"host,omitempty"`
 }
 
 // MouseOn reports whether Lasagna's tmux server takes the mouse.

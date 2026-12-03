@@ -838,14 +838,15 @@ function WebSettings({ onLogout }: any) {
     try { setWeb(await api('/web', { method: 'POST', body: { enabled: on } })); } catch (e: any) { setError(e.message || String(e)); }
     setBusy(false);
   };
-  const url = web ? web.url_tailnet || web.url_local || '' : '';
+  const url = web ? web.url_network || web.url_local || '' : '';
   return (
     <div class="set-pad set-stack">
       {web ? (
         <div class="set-card">
-          <div class="row" style="flex-wrap:nowrap"><span class="grow">Serve the web UI on the tailnet</span><Switch on={!!web.enabled} disabled={busy} label="Serve the web UI on the tailnet" onChange={set} /></div>
+          <div class="row" style="flex-wrap:nowrap"><span class="grow">Serve the web UI to other devices</span><Switch on={!!web.enabled} disabled={busy} label="Serve the web UI to other devices" onChange={set} /></div>
           {url && <div class="row" style="flex-wrap:nowrap"><span class="muted" style="flex:none">Link</span><code class="mono grow ell">{url}</code>
             <button class="btn" onClick={() => copyText(url)}>Copy</button></div>}
+          {web.url_network && <div class="small muted">Open from your other devices: {web.url_network}. Make sure they can reach this machine.</div>}
           <div class="small muted">The link holds the daemon's token: keep it to your own devices.</div>
           {web.error && <div class="small c-danger">{web.error}</div>}
         </div>

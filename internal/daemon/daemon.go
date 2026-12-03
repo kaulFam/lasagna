@@ -70,11 +70,15 @@ type Server struct {
 	// yes or no. Zero means ten minutes.
 	ApprovalTimeout time.Duration
 	// Addr is the daemon's own listener (host:port), for the web UI's
-	// local link and its default port on the tailnet.
+	// local link and the default port of its network listener.
 	Addr string
-	// Tailnet finds this machine's Tailscale address; nil means
-	// FindTailnet. Tests replace it.
-	Tailnet func() (Tailnet, error)
+	// WebBind is the address the network listener binds; empty means
+	// every interface. Tests bind the loopback address.
+	WebBind string
+	// NetworkIP finds the address other devices reach this machine at,
+	// when the config names no web.host; nil means PrimaryIP. Tests
+	// replace it.
+	NetworkIP func() (string, error)
 	// InviteTTL is how long a node invite code works; zero means ten
 	// minutes.
 	InviteTTL time.Duration
@@ -87,7 +91,7 @@ type Server struct {
 	LoginCheck func() []string
 	LoginEvery time.Duration
 
-	// web is the web UI's listener on the tailnet, under wmu.
+	// web is the web UI's network listener, under wmu.
 	wmu sync.Mutex
 	web webHost
 

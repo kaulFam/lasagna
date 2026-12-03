@@ -15,8 +15,8 @@ type WebClient interface {
 	SetWeb(on bool) (api.WebStatus, error)
 }
 
-// webModel is the "use on web" popup: whether the web UI is served on the
-// tailnet, its link, and keys to turn it on or off, open it or copy it.
+// webModel is the "use on web" popup: whether the web UI is served to
+// other devices, its link, and keys to turn it on or off, open it or copy it.
 type webModel struct {
 	c     WebClient
 	st    api.WebStatus
@@ -57,7 +57,7 @@ func (m webModel) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 			if err != nil {
 				m.err = err.Error()
 			} else if on {
-				m.note = "Serving on the tailnet."
+				m.note = "Serving to your other devices."
 			} else {
 				m.note = "Stopped: the web UI now works on this machine only."
 			}
@@ -82,18 +82,21 @@ func (m webModel) View() string {
 	f := Form{Title: "Use on web", Width: m.width, Err: m.err}
 	var lines []string
 	switch {
+	case m.st.Listening != "" && m.st.URLNetwork != "":
+		lines = append(lines, "● on at "+hostOf(m.st.URLNetwork), "", "Open from your other devices:", m.st.URLNetwork,
+			"Make sure they can reach this machine.")
 	case m.st.Listening != "":
-		lines = append(lines, "● on at "+hostOf(m.st.URLTailnet), "", "Open this on any of your Tailscale devices:", m.st.URLTailnet)
+		lines = append(lines, "● on at "+m.st.Listening+": "+m.st.Error, "", "On this machine:", m.st.URLLocal)
 	case m.st.Enabled:
-		lines = append(lines, "◌ on, waiting for Tailscale: "+m.st.Error, "", "On this machine:", m.st.URLLocal)
+		lines = append(lines, "◌ on, not served yet: "+m.st.Error, "", "On this machine:", m.st.URLLocal)
 	default:
-		lines = append(lines, "○ off on the tailnet", "", "On this machine only:", m.st.URLLocal)
+		lines = append(lines, "○ off for other devices", "", "On this machine only:", m.st.URLLocal)
 	}
 	lines = append(lines, "", "The link holds the daemon's token: keep it to your own devices.")
 	if m.note != "" {
 		lines = append(lines, "", m.note)
 	}
-	toggle := "s start on the tailnet"
+	toggle := "s start for other devices"
 	if m.st.Listening != "" || m.st.Enabled {
 		toggle = "s stop"
 	}

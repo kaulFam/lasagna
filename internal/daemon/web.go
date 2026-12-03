@@ -112,7 +112,7 @@ func (s *Server) webSignedIn(r *http.Request) bool {
 }
 
 // setSession signs the browser in. The cookie is Secure when the page came
-// over HTTPS (directly, or through a proxy such as tailscale serve).
+// over HTTPS (directly, or through a proxy in front of the daemon).
 func (s *Server) setSession(w http.ResponseWriter, r *http.Request) {
 	http.SetCookie(w, &http.Cookie{
 		Name:     sessionCookie,

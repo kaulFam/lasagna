@@ -11,8 +11,8 @@ import (
 
 const webUsage = `usage: lasagna web [on | off | open]
   lasagna web        whether the web UI is on, and its links
-  lasagna web on     serve it on this machine's Tailscale address too
-  lasagna web off    stop serving it there
+  lasagna web on     serve it to your other devices too, on every interface
+  lasagna web off    stop serving it to them
   lasagna web open   open it in Chrome (the default browser without Chrome)
 `
 
@@ -35,7 +35,7 @@ func runWeb(args []string) error {
 		st, err = c.SetWeb(true)
 		if err != nil {
 			fmt.Printf("%s\nThe web UI still works on this %s: %s\n", err, machine(), st.URLLocal)
-			return errors.New("the web UI is not on the tailnet")
+			return errors.New("the web UI is not served to other devices")
 		}
 	case "off":
 		st, err = c.SetWeb(false)
@@ -68,13 +68,16 @@ func machine() string {
 
 func printWeb(st api.WebStatus) {
 	switch {
-	case st.Listening != "":
+	case st.Listening != "" && st.URLNetwork != "":
 		fmt.Printf("web: on, at %s\n", st.Listening)
-		fmt.Printf("  %-19s %s\n", "from your devices:", st.URLTailnet)
+		fmt.Printf("Open from your other devices: %s\n", st.URLNetwork)
+		fmt.Println("Make sure they can reach this machine.")
+	case st.Listening != "":
+		fmt.Printf("web: on, at %s, but %s\n", st.Listening, st.Error)
 	case st.Enabled:
 		fmt.Printf("web: on, but not served yet: %s\n", st.Error)
 	default:
-		fmt.Println("web: off on the tailnet (`lasagna web on` serves it there)")
+		fmt.Println("web: off for other devices (`lasagna web on` serves it to them)")
 	}
 	fmt.Printf("  %-19s %s\n", "on this "+machine()+":", st.URLLocal)
 	fmt.Println("The links hold the daemon's token: keep them to your own devices.")

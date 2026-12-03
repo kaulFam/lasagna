@@ -75,7 +75,7 @@ func TestWebBundleParity(t *testing.T) {
 		"No tool calls", "earlier ", "Asking ",
 		// settings
 		"Lasagna machines", "Build boxes", "New build box", "Invite a machine", "Re-run setup", "Destroy",
-		"Let Claude hand tasks to other models", "Check again", "Serve the web UI on the tailnet",
+		"Let Claude hand tasks to other models", "Check again", "Serve the web UI to other devices",
 	} {
 		if !strings.Contains(string(js), want) {
 			t.Errorf("the bundle has no %q", want)

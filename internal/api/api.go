@@ -744,23 +744,24 @@ type CompleteRefused struct {
 	Unsaved []Unsaved `json:"unsaved"`
 }
 
-// WebStatus is GET /web: whether the web UI is served on the tailnet, and
-// the links that sign a browser in. The links hold the token.
+// WebStatus is GET /web: whether the web UI is served to other devices,
+// and the links that sign a browser in. The links hold the token.
 type WebStatus struct {
 	Enabled bool `json:"enabled"`
-	// Listening is the tailnet address it is served on, when it is.
+	// Listening is the address it is served on, when it is.
 	Listening string `json:"listening,omitempty"`
-	// URLLocal works from this machine; URLTailnet from your other devices.
+	// URLLocal works from this machine; URLNetwork from your other
+	// devices that can reach it.
 	URLLocal   string `json:"url_local"`
-	URLTailnet string `json:"url_tailnet,omitempty"`
+	URLNetwork string `json:"url_network,omitempty"`
 	// Error is why it isn't served although it is on.
 	Error string `json:"error,omitempty"`
 }
 
-// URL is the link to give a browser: the tailnet one when it is served.
+// URL is the link to give a browser: the network one when it is served.
 func (s WebStatus) URL() string {
-	if s.URLTailnet != "" {
-		return s.URLTailnet
+	if s.URLNetwork != "" {
+		return s.URLNetwork
 	}
 	return s.URLLocal
 }

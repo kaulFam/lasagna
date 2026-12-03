@@ -53,7 +53,7 @@ const usage = `lasagna
                                            holds changes found nowhere else
   lasagna history [--json]                 completed works, most recent first
   lasagna box exec --work <id> -- <cmd>    run a heavy command on the work's build box (the guard does this for you)
-  lasagna web [on|off|open]                the web UI: its links, on the tailnet or not, open in Chrome
+  lasagna web [on|off|open]                the web UI: its links, on for other devices or not, open in Chrome
   lasagna node [ls|invite|remove <name>]   the machines joined to this one (the main)
   lasagna join <host[:port]> <code> [--name N] | --leave
                                            join this machine to a main; it keeps a connection open
@@ -231,7 +231,7 @@ func runDaemon(args []string) error {
 	go srv.Watch(context.Background())
 	go srv.CheckUpdates(context.Background())
 	go srv.Poll(context.Background())
-	// The web UI on the tailnet, when it was on before this start.
+	// The web UI for other devices, when it was on before this start.
 	go srv.RestoreWeb(context.Background())
 	// The main this machine joined, if any.
 	srv.RestoreRemote()

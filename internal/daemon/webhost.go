@@ -9,7 +9,6 @@ import (
 	"net/http"
 	"net/url"
 	"os"
-	"os/exec"
 	"strconv"
 	"strings"
 	"time"
@@ -18,109 +17,65 @@ import (
 	"github.com/vaibhavkaul/lasagna/internal/setup"
 )
 
-// Tailnet is this machine on Tailscale: its address, and its MagicDNS name
-// when Tailscale knows one.
-type Tailnet struct {
-	IP   string
-	Name string
-}
-
-// Host is what a link to this machine names: the MagicDNS name, else the IP.
-func (t Tailnet) Host() string {
-	if t.Name != "" {
-		return t.Name
-	}
-	return t.IP
-}
-
-// tailscaleCLIs are where the tailscale command may be: on PATH, or inside
-// the Mac app.
-var tailscaleCLIs = []string{"tailscale", "/Applications/Tailscale.app/Contents/MacOS/Tailscale"}
-
-// FindTailnet asks the tailscale command for this machine's address and
-// name, and falls back to any local address in Tailscale's range
-// (100.64.0.0/10). It only reads: it never changes Tailscale.
-func FindTailnet() (Tailnet, error) {
-	for _, bin := range tailscaleCLIs {
-		path, err := exec.LookPath(bin)
-		if err != nil {
-			continue
+// PrimaryIP is this machine's main IPv4 address: the one its default
+// route leaves from, else the first non-loopback address of an interface
+// that is up.
+func PrimaryIP() (string, error) {
+	// Connecting a UDP socket sends nothing; it only picks the route.
+	if conn, err := net.Dial("udp4", "192.0.2.1:9"); err == nil {
+		ip := conn.LocalAddr().(*net.UDPAddr).IP
+		_ = conn.Close()
+		if usable(ip) {
+			return ip.String(), nil
 		}
-		out, err := runQuiet(path, "ip", "-4")
-		if err != nil {
-			continue
-		}
-		ip := strings.TrimSpace(strings.SplitN(out, "\n", 2)[0])
-		if net.ParseIP(ip) == nil {
-			continue
-		}
-		t := Tailnet{IP: ip}
-		if st, err := runQuiet(path, "status", "--json"); err == nil {
-			t.Name = magicDNSName(st)
-		}
-		return t, nil
 	}
-	if ip := tailnetInterfaceIP(); ip != "" {
-		return Tailnet{IP: ip}, nil
-	}
-	return Tailnet{}, errors.New("no Tailscale address on this machine: is Tailscale running?")
-}
-
-func runQuiet(name string, args ...string) (string, error) {
-	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
-	defer cancel()
-	out, err := exec.CommandContext(ctx, name, args...).Output()
-	return string(out), err
-}
-
-// magicDNSName reads Self.DNSName from `tailscale status --json`.
-func magicDNSName(status string) string {
-	var st struct {
-		Self struct {
-			DNSName string `json:"DNSName"`
-		} `json:"Self"`
-	}
-	if json.Unmarshal([]byte(status), &st) != nil {
-		return ""
-	}
-	return strings.TrimSuffix(st.Self.DNSName, ".")
-}
-
-var cgnat = &net.IPNet{IP: net.IPv4(100, 64, 0, 0), Mask: net.CIDRMask(10, 32)}
-
-func tailnetInterfaceIP() string {
-	addrs, err := net.InterfaceAddrs()
+	ifaces, err := net.Interfaces()
 	if err != nil {
-		return ""
+		return "", err
 	}
-	for _, a := range addrs {
-		if n, ok := a.(*net.IPNet); ok && n.IP.To4() != nil && cgnat.Contains(n.IP) {
-			return n.IP.String()
+	for _, ifc := range ifaces {
+		if ifc.Flags&net.FlagUp == 0 || ifc.Flags&net.FlagLoopback != 0 {
+			continue
+		}
+		addrs, _ := ifc.Addrs()
+		for _, a := range addrs {
+			if n, ok := a.(*net.IPNet); ok && usable(n.IP) {
+				return n.IP.String(), nil
+			}
 		}
 	}
-	return ""
+	return "", errors.New("this machine has no network address: set web.host in ~/.lasagna/config.yaml")
 }
 
-// webHost is the web UI's listener on the tailnet.
+func usable(ip net.IP) bool {
+	return ip.To4() != nil && !ip.IsLoopback() && !ip.IsLinkLocalUnicast() && !ip.IsUnspecified()
+}
+
+// webHost is the web UI's listener on every interface.
 type webHost struct {
 	enabled bool
 	srv     *http.Server
 	addr    string
-	host    string
 	err     string
-	// retrying is set while a goroutine waits for Tailscale to come up.
+	// retrying is set while a goroutine waits for the port to come free.
 	retrying bool
 }
 
-// webRetry is how often a daemon whose web UI is on, but has no Tailscale
-// address yet (Tailscale starts after it at login), looks again.
+// webRetry is how often a daemon whose web UI is on, but couldn't listen
+// yet, tries again.
 var webRetry = 30 * time.Second
 
-func (s *Server) tailnet() (Tailnet, error) {
-	if s.Tailnet != nil {
-		return s.Tailnet()
+// networkHost is the host a link from another device names: web.host from
+// the config when set, else this machine's primary address.
+func (s *Server) networkHost() (string, error) {
+	cfg, _ := setup.Load(s.StateDir)
+	if h := strings.TrimSpace(cfg.Web.Host); h != "" {
+		return h, nil
 	}
-	return FindTailnet()
+	if s.NetworkIP != nil {
+		return s.NetworkIP()
+	}
+	return PrimaryIP()
 }
 
 // mainAddr is the daemon's own listener, for the local link and the
@@ -154,14 +109,18 @@ func (s *Server) webStatusLocked() api.WebStatus {
 	if s.web.srv != nil && s.web.enabled {
 		st.Listening = s.web.addr
 		_, port, _ := net.SplitHostPort(s.web.addr)
-		st.URLTailnet = s.link(s.web.host, port)
+		if host, err := s.networkHost(); err == nil {
+			st.URLNetwork = s.link(host, port)
+		} else if st.Error == "" {
+			st.Error = err.Error()
+		}
 	}
 	return st
 }
 
-// SetWeb turns the web UI on the tailnet on or off, and keeps the choice in
-// the config so a restarted daemon does the same. Turning it on fails when
-// this machine has no Tailscale address.
+// SetWeb turns the web UI on or off for other devices, and keeps the choice
+// in the config so a restarted daemon does the same. Turning it on fails
+// when no port is free.
 func (s *Server) SetWeb(on bool) (api.WebStatus, error) {
 	s.wmu.Lock()
 	var err error
@@ -181,9 +140,9 @@ func (s *Server) SetWeb(on bool) (api.WebStatus, error) {
 	return st, err
 }
 
-// RestoreWeb starts the tailnet listener when the config says the web UI
-// was on, or when other machines have joined this one. Without a Tailscale
-// address yet, it keeps looking until one appears or neither is wanted.
+// RestoreWeb starts the network listener when the config says the web UI
+// was on, or when other machines have joined this one. When it can't
+// listen yet, it keeps trying until it can or neither is wanted.
 func (s *Server) RestoreWeb(ctx context.Context) {
 	cfg, _ := setup.Load(s.StateDir)
 	if !cfg.Web.Enabled && !s.nodesWant() {
@@ -230,7 +189,7 @@ func (s *Server) retryWeb(ctx context.Context) {
 	}
 }
 
-// StopWeb closes the tailnet listener without changing the config, for a
+// StopWeb closes the network listener without changing the config, for a
 // daemon that is shutting down.
 func (s *Server) StopWeb() {
 	s.wmu.Lock()
@@ -241,10 +200,6 @@ func (s *Server) StopWeb() {
 func (s *Server) startWebLocked() error {
 	if s.web.srv != nil {
 		return nil
-	}
-	t, err := s.tailnet()
-	if err != nil {
-		return err
 	}
 	cfg, _ := setup.Load(s.StateDir)
 	ports := []int{cfg.Web.Port}
@@ -258,23 +213,24 @@ func (s *Server) startWebLocked() error {
 		}
 	}
 	var ln net.Listener
+	var err error
 	for _, p := range ports {
-		if ln, err = net.Listen("tcp", net.JoinHostPort(t.IP, strconv.Itoa(p))); err == nil {
+		if ln, err = net.Listen("tcp", net.JoinHostPort(s.WebBind, strconv.Itoa(p))); err == nil {
 			break
 		}
 	}
 	if err != nil {
-		return fmt.Errorf("serving on %s: %w", t.IP, err)
+		return fmt.Errorf("serving the web UI: %w", err)
 	}
-	srv := &http.Server{Handler: s.tailnetHandler(), ReadHeaderTimeout: 10 * time.Second}
+	srv := &http.Server{Handler: s.networkHandler(), ReadHeaderTimeout: 10 * time.Second}
 	go func() { _ = srv.Serve(ln) }()
-	s.web.srv, s.web.addr, s.web.host = srv, ln.Addr().String(), t.Host()
+	s.web.srv, s.web.addr = srv, ln.Addr().String()
 	return nil
 }
 
-// tailnetHandler is what the tailnet listener serves: the joined nodes'
+// networkHandler is what the network listener serves: the joined nodes'
 // routes always, and everything else only while the web UI is on.
-func (s *Server) tailnetHandler() http.Handler {
+func (s *Server) networkHandler() http.Handler {
 	all := s.Handler()
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if r.URL.Path == "/nodes/join" || r.URL.Path == "/nodes/connect" {
@@ -296,7 +252,7 @@ func (s *Server) stopWebLocked() {
 	if s.web.srv != nil {
 		_ = s.web.srv.Close()
 	}
-	s.web.srv, s.web.addr, s.web.host = nil, "", ""
+	s.web.srv, s.web.addr = nil, ""
 }
 
 // saveWebLocked keeps web.enabled in the config. A node without a config
