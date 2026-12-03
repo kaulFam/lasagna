@@ -312,11 +312,83 @@ func TestPinnedFirst(t *testing.T) {
 	m := model{works: []api.Work{{ID: "w-1"}, {ID: "w-2"}, {ID: "w-3"}}, cursor: 2}
 	next, _ := m.Update(eventMsg(api.Event{Type: "updated", Work: &api.Work{ID: "w-3", Pinned: true}}))
 	m = next.(model)
-	if m.works[0].ID != "w-3" || m.cursor != 0 {
-		t.Fatalf("works %v, cursor %d", m.works, m.cursor)
+	if m.shown()[0].ID != "w-3" || m.cursor != 0 {
+		t.Fatalf("works %v, cursor %d", m.shown(), m.cursor)
 	}
-	if card := Card(m.works[0], 40, false, false, ""); !strings.Contains(card, "pinned") {
+	if card := Card(m.shown()[0], 40, false, false, ""); !strings.Contains(card, "pinned") {
 		t.Fatalf("card doesn't say pinned:\n%s", card)
+	}
+}
+
+// The rail keeps the daemon's order, pinned works first: a status change
+// moves nothing, and an unpinned work goes back to where it was made.
+func TestOrderIsStable(t *testing.T) {
+	order := func(m model) string {
+		var ids []string
+		for _, w := range m.shown() {
+			ids = append(ids, w.ID)
+		}
+		return strings.Join(ids, " ")
+	}
+	step := func(m model, ev api.Event) model {
+		next, _ := m.Update(eventMsg(ev))
+		return next.(model)
+	}
+	m := step(model{}, api.Event{Type: "snapshot", Works: []api.Work{{ID: "w-1"}, {ID: "w-2"}, {ID: "w-3"}}})
+	m = step(m, api.Event{Type: "status", ID: "w-3", Status: api.StatusNeedsInput})
+	m = step(m, api.Event{Type: "updated", Work: &api.Work{ID: "w-3", Pinned: true}})
+	if got := order(m); got != "w-3 w-1 w-2" {
+		t.Fatalf("pinned: %s", got)
+	}
+	m = step(m, api.Event{Type: "updated", Work: &api.Work{ID: "w-3"}})
+	if got := order(m); got != "w-1 w-2 w-3" {
+		t.Fatalf("unpinned: %s", got)
+	}
+}
+
+// A work that builds on a box says so on its card, and what the box is
+// doing for it as "box" events say: waking it, or running its commands.
+func TestCardShowsItsBuildBox(t *testing.T) {
+	box := &api.BuildBox{Provider: "daytona", ID: "bx-1", Name: "crispy-rigatoni"}
+	var m tea.Model = model{width: 40, works: []api.Work{
+		{ID: "w-1", Summary: "Retry failed invoices", Status: api.StatusWorking, BuildBox: box},
+		{ID: "w-2", Summary: "Fix the PIN OTP", Status: api.StatusIdle},
+	}}
+	if plain := ansi.Strip(m.View()); !strings.Contains(plain, "▣ builds on crispy-rigatoni") || strings.Count(plain, "▣") != 1 {
+		t.Fatalf("no box line, or one on the wrong card:\n%s", plain)
+	}
+	for _, tc := range []struct {
+		a    api.BoxActivity
+		want string
+	}{
+		{api.BoxActivity{Box: "crispy-rigatoni", Waking: true}, "▣ waking crispy-rigatoni…"},
+		{api.BoxActivity{Box: "crispy-rigatoni", Running: 2}, "▣ building on crispy-rigatoni · 2"},
+		{api.BoxActivity{Box: "crispy-rigatoni"}, "▣ builds on crispy-rigatoni"},
+	} {
+		m, _ = m.Update(eventMsg(api.Event{Type: "box", ID: "w-1", BoxActivity: &tc.a}))
+		if plain := ansi.Strip(m.View()); !strings.Contains(plain, tc.want) {
+			t.Fatalf("%+v: %q missing:\n%s", tc.a, tc.want, plain)
+		}
+	}
+}
+
+// / searches the rail as it's typed; enter keeps the search, esc drops it.
+func TestRailSearch(t *testing.T) {
+	var m tea.Model = model{width: 40, height: 40, works: []api.Work{
+		{ID: "w-1", Summary: "Retry failed invoices", Status: api.StatusIdle, Tickets: []api.Ticket{{Key: "BIL-77"}}},
+		{ID: "w-2", Summary: "Fix the PIN OTP", Status: api.StatusIdle},
+	}}
+	for _, k := range []string{"/", "b", "i", "l"} {
+		m, _ = m.Update(tea.KeyMsg{Type: tea.KeyRunes, Runes: []rune(k)})
+	}
+	m, _ = m.Update(tea.KeyMsg{Type: tea.KeyEnter})
+	plain := ansi.Strip(m.View())
+	if !strings.Contains(plain, "Retry failed") || strings.Contains(plain, "PIN OTP") || !strings.Contains(plain, "/bil · esc clears") {
+		t.Fatalf("search by ticket:\n%s", plain)
+	}
+	m, _ = m.Update(tea.KeyMsg{Type: tea.KeyEsc})
+	if plain := ansi.Strip(m.View()); !strings.Contains(plain, "PIN OTP") {
+		t.Fatalf("esc didn't clear the search:\n%s", plain)
 	}
 }
 
@@ -337,13 +409,22 @@ func TestRailPin(t *testing.T) {
 	}
 }
 
-// A waiting work's card says what it wants in the Mac app's words.
+// A waiting work's card says what it wants in the Mac app's words, and
+// the header counts the works waiting.
 func TestNeedsWords(t *testing.T) {
+	m := model{width: 40, works: []api.Work{
+		{ID: "w-1", Status: api.StatusNeedsInput}, {ID: "w-2", Status: api.StatusIdle},
+		{ID: "mini:w-3", Node: "mini", Offline: true, Status: api.StatusNeedsInput},
+	}}
+	if head := ansi.Strip(m.layout().head); !strings.Contains(head, "1 waiting") {
+		t.Fatalf("header: %q", head)
+	}
 	for detail, want := range map[string]string{
 		"asks permission: Bash":              "? approval: Bash",
 		"needs your OK: create ticket in AP": "? approval: create ticket in AP",
 		"has a question for you":             "? asked a question",
 		"asked you something":                "? asked you something",
+		"needs your answer":                  "? needs your answer",
 		"":                                   "? needs you",
 	} {
 		if got := Label(api.Work{Status: api.StatusNeedsInput, StatusDetail: detail}); got != want {
