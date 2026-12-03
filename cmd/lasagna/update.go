@@ -9,6 +9,7 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+	"syscall"
 
 	"github.com/vaibhavkaul/lasagna/internal/client"
 	"github.com/vaibhavkaul/lasagna/internal/config"
@@ -44,6 +45,11 @@ func runUpdate(args []string) error {
 // Lasagna's own parts on it: the daemon, and every rail, work pane and
 // welcome pane. Agents keep running.
 func doUpdate(force, restartOnly bool, out io.Writer) error {
+	unlock, err := updateLock(config.Home())
+	if err != nil {
+		return err
+	}
+	defer unlock()
 	exe, err := release.Executable()
 	if err != nil {
 		return err
@@ -137,6 +143,27 @@ func doUpdate(force, restartOnly bool, out io.Writer) error {
 	}
 	fmt.Fprintf(out, " %d Lasagna pane%s refreshed; agents untouched.\n", n, plural(n))
 	return nil
+}
+
+// updateLock makes sure one update runs at a time on this machine, whether
+// it was started here, from the rail or from the main machine: it holds an
+// exclusive lock on <home>/update.lock until the update ends.
+func updateLock(home string) (func(), error) {
+	if err := os.MkdirAll(home, 0o700); err != nil {
+		return nil, err
+	}
+	f, err := os.OpenFile(filepath.Join(home, "update.lock"), os.O_CREATE|os.O_RDWR, 0o600)
+	if err != nil {
+		return nil, err
+	}
+	if err := syscall.Flock(int(f.Fd()), syscall.LOCK_EX|syscall.LOCK_NB); err != nil {
+		f.Close()
+		return nil, errors.New("an update is already running on this machine")
+	}
+	return func() {
+		_ = syscall.Flock(int(f.Fd()), syscall.LOCK_UN)
+		f.Close()
+	}, nil
 }
 
 func trimLines(s string, n int) string {

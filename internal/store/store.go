@@ -547,6 +547,14 @@ func (s *Store) MarkCompleted(id string, at int64) error {
 		api.StatusCompleted, at, id)
 }
 
+// MarkMoved completes a work that moved to another machine: unlike
+// MarkCompleted, its folder and worktrees stay, and detail says where it
+// went.
+func (s *Store) MarkMoved(id string, at int64, detail string) error {
+	return s.exec(`UPDATE works SET status = ?, status_detail = ?, completed_at = ? WHERE id = ?`,
+		api.StatusCompleted, detail, at, id)
+}
+
 // query returns the works whose ids q selects, in its order.
 func (s *Store) query(q string, args ...any) ([]api.Work, error) {
 	rows, err := s.db.Query(q, args...)

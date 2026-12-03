@@ -53,9 +53,11 @@ type nodeConn struct {
 	c       *websocket.Conn
 	version string
 	logins  []string
-	mu      sync.Mutex
-	seq     int
-	pending map[string]chan api.NodeMsg
+	// features are what the node said it can do in its hello.
+	features []string
+	mu       sync.Mutex
+	seq      int
+	pending  map[string]chan api.NodeMsg
 	// streams are the terminal streams open on the node, by stream id.
 	streams map[string]chan api.TermMsg
 	// done closes when the connection ends.
@@ -274,9 +276,10 @@ func (s *Server) nodeEvent(n api.Node, nc *nodeConn, m api.NodeMsg) {
 			return
 		}
 		nc.mu.Lock()
-		nc.version, nc.logins = info.Version, info.Logins
+		nc.version, nc.logins, nc.features = info.Version, info.Logins, info.Features
 		nc.mu.Unlock()
 		_ = s.Store.SeenNode(n.ID, info.Version, time.Now().Unix())
+		s.nodeBack(n.ID, info)
 		s.warnVersion(n.Name, info.Version)
 		s.nodesChanged()
 		// Ask for its works' chat and dialogs, for this daemon's chat
@@ -412,20 +415,8 @@ func (s *Server) Nodes() ([]api.Node, error) {
 	if err != nil {
 		return nil, err
 	}
-	h := s.hub()
-	h.mu.Lock()
-	defer h.mu.Unlock()
 	for i := range nodes {
-		if nc := h.conns[nodes[i].ID]; nc != nil {
-			nodes[i].Connected = true
-			nc.mu.Lock()
-			if nc.version != "" {
-				nodes[i].Version = nc.version
-			}
-			nodes[i].Logins = nc.logins
-			nc.mu.Unlock()
-		}
-		nodes[i].Warning = s.versionWarning(nodes[i].Version)
+		nodes[i] = s.withLive(nodes[i])
 	}
 	return nodes, nil
 }

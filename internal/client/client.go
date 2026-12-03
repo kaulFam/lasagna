@@ -596,3 +596,47 @@ func (c *Client) BoxProgress(id string) (string, error) {
 func (c *Client) DoneBox(id, run string) error {
 	return c.do("POST", "/works/"+url.PathEscape(id)+"/box/done", api.BoxDone{Run: run}, nil)
 }
+
+// BoxCommands is GET /build-box/commands.
+func (c *Client) BoxCommands() (api.BoxCommands, error) {
+	var out api.BoxCommands
+	err := c.do(http.MethodGet, "/build-box/commands", nil, &out)
+	return out, err
+}
+
+// SetBoxCommands is POST /build-box/commands.
+func (c *Client) SetBoxCommands(req api.SetBoxCommands) (api.BoxCommands, error) {
+	var out api.BoxCommands
+	err := c.do(http.MethodPost, "/build-box/commands", req, &out)
+	return out, err
+}
+
+// ResizeBox is POST /machines/cloud/{provider}/{id}/resize: a new box of
+// that size takes the old one's place, in the background.
+func (c *Client) ResizeBox(provider, id string, req api.ResizeBox) error {
+	return c.do(http.MethodPost, "/machines/cloud/"+url.PathEscape(provider)+"/"+url.PathEscape(id)+"/resize", req, nil)
+}
+
+// UpdateNode is POST /nodes/{id}/update: the joined machine runs its own
+// `lasagna update`, in the background.
+func (c *Client) UpdateNode(idOrName string) (api.Node, error) {
+	var out api.Node
+	err := c.do(http.MethodPost, "/nodes/"+url.PathEscape(idOrName)+"/update", nil, &out)
+	return out, err
+}
+
+// UpdateNodes is POST /nodes/update-all: every joined machine that is
+// behind and can be updated from here.
+func (c *Client) UpdateNodes() ([]api.Node, error) {
+	var out []api.Node
+	err := c.do(http.MethodPost, "/nodes/update-all", nil, &out)
+	return out, err
+}
+
+// MoveWork is POST /works/{id}/move: the work moves to the named machine,
+// and this is it there.
+func (c *Client) MoveWork(id, machine string) (api.Work, error) {
+	var out api.Work
+	err := c.do(http.MethodPost, "/works/"+url.PathEscape(id)+"/move", api.MoveWork{Machine: machine}, &out)
+	return out, err
+}

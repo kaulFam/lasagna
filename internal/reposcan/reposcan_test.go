@@ -103,3 +103,23 @@ func TestDefaultJDK(t *testing.T) {
 		t.Errorf("needs = %q", got)
 	}
 }
+
+// A Gradle repo whose daemons ask for more heap than the usual large box
+// gets enough memory for both, with room to spare.
+func TestGradleHeapSizesMemory(t *testing.T) {
+	dir := repo(t, t.TempDir(), "ledger", map[string]string{
+		"build.gradle.kts":  `plugins { kotlin("jvm") version "2.0.0" }`,
+		"gradle.properties": "# made-up sample\norg.gradle.jvmargs=-Xmx6g -Dfile.encoding=UTF-8 \\\n  -XX:MaxMetaspaceSize=1g\nkotlin.daemon.jvmargs=-Xmx12g\n",
+	})
+	r := Scan([]string{dir})
+	if r.MemoryGiB != 32 || !strings.Contains(r.Why, "18 GiB") {
+		t.Fatalf("6g + 12g: %d GiB (%s)", r.MemoryGiB, r.Why)
+	}
+	// Kotlin with no daemon args of its own runs with Gradle's.
+	if h := GradleHeapGiB("org.gradle.jvmargs=-Xmx4096m\n", true); h != 8 {
+		t.Fatalf("inherited heap %v", h)
+	}
+	if MemoryFor(2) != 8 || MemoryFor(0) != 0 {
+		t.Fatalf("small heaps: %d %d", MemoryFor(2), MemoryFor(0))
+	}
+}

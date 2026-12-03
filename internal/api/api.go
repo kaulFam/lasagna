@@ -787,6 +787,63 @@ type Node struct {
 	// Logins are its logins that have run out, as it last said, such as
 	// "claude logged out": its agents use its own.
 	Logins []string `json:"logins,omitempty"`
+	// Features are what it said it can do when it connected (NodeInfo).
+	Features []string `json:"features,omitempty"`
+	// Behind says it runs an older release than this machine, or than
+	// the latest release this machine knows of.
+	Behind bool `json:"behind,omitempty"`
+	// Update is an update started from here, under way or just ended.
+	Update *NodeUpdate `json:"update,omitempty"`
+}
+
+// HasFeature reports whether a connected node said it can do f.
+func (n Node) HasFeature(f string) bool {
+	for _, x := range n.Features {
+		if x == f {
+			return true
+		}
+	}
+	return false
+}
+
+// MoveWork is POST /works/{id}/move: the machine to move the work to, by
+// name (this machine's own name, or a joined one's).
+type MoveWork struct {
+	Machine string `json:"machine"`
+}
+
+// MoveBundle is what moves with a work from one machine to another: what
+// it is, the branches its repos are on (pushed before it leaves), its
+// build box, and its CLAUDE.md, which the moved work's note is built from.
+type MoveBundle struct {
+	ID        string     `json:"id"`
+	From      string     `json:"from"`
+	Summary   string     `json:"summary"`
+	Tickets   []Ticket   `json:"tickets,omitempty"`
+	Links     []Link     `json:"links,omitempty"`
+	LinkedPRs []PR       `json:"linked_prs,omitempty"`
+	Pinned    bool       `json:"pinned,omitempty"`
+	BuildBox  *BuildBox  `json:"build_box,omitempty"`
+	Repos     []MoveRepo `json:"repos,omitempty"`
+	ClaudeMD  string     `json:"claude_md,omitempty"`
+	Folder    string     `json:"folder,omitempty"`
+	// Queued says it was never started: it waits there too.
+	Queued bool `json:"queued,omitempty"`
+}
+
+// MoveRepo is one of a moving work's repos: its branch, and where its
+// worktree was.
+type MoveRepo struct {
+	Name     string `json:"name"`
+	Branch   string `json:"branch"`
+	Worktree string `json:"worktree,omitempty"`
+}
+
+// MoveDone is the "work.move.done" request: the work that moved, and the
+// machine and id it has now.
+type MoveDone struct {
+	ID string `json:"id"`
+	To string `json:"to"`
 }
 
 // NodeInvite is POST /nodes/invite: a one-time code another machine joins
@@ -834,7 +891,44 @@ type NodeInfo struct {
 	// logged out"). Sent with its hello and again in a "logins" event
 	// whenever it checks.
 	Logins []string `json:"logins,omitempty"`
+	// Features are the requests it knows beyond the first ones
+	// (FeatureUpdate, FeatureMove). A node from before them sends none.
+	Features []string `json:"features,omitempty"`
+	// UpdateNote is what its last `lasagna update` said, sent with the hello
+	// after a recent one (such as the Mac app's update notice).
+	UpdateNote string `json:"update_note,omitempty"`
 }
+
+// Node features.
+const (
+	// FeatureUpdate: the "update" request runs the node's own `lasagna
+	// update`.
+	FeatureUpdate = "update"
+	// FeatureMove: the "work.move.*" requests move a work to or from it.
+	FeatureMove = "move"
+)
+
+// NodeUpdate is an update of a joined machine started from the main: its
+// State, the version it ran when it began (From) and, once it's back, the
+// version it came back on (To) with what the update said (Note).
+type NodeUpdate struct {
+	State   string `json:"state"`
+	From    string `json:"from,omitempty"`
+	To      string `json:"to,omitempty"`
+	Note    string `json:"note,omitempty"`
+	Error   string `json:"error,omitempty"`
+	Started int64  `json:"started,omitempty"`
+}
+
+// NodeUpdate states. Unsupported is a node too old to be updated from the
+// main: it's updated on that machine.
+const (
+	NodeUpdating    = "updating"
+	NodeRestarting  = "restarting"
+	NodeUpdated     = "updated"
+	NodeUpdateFail  = "failed"
+	NodeUnsupported = "unsupported"
+)
 
 // ClaudeLoggedOut is the login problem a node reports when its Claude Code
 // isn't signed in, so its agents can't work.
@@ -1061,6 +1155,65 @@ type ScanResult struct {
 	Why       string `json:"why"`
 }
 
+// BoxCommands is GET /build-box/commands: which commands run on a work's
+// build box. Defaults are Lasagna's own, each on unless turned off; Extra
+// is what the person added; MacOnly always stays on the Mac (docker goes to
+// a box that runs Docker).
+type BoxCommands struct {
+	Defaults []BoxCommand `json:"defaults"`
+	Extra    []string     `json:"extra"`
+	MacOnly  []string     `json:"mac_only"`
+}
+
+// BoxCommand is one of Lasagna's own heavy commands: its program, the
+// subcommands that count (none: every use), and whether it's on.
+type BoxCommand struct {
+	Name        string   `json:"name"`
+	Subcommands []string `json:"subcommands,omitempty"`
+	On          bool     `json:"on"`
+}
+
+// SetBoxCommands is POST /build-box/commands: the defaults turned off and
+// the commands added. Both empty is the defaults.
+type SetBoxCommands struct {
+	Off   []string `json:"off"`
+	Extra []string `json:"extra"`
+}
+
+// ResizeBox is POST /machines/cloud/{provider}/{id}/resize: the size the
+// box's replacement gets.
+type ResizeBox struct {
+	VCPU      int `json:"vcpu"`
+	MemoryGiB int `json:"memory_gib"`
+}
+
+// BoxResize is a resize under way, or the last one that failed. A provider
+// can't resize a box, so a new one of the new size is made with the same
+// repos, needs, Docker and auto-stop; once it's ready the works building on
+// the old one move to it, and the old one is deleted. A failure leaves the
+// old box and its works as they were.
+type BoxResize struct {
+	State     string `json:"state"`
+	VCPU      int    `json:"vcpu"`
+	MemoryGiB int    `json:"memory_gib"`
+	// NewID and NewName are the replacement, once it's made; Step is its
+	// install's current step.
+	NewID   string `json:"new_id,omitempty"`
+	NewName string `json:"new_name,omitempty"`
+	Step    string `json:"step,omitempty"`
+	Error   string `json:"error,omitempty"`
+	Started int64  `json:"started,omitempty"`
+}
+
+// Resize states.
+const (
+	ResizeCreating   = "creating"
+	ResizeInstalling = "installing"
+	ResizeMoving     = "moving"
+	ResizeDeleting   = "deleting"
+	ResizeFailed     = "failed"
+)
+
 // NewMachine is POST /machines/new: a cloud machine to make.
 type NewMachine struct {
 	Provider        string   `json:"provider"`
@@ -1136,4 +1289,6 @@ type CloudBox struct {
 	// Sync is the works building on it, their sync's health and the ports
 	// forwarded from it.
 	Sync *BoxSync `json:"sync,omitempty"`
+	// Resize is a resize under way, or the last one that failed.
+	Resize *BoxResize `json:"resize,omitempty"`
 }
