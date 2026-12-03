@@ -38,7 +38,22 @@ export const Cloud = {
 // detail agree: an action under way first, then setting up, then the
 // provider's own state.
 export const BoxStatus = {
+  // A resize under way: a new box takes this one's place.
+  resizing(b: any): string | null {
+    const r = b.resize;
+    if (!r || r.state === 'failed') return null;
+    const name = r.new_name || 'the new box';
+    switch (r.state) {
+      case 'creating': return `Making ${name}…`;
+      case 'installing': return r.step ? `Installing ${name}: ${r.step}` : `Installing ${name}…`;
+      case 'moving': return 'Moving works…';
+      case 'deleting': return 'Deleting the old box…';
+    }
+    return 'Resizing…';
+  },
   busy(b: any): string | null {
+    const resizing = BoxStatus.resizing(b);
+    if (resizing) return resizing;
     switch (b.pending) {
       case 'deleting': return 'Deleting…';
       case 'stopping': return 'Stopping…';
@@ -66,6 +81,7 @@ export const BoxStatus = {
     return s ? s[0].toUpperCase() + s.slice(1) : '';
   },
   short(b: any): string {
+    if (BoxStatus.resizing(b)) return 'Resizing…';
     const busy = BoxStatus.busy(b);
     if (!busy) return BoxStatus.settled(b);
     return busy.startsWith('Installing') ? 'Installing…' : busy;
@@ -79,7 +95,7 @@ export const BoxStatus = {
   // "still working…" once an action or setup has run past two minutes.
   slow(b: any, now = Date.now()): boolean {
     if (!BoxStatus.busy(b)) return false;
-    const since = b.pending_since || b.started_at || b.created_at || 0;
+    const since = (BoxStatus.resizing(b) && b.resize.started) || b.pending_since || b.started_at || b.created_at || 0;
     return since > 0 && now / 1000 - since > 120;
   },
 };
@@ -174,7 +190,8 @@ function MachinesSettings({ machines, nodes, works, host, onRefresh, onPick }: a
   const order = (m: any) => (m.this ? 0 : isBuild(m) ? 2 : 1);
   const rows = machines.map((m: any, i: number) => ({ m, i })).sort((a: any, b: any) => order(a.m) - order(b.m) || a.i - b.i).map((x: any) => x.m);
   const ids = rows.map(selID);
-  const chosen = ids.includes(stored) || (stored.startsWith('provider:') && providers.some((p) => 'provider:' + p.name === stored)) ? stored : ids[0] || 'this';
+  const chosen = ids.includes(stored) || stored === 'commands' || (stored.startsWith('provider:') && providers.some((p) => 'provider:' + p.name === stored)) ? stored : ids[0] || 'this';
+  const updateAll = () => api('/nodes/update-all', { method: 'POST' }).then(onRefresh).catch(fail);
 
   if (wizard) {
     return <div class="set-pad"><NewBoxWizard providers={providers} reloadProviders={loadProviders}
@@ -189,10 +206,14 @@ function MachinesSettings({ machines, nodes, works, host, onRefresh, onPick }: a
     <Fragment>
       <SideHeading text="Lasagna machines" />
       {rows.filter((m: any) => !isBuild(m)).map(row)}
+      {updatable(nodes).length > 0 && <button class="set-row add" onClick={updateAll}
+        title="Run lasagna update on every joined machine that is behind">
+        <span class="set-dot">↑</span><span class="grow">Update all ({updatable(nodes).length})</span></button>}
       <SideHeading text="Build boxes" />
       {rows.filter(isBuild).map(row)}
       <button class="set-row add" onClick={() => setWizard(true)} title="Make a build box at a cloud provider: compute for builds, no Claude on it">
         <span class="set-dot">+</span><span class="grow">New build box…</span></button>
+      <SideRow dot="unknown" icon="⌘" title="Commands that run on the box" selected={chosen === 'commands'} onClick={() => choose('commands')} />
       <SideHeading text="Providers" />
       {providers.map((p) => <SideRow key={p.name} dot={providerDot(p)} title={p.title} hint={p.configured ? (p.ok ? 'set up' : 'key refused') : 'not set up'}
         selected={chosen === 'provider:' + p.name} onClick={() => choose('provider:' + p.name)} />)}
@@ -201,7 +222,9 @@ function MachinesSettings({ machines, nodes, works, host, onRefresh, onPick }: a
   let main;
   const provider = chosen.startsWith('provider:') ? providers.find((p) => 'provider:' + p.name === chosen) : null;
   const machine = machines.find((m: any) => selID(m) === chosen);
-  if (provider) {
+  if (chosen === 'commands') {
+    main = <BoxCommandsSection />;
+  } else if (provider) {
     main = (
       <Fragment>
         <p class="muted" style="margin:0;font-size:13px">Build boxes run your builds: commands only, no Claude or Lasagna on them. Lasagna makes them at {provider.title} with your own account.</p>
@@ -211,10 +234,10 @@ function MachinesSettings({ machines, nodes, works, host, onRefresh, onPick }: a
   } else if (machine) {
     main = (
       <Fragment>
-        {machine.cloud ? <CloudBoxCard m={machine} box={machine.cloud} works={works} onRefresh={onRefresh} onPick={onPick} />
+        {machine.cloud ? <CloudBoxCard m={machine} box={machine.cloud} works={works} providers={providers} onRefresh={onRefresh} onPick={onPick} />
           : <Fragment>
             <MachineCard m={machine} host={host} main={machines.find((x: any) => x.this)?.version} />
-            {machine.this ? <InviteSection /> : <JoinedSection m={machine} nodes={nodes} onRemoved={() => { choose('this'); setShowMain(false); onRefresh(); }} />}
+            {machine.this ? <InviteSection /> : <JoinedSection m={machine} nodes={nodes} onRefresh={onRefresh} onRemoved={() => { choose('this'); setShowMain(false); onRefresh(); }} />}
           </Fragment>}
         <p class="small faint" style="margin:0">Room is an estimate from free memory, CPU load and disk.</p>
       </Fragment>
@@ -295,13 +318,14 @@ function InviteSection() {
 }
 
 // For a joined machine: its login warnings, and Remove.
-function JoinedSection({ m, nodes, onRemoved }: any) {
+function JoinedSection({ m, nodes, onRemoved, onRefresh }: any) {
   const node = nodes.find((n: any) => n.name === m.name);
   const [asking, setAsking] = useState(false);
   if (!node) return null;
   const remove = () => api('/nodes/' + enc(node.id), { method: 'DELETE' }).then(onRemoved).catch(fail);
   return (
     <div class="set-stack">
+      <NodeUpdateSection node={node} onRefresh={onRefresh} />
       {(node.logins || []).length > 0 && <Fragment>
         <div class="small c-warning">⚠ {node.logins.join(', ')}</div>
         <div class="small muted">Its agents use its own logins. Type /login in one of its works, or sign in on that Mac.</div>
@@ -315,6 +339,109 @@ function JoinedSection({ m, nodes, onRemoved }: any) {
         </div>
       ) : <button class="btn danger" style="align-self:flex-start" onClick={() => setAsking(true)}>Remove…</button>}
     </div>
+  );
+}
+
+// Joined machines that are behind and can be updated from here.
+const updating = (n: any) => ['updating', 'restarting'].includes(n.update?.state);
+const updatable = (nodes: any[]) => nodes.filter((n: any) => n.connected && n.behind && (n.features || []).includes('update') && !updating(n));
+
+// A joined machine's update: Update when it's behind (it runs its own
+// lasagna update and reconnects on the new version), what the last one
+// did, or, for a machine too old to be asked, where to update it.
+function NodeUpdateSection({ node, onRefresh }: any) {
+  const [asking, setAsking] = useState(false);
+  const u = node.update;
+  const can = (node.features || []).includes('update');
+  const update = async () => {
+    setAsking(true);
+    try { await api('/nodes/' + enc(node.id) + '/update', { method: 'POST' }); onRefresh(); } catch (e) { fail(e); }
+    setAsking(false);
+  };
+  let state = null;
+  if (u?.state === 'updating') state = <div class="busybar"><span class="spin" /> <span style="color:var(--text2)">Updating {node.name}…</span></div>;
+  else if (u?.state === 'restarting') state = <div class="busybar"><span class="spin" /> <span style="color:var(--text2)">Restarting on the new version, waiting for it to reconnect…</span></div>;
+  else if (u?.state === 'updated') state = <Fragment>
+    <div class="small c-success">{u.to && u.to !== u.from ? `Updated to ${u.to}.` : `Already up to date (${u.to || node.version}).`}</div>
+    {u.note && <pre class="logbox">{u.note}</pre>}
+  </Fragment>;
+  else if (u?.state === 'failed' || u?.state === 'unsupported') state = <div class="small c-danger" style="overflow-wrap:anywhere">{u.error || 'The update failed.'}</div>;
+  const show = node.behind || u;
+  if (!show) return null;
+  return (
+    <div class="set-card">
+      <div class="row" style="flex-wrap:nowrap">
+        <b class="grow" style="font-size:13px">{node.behind ? 'A newer Lasagna is available' : 'Update'}</b>
+        {node.behind && can && node.connected && <button class="btn" disabled={asking || updating(node)} onClick={update}>Update</button>}
+      </div>
+      {node.behind && !can && <div class="small muted">{node.connected ? 'It runs an older Lasagna that can\'t be updated from here: update it on that machine with lasagna update.' : 'It\'s offline: update it on that machine with lasagna update.'}</div>}
+      {node.behind && can && !u && <div class="small muted">It runs {node.version}. Update runs lasagna update there, which restarts its daemon; its agents keep running.</div>}
+      {state}
+    </div>
+  );
+}
+
+// Settings > Machines > Build boxes > Commands that run on the box:
+// Lasagna's own heavy commands, each with a switch, the ones added, and
+// the Mac-only ones for context. Each change is saved at once, and the
+// next command a work runs follows it.
+function BoxCommandsSection() {
+  const [cmds, setCmds] = useState<any>(null);
+  const [adding, setAdding] = useState('');
+  const [error, setError] = useState('');
+  useEffect(() => { api('/build-box/commands').then(setCmds).catch((e: any) => setError(e.message || String(e))); }, []);
+  const save = async (off: string[], extra: string[]) => {
+    setError('');
+    try { setCmds(await api('/build-box/commands', { method: 'POST', body: { off, extra } })); } catch (e: any) { setError(e.message || String(e)); }
+  };
+  if (!cmds) return error ? <div class="small c-danger">{error}</div> : <span class="spin" />;
+  const off = cmds.defaults.filter((d: any) => !d.on).map((d: any) => d.name);
+  const extra: string[] = cmds.extra || [];
+  const toggle = (name: string, on: boolean) => save(on ? off.filter((x: string) => x !== name) : [...off, name], extra);
+  const add = (e: any) => {
+    e.preventDefault();
+    const name = adding.trim();
+    if (!name) return;
+    setAdding('');
+    if (cmds.defaults.some((d: any) => d.name === name)) save(off.filter((x: string) => x !== name), extra);
+    else save(off, [...extra, name]);
+  };
+  const changed = off.length > 0 || extra.length > 0;
+  return (
+    <Fragment>
+      <p class="muted" style="margin:0;font-size:13px">A work that builds on a box sends these commands there. A line that also needs this Mac stays here whole. Changes apply to the next command.</p>
+      <div class="set-card">
+        <div class="row" style="flex-wrap:nowrap"><b class="grow" style="font-size:13px">Lasagna's list</b>
+          <button class="btn quiet" disabled={!changed} onClick={() => save([], [])}>Reset to defaults</button></div>
+        {cmds.defaults.map((d: any) => (
+          <div key={d.name} class="row" style="flex-wrap:nowrap">
+            <span class="mono">{d.name}</span>
+            <span class="small faint ell grow">{(d.subcommands || []).length ? (d.subcommands || []).join(', ') : 'every use'}</span>
+            <Switch on={d.on} label={'Run ' + d.name + ' on the box'} onChange={(on) => toggle(d.name, on)} />
+          </div>
+        ))}
+      </div>
+      <div class="set-card">
+        <b style="font-size:13px">Added</b>
+        {extra.length === 0 && <div class="small muted">None yet. Every use of a command you add runs on the box.</div>}
+        {extra.map((n) => (
+          <div key={n} class="row" style="flex-wrap:nowrap">
+            <span class="mono grow">{n}</span>
+            <button class="btn quiet" aria-label={'Remove ' + n} onClick={() => save(off, extra.filter((x) => x !== n))}>Remove</button>
+          </div>
+        ))}
+        <form class="row" style="flex-wrap:nowrap" onSubmit={add}>
+          <input class="field" value={adding} placeholder="Add command (e.g. just)" aria-label="Add command" onInput={(e: any) => setAdding(e.target.value)} />
+          <button class="btn" type="submit" disabled={!adding.trim()}>Add</button>
+        </form>
+      </div>
+      <div class="set-card">
+        <b style="font-size:13px">Always on this Mac</b>
+        <div class="small muted">These need this Mac's logins, apps or files, so a line using one stays here. docker and docker compose go to a box set up with Docker.</div>
+        <div class="row">{(cmds.mac_only || []).map((n: string) => <span key={n} class="tag mono" style="margin:0">{n}</span>)}</div>
+      </div>
+      {error && <div class="small c-danger">{error}</div>}
+    </Fragment>
   );
 }
 
@@ -356,8 +483,9 @@ function BoxSyncSection({ sync, works, onPick }: any) {
 // A build box: provider, size, both prices, what it was made for, what it's
 // doing (a spinner while anything is under way), what it installed, and
 // Start, Stop, Re-run setup and Destroy.
-function CloudBoxCard({ m, box, works, onRefresh, onPick }: any) {
+function CloudBoxCard({ m, box, works, providers, onRefresh, onPick }: any) {
   const [confirm, setConfirm] = useState(false);
+  const [resizing, setResizing] = useState(false);
   const [asking, setAsking] = useState(false);
   const [error, setError] = useState('');
   const now = useNow(!!BoxStatus.busy(box));
@@ -400,7 +528,9 @@ function CloudBoxCard({ m, box, works, onRefresh, onPick }: any) {
       </Fragment>}
       {box.phase === 'ready' && box.versions && !busy && <Fragment><div class="set-sh">Installed</div><pre class="logbox">{box.versions}</pre></Fragment>}
       {box.action_error && !busy && <div class="small c-danger">{box.action_error}</div>}
-      {confirm ? (
+      {box.resize?.state === 'failed' && !busy && <div class="small c-danger" style="overflow-wrap:anywhere">Resizing to {box.resize.vcpu} vCPU · {box.resize.memory_gib} GiB failed: {box.resize.error}</div>}
+      {resizing ? <ResizePanel m={m} box={box} p={(providers || []).find((x: any) => x.name === box.provider)}
+        done={(ok: boolean) => { setResizing(false); if (ok) onRefresh(); }} /> : confirm ? (
         <div class="confirm">
           <b>Destroy {m.name}?</b>
           <span class="small muted">The box and everything on its disk are deleted at {prov}. Your repos on this Mac aren't touched.</span>
@@ -411,6 +541,7 @@ function CloudBoxCard({ m, box, works, onRefresh, onPick }: any) {
           {box.state === 'stopped' && <button class="btn" disabled={!can} onClick={() => act('start')}>Start</button>}
           {box.state === 'running' && <button class="btn" disabled={!can || running} title={running ? 'A command is running on it; stop it once that finishes' : ''} onClick={() => act('stop')}>Stop</button>}
           {box.state === 'running' && ['ready', 'failed', 'setup not confirmed'].includes(box.phase || '') && <button class="btn" disabled={!can} onClick={() => act('setup')}>Re-run setup</button>}
+          {['running', 'stopped'].includes(box.state) && <button class="btn" disabled={!can || running} title={running ? 'A command is running on it; resize it once that finishes' : 'Replace it with a box of another size'} onClick={() => setResizing(true)}>Resize…</button>}
           <button class="btn danger" disabled={!can} onClick={() => setConfirm(true)}>Destroy…</button>
           {asking && <span class="spin" />}
         </div>
@@ -612,6 +743,41 @@ function NewBoxWizard({ providers, reloadProviders, done }: any) {
         {step === 4 ? <button class="btn primary" disabled={creating || !canGo} onClick={create}>{creating ? 'Creating…' : 'Create build box'}</button>
           : <button class="btn primary" disabled={scanning || !canGo} onClick={next}>{scanning ? 'Scanning…' : 'Continue'}</button>}
       </div>
+    </div>
+  );
+}
+
+// Resize: providers can't change a box's size, so a new box of the new size
+// takes this one's place: same repos, tools, Docker and auto-stop, then its
+// works move over and this one is deleted.
+function ResizePanel({ m, box, p, done }: any) {
+  const [vcpu, setVcpu] = useState(box.vcpu || 2);
+  const [mem, setMem] = useState(box.memory_gib || 4);
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState('');
+  const setSize = (c: number, g: number) => { setVcpu(Math.min(Math.max(c, 1), maxVCPU(p))); setMem(Math.min(Math.max(g, 1), maxMem(p))); };
+  const price = p ? Cloud.price(p, vcpu, mem) : 0;
+  const same = vcpu === box.vcpu && mem === box.memory_gib;
+  const go = async () => {
+    setBusy(true); setError('');
+    try {
+      await api(`/machines/cloud/${enc(box.provider)}/${enc(box.id)}/resize`, { method: 'POST', body: { vcpu, memory_gib: mem } });
+      done(true);
+    } catch (e: any) { setError(e.message || String(e)); }
+    setBusy(false);
+  };
+  const n = (box.sync?.works || []).length;
+  return (
+    <div class="confirm">
+      <b>Resize {m.name}</b>
+      <span class="small muted">{box.provider ? box.provider[0].toUpperCase() + box.provider.slice(1) : 'The provider'} can't resize a box, so a new one of this size replaces it: same repos, tools, Docker and auto-stop, under a new name. Once it's set up, {n === 1 ? 'the work building here moves' : n > 1 ? `the ${n} works building here move` : 'any works building here move'} to it and this box is deleted. If anything fails, this box and its works stay as they are.</span>
+      <div class="chips">{SIZES.map(([t, c, g]) => <button key={t} type="button" class={vcpu === c && mem === g ? 'on' : ''} onClick={() => setSize(c, g)}>{t} · {c} vCPU / {g} GiB</button>)}</div>
+      <SizeRow label="CPU" unit="vCPU" value={vcpu} max={maxVCPU(p)} set={(v: number) => setSize(v, mem)} />
+      <SizeRow label="Memory" unit="GiB" value={mem} max={maxMem(p)} set={(v: number) => setSize(vcpu, v)} />
+      {p && <div class="small"><span style="font-weight:600">About {Cloud.hourly(price)} while it runs</span> <span class="muted">(now {Cloud.hourly(box.price_per_hour)})</span></div>}
+      {error && <div class="small c-danger" style="overflow-wrap:anywhere">{error}</div>}
+      <div class="row"><button class="btn" onClick={() => done(false)}>Cancel</button>
+        <button class="btn primary" disabled={busy || same} onClick={go}>{busy ? 'Starting…' : 'Resize'}</button></div>
     </div>
   );
 }

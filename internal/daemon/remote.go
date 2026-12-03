@@ -329,6 +329,28 @@ func (s *Server) serveMain(method string, body json.RawMessage, name string) (an
 			return nil, err
 		}
 		return s.Get(req.ID)
+	case "update":
+		return s.updateSelf()
+	case "work.move.out":
+		var req struct {
+			ID string `json:"id"`
+		}
+		if err := json.Unmarshal(body, &req); err != nil {
+			return nil, err
+		}
+		return s.MoveOut(req.ID, name)
+	case "work.move.in":
+		var b api.MoveBundle
+		if err := json.Unmarshal(body, &b); err != nil {
+			return nil, err
+		}
+		return s.MoveIn(b)
+	case "work.move.done":
+		var req api.MoveDone
+		if err := json.Unmarshal(body, &req); err != nil {
+			return nil, err
+		}
+		return s.MoveDone(req.ID, req.To)
 	case "http":
 		var req api.NodeHTTP
 		if err := json.Unmarshal(body, &req); err != nil {
@@ -341,7 +363,8 @@ func (s *Server) serveMain(method string, body json.RawMessage, name string) (an
 
 func (s *Server) nodeInfo(name string) api.NodeInfo {
 	host, _ := os.Hostname()
-	info := api.NodeInfo{Name: name, Hostname: host, Version: s.Version, Logins: s.cachedLogins()}
+	info := api.NodeInfo{Name: name, Hostname: host, Version: s.Version, Logins: s.cachedLogins(),
+		Features: nodeFeatures, UpdateNote: s.updateNote()}
 	if s.Store != nil {
 		if works, err := s.Store.List(); err == nil {
 			info.Works = len(works)

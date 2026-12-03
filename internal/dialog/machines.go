@@ -22,6 +22,26 @@ var (
 // under way first, then setting up ("Installing tools: 3/6 installing java
 // 21"). "" when nothing is under way.
 func BoxBusy(b api.CloudBox) string {
+	if r := b.Resize; r != nil && r.State != api.ResizeFailed {
+		name := r.NewName
+		if name == "" {
+			name = "the new box"
+		}
+		switch r.State {
+		case api.ResizeCreating:
+			return "Resizing: making " + name + "…"
+		case api.ResizeInstalling:
+			if r.Step != "" {
+				return "Resizing: installing " + name + ": " + r.Step
+			}
+			return "Resizing: installing " + name + "…"
+		case api.ResizeMoving:
+			return "Resizing: moving works…"
+		case api.ResizeDeleting:
+			return "Resizing: deleting the old box…"
+		}
+		return "Resizing…"
+	}
 	switch b.Pending {
 	case api.PendingDeleting:
 		return "Deleting…"
@@ -160,7 +180,11 @@ type MachinesClient interface {
 	Machines() ([]api.Machine, error)
 	List() ([]api.Work, error)
 	CloudMachine(provider, id, action string) error
+	ResizeBox(provider, id string, req api.ResizeBox) error
 }
+
+// resizeSizes are the sizes z offers for a box, as vCPU and GiB.
+var resizeSizes = [][2]int{{2, 4}, {4, 8}, {8, 16}, {8, 32}, {16, 32}, {16, 64}}
 
 // machinesModel is the machines popup: this Mac and joined machines with
 // how busy they are, then the build boxes with their state, size, price,
@@ -179,7 +203,11 @@ type machinesModel struct {
 	note      string
 	// destroy is the box waiting for y before it's destroyed, or "".
 	destroy string
-	now     func() time.Time
+	// resize is the box whose new size z is choosing, or "", and size the
+	// index in resizeSizes offered.
+	resize string
+	size   int
+	now    func() time.Time
 }
 
 type machinesMsg struct {
@@ -235,6 +263,27 @@ func (m machinesModel) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 	case machinesMsg:
 		return m.take(msg), nil
 	case tea.KeyMsg:
+		if m.resize != "" {
+			id := m.resize
+			switch msg.String() {
+			case "z":
+				m.size = (m.size + 1) % len(resizeSizes)
+				return m, nil
+			case "y":
+				m.resize = ""
+				if b, ok := m.box(); ok && b.ID == id {
+					sz := resizeSizes[m.size]
+					if err := m.c.ResizeBox(b.Provider, b.ID, api.ResizeBox{VCPU: sz[0], MemoryGiB: sz[1]}); err != nil {
+						m.err = err.Error()
+						return m, nil
+					}
+					m.note = fmt.Sprintf("Resizing %s to %d vCPU · %d GiB: a new box takes its place…", m.machines[m.cursor].Name, sz[0], sz[1])
+					return m, m.load()
+				}
+			}
+			m.resize = ""
+			return m, nil
+		}
 		if m.destroy != "" {
 			id := m.destroy
 			m.destroy = ""
@@ -283,6 +332,22 @@ func (m machinesModel) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 				return m.act(b, "setup", "Running its setup again…")
 			default:
 				m.err = "setup re-runs on a running box"
+			}
+		case "z":
+			b, ok := m.box()
+			switch {
+			case !ok:
+				m.err = "z resizes a build box: pick one with j/k"
+			case BoxBusy(b) != "":
+				m.err = "wait for it: " + BoxBusy(b)
+			default:
+				m.resize, m.size = b.ID, 0
+				for i, sz := range resizeSizes {
+					if sz[0] > b.VCPU || (sz[0] == b.VCPU && sz[1] > b.MemoryGiB) {
+						m.size = i
+						break
+					}
+				}
 			}
 		case "D":
 			if b, ok := m.box(); ok && BoxBusy(b) == "" {
@@ -352,8 +417,11 @@ func (m machinesModel) View() string {
 	if m.note != "" {
 		lines = append(lines, "", m.note)
 	}
-	keys := "j/k move · s start/stop box · r re-run setup · D destroy · esc close"
-	if b, ok := m.box(); ok && m.destroy == b.ID {
+	keys := "j/k move · s start/stop box · r re-run setup · z resize · D destroy · esc close"
+	if b, ok := m.box(); ok && m.resize == b.ID {
+		sz := resizeSizes[m.size]
+		keys = warnStyle.Render(fmt.Sprintf("resize %s to %d vCPU · %d GiB? z next size · y resize · any other key cancels (a new box replaces it and its works move over)", m.machines[m.cursor].Name, sz[0], sz[1]))
+	} else if b, ok := m.box(); ok && m.destroy == b.ID {
 		keys = warnStyle.Render("destroy " + m.machines[m.cursor].Name + " and everything on its disk at " + b.Provider + "? y/n (your repos here aren't touched)")
 	}
 	// The popup's border, padding, title and help take about 8 lines.
@@ -484,6 +552,9 @@ func (m machinesModel) boxBlock(i int, mc api.Machine, inner int) []string {
 	}
 	if busy == "" && b.Phase == api.PhaseUnconfirmed {
 		out = append(out, warnStyle.Render("    its tools aren't confirmed installed: r re-runs setup"))
+	}
+	if busy == "" && b.Resize != nil && b.Resize.State == api.ResizeFailed {
+		out = append(out, errStyle.Render("    "+truncate("resize failed: "+b.Resize.Error, inner-4)))
 	}
 	if busy == "" && b.ActionError != "" {
 		out = append(out, errStyle.Render("    "+truncate(b.ActionError, inner-4)))

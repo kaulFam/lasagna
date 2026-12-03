@@ -38,6 +38,16 @@ type Config struct {
 	// Helpers are the other models works' agents may hand tasks to through
 	// brigade.
 	Helpers Helpers `yaml:"helpers,omitempty"`
+	// BuildBox is which commands run on a work's build box, beside
+	// Lasagna's own list.
+	BuildBox BuildBox `yaml:"build_box,omitempty"`
+}
+
+// BuildBox is the person's changes to the heavy-command list: Off turns
+// Lasagna's own commands off, Heavy adds more. Every repo's works use it.
+type BuildBox struct {
+	Off   []string `yaml:"off,omitempty"`
+	Heavy []string `yaml:"heavy,omitempty"`
 }
 
 // Helpers is the helpers setting: Enabled unset means on wherever brigade

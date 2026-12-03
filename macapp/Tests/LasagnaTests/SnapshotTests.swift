@@ -78,6 +78,15 @@ final class SnapshotTests: XCTestCase {
                 .environment(SampleData.store())), CGSize(width: 820, height: 600)),
             ("machines-deleting", AnyView(MachinesSettings(live: false, previewSelection: MachinesSelection.cloud("sb-3"))
                 .environment(SampleData.store(extraMachines: [SampleData.deleting]))), CGSize(width: 820, height: 600)),
+            ("machines-resizing", AnyView(MachinesSettings(live: false, previewSelection: MachinesSelection.cloud("sb-1"))
+                .environment(SampleData.store(extraMachines: []).withResizing())), CGSize(width: 820, height: 640)),
+            ("machines-node", AnyView(MachinesSettings(live: false, previewSelection: MachinesSelection.node("mini"))
+                .environment(SampleData.store())), CGSize(width: 820, height: 600)),
+            ("move-work", AnyView(MoveSheet(workID: "w-324c", machine: "mini").environment(SampleData.store())), CGSize(width: 500, height: 520)),
+            ("resize-box", AnyView(ResizeBoxSheet(name: "crispy-rigatoni", box: SampleData.machines.compactMap(\.cloud)[0], live: false) {}
+                .environment(SampleData.store())), CGSize(width: 600, height: 520)),
+            ("box-commands", AnyView(BoxCommandsPanel(live: false, commands: SampleData.boxCommands).padding(20)
+                .background(Palette.card).environment(SampleData.store())), CGSize(width: 620, height: 820)),
             ("machines-provider", AnyView(MachinesSettings(live: false, previewSelection: MachinesSelection.provider("daytona"))
                 .environment(SampleData.store(providers: SampleData.providersEmpty))), CGSize(width: 820, height: 600)),
             ("new-work-room", AnyView(NewWorkSheet().environment(SampleData.store())), CGSize(width: 520, height: 470)),

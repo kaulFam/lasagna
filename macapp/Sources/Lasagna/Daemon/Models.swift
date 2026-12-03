@@ -138,6 +138,42 @@ struct Node: Codable, Hashable, Identifiable {
     var version: String?
     var warning: String?
     var logins: [String]?
+    /// What it said it can do when it connected ("update", "move"); an
+    /// older node says nothing.
+    var features: [String]?
+    /// Runs an older release than this machine, or the latest one known.
+    var behind: Bool?
+    /// An update started from here, under way or just ended.
+    var update: NodeUpdate?
+
+    func has(_ feature: String) -> Bool { features?.contains(feature) ?? false }
+    var isBehind: Bool { behind ?? false }
+    /// Behind, connected and able to be updated from here.
+    var canUpdate: Bool { connected && isBehind && has("update") }
+    var isUpdating: Bool { update?.isRunning ?? false }
+}
+
+/// An update of a joined machine started from the main.
+struct NodeUpdate: Codable, Hashable {
+    var state: String
+    var from: String?
+    var to: String?
+    var note: String?
+    var error: String?
+    var started: Int64?
+
+    var isRunning: Bool { state == "updating" || state == "restarting" }
+
+    /// One line for the machine's card.
+    var label: String {
+        switch state {
+        case "updating": return "Updating…"
+        case "restarting": return "Restarting on the new version…"
+        case "updated": return "Updated to \(to ?? "the latest")"
+        case "unsupported": return error ?? "Update it on that machine"
+        default: return error.map { "Update failed: \($0)" } ?? "Update failed"
+        }
+    }
 }
 
 /// One message on GET /events. Types the app doesn't know are skipped.
@@ -616,6 +652,66 @@ struct CloudBox: Codable, Hashable {
     var logTail: String?
     /// The works building on it, its sync and forwarded ports.
     var sync: BoxSync?
+    /// A resize under way, or the last one that failed.
+    var resize: BoxResize?
+
+    /// A resize is running: the box's other actions wait for it.
+    var isResizing: Bool { resize.map { $0.state != "failed" } ?? false }
+}
+
+/// A build box being replaced by one of a new size (providers can't resize
+/// a box): made, set up, the works moved over, the old box deleted.
+struct BoxResize: Codable, Hashable {
+    var state: String
+    var vcpu: Int
+    var memoryGib: Int
+    var newId: String?
+    var newName: String?
+    var step: String?
+    var error: String?
+    var started: Int64?
+
+    /// What it's doing, for the box's card.
+    var label: String {
+        let target = "\(vcpu) vCPU, \(memoryGib) GiB"
+        switch state {
+        case "creating": return "Resizing to \(target): making the new box…"
+        case "installing":
+            let name = newName ?? "the new box"
+            return "Resizing to \(target): setting up \(name)" + (step.map { " (\($0))…" } ?? "…")
+        case "moving": return "Resizing to \(target): moving its works to \(newName ?? "the new box")…"
+        case "deleting": return "Resizing to \(target): deleting the old box…"
+        default: return "Resize to \(target) failed: \(error ?? "unknown error")"
+        }
+    }
+}
+
+/// POST /machines/cloud/{provider}/{id}/resize.
+struct ResizeRequest: Codable, Hashable {
+    var vcpu: Int
+    var memoryGib: Int
+}
+
+/// GET /build-box/commands: which commands run on a work's build box.
+struct BoxCommands: Codable, Hashable {
+    var defaults: [HeavyCommand]
+    var extra: [String]
+    var macOnly: [String]
+}
+
+/// One of Lasagna's own heavy commands, and whether it's on.
+struct HeavyCommand: Codable, Hashable, Identifiable {
+    var name: String
+    var subcommands: [String]?
+    var on: Bool
+
+    var id: String { name }
+}
+
+/// POST /build-box/commands.
+struct SetBoxCommands: Codable, Hashable {
+    var off: [String]
+    var extra: [String]
 }
 
 /// How much a machine has and uses (GET /machine).

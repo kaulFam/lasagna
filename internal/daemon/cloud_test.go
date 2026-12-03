@@ -47,9 +47,12 @@ func (f fakeCloud) Check(context.Context) (cloud.Account, error) {
 func (f fakeCloud) Create(_ context.Context, s cloud.Spec) (cloud.Machine, error) {
 	f.mu.Lock()
 	defer f.mu.Unlock()
+	if s.VCPU > 16 {
+		return cloud.Machine{}, &cloud.APIError{Status: 400, Message: "Daytona: over the plan's CPU limit"}
+	}
 	id := "sb-" + s.Name
 	m := &cloud.Machine{ID: id, Name: s.Name, State: cloud.Running, VCPU: s.VCPU, MemoryGiB: s.MemoryGiB,
-		DiskGiB: s.DiskGiB, Labels: s.Labels, CreatedAt: time.Now(), StartedAt: time.Now()}
+		DiskGiB: s.DiskGiB, AutoStopMinutes: s.AutoStopMinutes, Labels: s.Labels, CreatedAt: time.Now(), StartedAt: time.Now()}
 	f.ms[id] = m
 	return *m, nil
 }

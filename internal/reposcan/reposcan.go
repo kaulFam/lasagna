@@ -7,11 +7,14 @@ package reposcan
 import (
 	"bufio"
 	"encoding/json"
+	"fmt"
 	"io/fs"
+	"math"
 	"os"
 	"path/filepath"
 	"regexp"
 	"sort"
+	"strconv"
 	"strings"
 
 	"github.com/vaibhavkaul/lasagna/internal/api"
@@ -44,6 +47,9 @@ type scanner struct {
 	order  []string
 	jvm    bool
 	nodeJS bool
+	// heapGiB is the most JVM heap one repo's build asks for: the Gradle
+	// daemon's and the Kotlin daemon's -Xmx together.
+	heapGiB float64
 }
 
 func (s *scanner) add(kind, name, version, from string) {
@@ -124,12 +130,19 @@ func (s *scanner) repo(dir string) {
 		}
 	}
 
+	kotlin := false
 	for _, f := range []string{"build.gradle.kts", "build.gradle", "settings.gradle.kts", "settings.gradle"} {
 		if text, ok := read(f); ok {
 			s.jvm = true
 			s.tool("java", javaToolchain(text), rel(f))
 			s.tool("gradle", "", rel(f))
+			kotlin = strings.Contains(text, "kotlin")
 			break
+		}
+	}
+	if text, ok := read("gradle.properties"); ok {
+		if h := GradleHeapGiB(text, kotlin); h > s.heapGiB {
+			s.heapGiB = h
 		}
 	}
 	if text, ok := read("gradle/wrapper/gradle-wrapper.properties"); ok {
@@ -244,8 +257,106 @@ func (s *scanner) result() api.ScanResult {
 	default:
 		r, r.Why = Small, "light builds"
 	}
+	if mem := MemoryFor(s.heapGiB); mem > r.MemoryGiB {
+		r.MemoryGiB = mem
+		r.Why = fmt.Sprintf("its gradle.properties gives the Gradle and Kotlin daemons %s GiB of heap, plus room for the rest of the build", trimFloat(s.heapGiB))
+	}
 	r.Needs = needs
 	return r
+}
+
+// Memory sizes a suggestion rounds up to.
+var memorySizes = []int{4, 8, 16, 32, 64, 128, 256}
+
+// MemoryFor is the memory a box needs for builds whose JVM daemons take
+// heapGiB together: the heap, plus a quarter again (at least 4 GiB) for
+// the JVMs' own overhead, the OS and the rest of the build, rounded up to
+// the next usual size. 0 for no heap.
+func MemoryFor(heapGiB float64) int {
+	if heapGiB <= 0 {
+		return 0
+	}
+	room := heapGiB / 4
+	if room < 4 {
+		room = 4
+	}
+	need := heapGiB + room
+	for _, m := range memorySizes {
+		if float64(m) >= need {
+			return m
+		}
+	}
+	return int(math.Ceil(need))
+}
+
+// GradleHeapGiB reads the heap gradle.properties gives the Gradle daemon
+// (org.gradle.jvmargs) and the Kotlin daemon (kotlin.daemon.jvmargs), in
+// GiB, added up. A Kotlin build that sets no Kotlin daemon args runs its
+// daemon with Gradle's, so that heap counts twice.
+func GradleHeapGiB(props string, kotlin bool) float64 {
+	vals := properties(props)
+	gradle := xmxGiB(vals["org.gradle.jvmargs"])
+	kd, set := vals["kotlin.daemon.jvmargs"]
+	switch {
+	case set:
+		return gradle + xmxGiB(kd)
+	case kotlin:
+		return gradle * 2
+	}
+	return gradle
+}
+
+// properties reads a Java properties file's key=value (or key: value)
+// lines, joining lines that end in a backslash.
+func properties(text string) map[string]string {
+	out := map[string]string{}
+	var cur string
+	for _, line := range strings.Split(text, "\n") {
+		line = strings.TrimSpace(line)
+		if cur == "" && (line == "" || strings.HasPrefix(line, "#") || strings.HasPrefix(line, "!")) {
+			continue
+		}
+		if strings.HasSuffix(line, "\\") {
+			cur += strings.TrimSuffix(line, "\\") + " "
+			continue
+		}
+		cur += line
+		if i := strings.IndexAny(cur, "=:"); i > 0 {
+			out[strings.TrimSpace(cur[:i])] = strings.TrimSpace(cur[i+1:])
+		}
+		cur = ""
+	}
+	return out
+}
+
+var xmxRe = regexp.MustCompile(`-Xmx(\d+)([kKmMgGtT]?)\b`)
+
+// xmxGiB is the last -Xmx in a JVM's arguments, in GiB, or 0.
+func xmxGiB(args string) float64 {
+	all := xmxRe.FindAllStringSubmatch(args, -1)
+	if len(all) == 0 {
+		return 0
+	}
+	m := all[len(all)-1]
+	n, err := strconv.ParseFloat(m[1], 64)
+	if err != nil {
+		return 0
+	}
+	switch strings.ToLower(m[2]) {
+	case "t":
+		return n * 1024
+	case "g":
+		return n
+	case "m":
+		return n / 1024
+	case "k":
+		return n / 1024 / 1024
+	}
+	return n / 1024 / 1024 / 1024 // bytes
+}
+
+func trimFloat(f float64) string {
+	return strconv.FormatFloat(math.Round(f*10)/10, 'f', -1, 64)
 }
 
 // toolName maps asdf/mise plugin names to the names used here.

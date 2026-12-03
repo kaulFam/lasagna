@@ -190,6 +190,9 @@ func (s *Server) routes(guard func(http.HandlerFunc) http.HandlerFunc) http.Hand
 	mux.HandleFunc("POST /machines/cloud/{provider}/{id}/start", guard(s.cloudActionHandler("start")))
 	mux.HandleFunc("POST /machines/cloud/{provider}/{id}/stop", guard(s.cloudActionHandler("stop")))
 	mux.HandleFunc("DELETE /machines/cloud/{provider}/{id}", guard(s.cloudActionHandler("delete")))
+	mux.HandleFunc("POST /machines/cloud/{provider}/{id}/resize", guard(s.resizeHandler))
+	mux.HandleFunc("GET /build-box/commands", guard(s.boxCommandsHandler))
+	mux.HandleFunc("POST /build-box/commands", guard(s.setBoxCommandsHandler))
 	mux.HandleFunc("GET /providers", guard(s.providersHandler))
 	mux.HandleFunc("POST /providers/{name}", guard(s.setProviderHandler))
 	mux.HandleFunc("DELETE /providers/{name}", guard(s.removeProviderHandler))
@@ -197,6 +200,9 @@ func (s *Server) routes(guard func(http.HandlerFunc) http.HandlerFunc) http.Hand
 	mux.HandleFunc("POST /helpers", guard(s.setHelpersHandler))
 	mux.HandleFunc("POST /nodes/invite", guard(s.inviteHandler))
 	mux.HandleFunc("DELETE /nodes/{id}", guard(s.removeNodeHandler))
+	mux.HandleFunc("POST /nodes/{id}/update", guard(s.updateNodeHandler))
+	mux.HandleFunc("POST /nodes/update-all", guard(s.updateNodesHandler))
+	mux.HandleFunc("POST /works/{id}/move", guard(s.moveHandler))
 	mux.HandleFunc("GET /remote", guard(s.remoteHandler))
 	mux.HandleFunc("POST /remote", guard(s.joinMainHandler))
 	mux.HandleFunc("DELETE /remote", guard(s.leaveMainHandler))
@@ -276,6 +282,13 @@ func isClaude(command string) bool {
 // folder and its CLAUDE.md, and starts the lead agent there. A work starts
 // with no repos; the agent adds them as it needs them.
 func (s *Server) Create(req api.CreateWork) (api.Work, error) {
+	return s.create(req, nil)
+}
+
+// create is Create; tickets, when given, are the work's tickets as they
+// are, without looking its summary's keys up (a work moved from another
+// machine brings its own).
+func (s *Server) create(req api.CreateWork, preset []api.Ticket) (api.Work, error) {
 	s.changing.Lock()
 	defer s.changing.Unlock()
 	summary := strings.TrimSpace(req.Summary)
@@ -292,7 +305,9 @@ func (s *Server) Create(req api.CreateWork) (api.Work, error) {
 	var tickets []api.Ticket
 	var refreshErr, ticketSpace string
 	via := cfg.JiraVia()
-	if keys := work.Keys(summary); len(keys) > 0 {
+	if preset != nil {
+		tickets = preset
+	} else if keys := work.Keys(summary); len(keys) > 0 {
 		// Only acli can look keys up; without it the agent fills in their
 		// details with ticket_link.
 		found := map[string]api.Ticket{}

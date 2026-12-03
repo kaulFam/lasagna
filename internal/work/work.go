@@ -121,12 +121,19 @@ func ClaudeMD(w api.Work) string {
 // carries it whenever it is written.
 const HelpersNote = "helpers.md"
 
+// MovedNote is the file in a moved work's folder that tells its agent the
+// work came from another machine; CLAUDE.md carries it whenever it is
+// written.
+const MovedNote = "moved.md"
+
 // WriteClaudeMD writes CLAUDE.md into the work's folder, with the helpers
 // note when the work has one.
 func WriteClaudeMD(w api.Work) error {
 	md := ClaudeMD(w)
-	if note, err := os.ReadFile(filepath.Join(w.Folder, HelpersNote)); err == nil && len(note) > 0 {
-		md += "\n" + string(note)
+	for _, f := range []string{MovedNote, HelpersNote} {
+		if note, err := os.ReadFile(filepath.Join(w.Folder, f)); err == nil && len(note) > 0 {
+			md += "\n" + string(note)
+		}
 	}
 	return os.WriteFile(filepath.Join(w.Folder, "CLAUDE.md"), []byte(md), 0o644)
 }

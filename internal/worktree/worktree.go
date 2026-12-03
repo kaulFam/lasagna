@@ -164,6 +164,32 @@ func (r Repo) Create(key, path string) (string, error) {
 	return key, nil
 }
 
+// FetchBranch brings branch from origin into a local branch of the same
+// name, for a work moved from another machine, which pushed it. A local
+// branch already there is moved forward to it; one that has commits origin
+// doesn't is refused rather than overwritten.
+func (r Repo) FetchBranch(branch string) error {
+	if !ValidKey.MatchString(branch) {
+		return fmt.Errorf("invalid branch %q", branch)
+	}
+	if _, err := git(r.Root, "remote", "get-url", "origin"); err != nil {
+		return fmt.Errorf("%s has no origin remote to fetch %s from", r.Name, branch)
+	}
+	if _, err := git(r.Root, "fetch", "--quiet", "--no-recurse-submodules", "origin", "refs/heads/"+branch+":refs/remotes/origin/"+branch); err != nil {
+		return fmt.Errorf("fetching %s in %s: %w", branch, r.Name, err)
+	}
+	remote := "refs/remotes/origin/" + branch
+	if _, err := git(r.Root, "rev-parse", "--verify", "--quiet", "refs/heads/"+branch); err != nil {
+		_, err := git(r.Root, "branch", "--track", branch, remote)
+		return err
+	}
+	if _, err := git(r.Root, "merge-base", "--is-ancestor", "refs/heads/"+branch, remote); err != nil {
+		return fmt.Errorf("%s here already has a branch %s with commits that aren't on origin; push or delete it first", r.Name, branch)
+	}
+	_, err := git(r.Root, "update-ref", "refs/heads/"+branch, remote)
+	return err
+}
+
 // Remove deletes the worktree (the branch stays).
 func (r Repo) Remove(path string) error {
 	_, err := git(r.Root, "worktree", "remove", "--force", path)

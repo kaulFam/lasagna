@@ -175,7 +175,7 @@ enum SampleData {
                                            PromptOption(key: "2", label: "A new branch", description: "Stacked on main")],
                                  other: "3", seen: "s2")
 
-    static let nodes = [Node(id: "n1", name: "mini", connected: true, version: "v0.3.0"),
+    static let nodes = [Node(id: "n1", name: "mini", connected: true, version: "v0.3.0", features: ["update", "move"], behind: true),
                         Node(id: "n2", name: "studio", connected: false, version: "v0.2.1")]
 
     static let machines: [Machine] = [
@@ -289,6 +289,19 @@ enum SampleData {
         SlashCommand(name: "kit:retro", description: "Draft an incident retro", source: "kit"),
     ]
 
+    /// The heavy-command list as the daemon sends it, with a default
+    /// turned off and one added.
+    static let boxCommands = BoxCommands(defaults: [
+        HeavyCommand(name: "bun", subcommands: ["install", "i", "add", "test", "run", "build", "x"], on: true),
+        HeavyCommand(name: "cargo", subcommands: ["build", "test", "check", "run", "clippy", "bench"], on: true),
+        HeavyCommand(name: "dotnet", subcommands: ["build", "test", "run", "restore", "publish", "pack"], on: true),
+        HeavyCommand(name: "gradle", on: true),
+        HeavyCommand(name: "gradlew", on: true),
+        HeavyCommand(name: "make", on: false),
+        HeavyCommand(name: "npm", subcommands: ["install", "i", "ci", "test", "t", "run", "build"], on: true),
+        HeavyCommand(name: "pytest", on: true),
+    ], extra: ["just"], macOnly: ["aws", "brew", "claude", "curl", "docker", "gh", "git", "open", "ssh"])
+
     @MainActor
     static func store(selected: String = "w-324c", prompt: Prompt? = nil, terminal: Bool = false,
                       providers: [Provider] = providersConnected, extraMachines: [Machine] = []) -> AppStore {
@@ -318,5 +331,20 @@ enum SampleData {
         s.showTerminal = terminal
         for w in works { s.commands[w.id] = commands }
         return s
+    }
+}
+
+extension AppStore {
+    /// The sample store with crispy-rigatoni being resized, for previews.
+    func withResizing() -> AppStore {
+        machines = machines.map { m in
+            guard var box = m.cloud, box.id == "sb-1" else { return m }
+            box.resize = BoxResize(state: "installing", vcpu: 8, memoryGib: 32, newId: "sb-9", newName: "al-dente-penne",
+                                   step: "3/5 installing java 21")
+            var m = m
+            m.cloud = box
+            return m
+        }
+        return self
     }
 }

@@ -151,6 +151,24 @@ final class DaemonClient: @unchecked Sendable {
         }
     }
 
+    /// A new box of this size takes the old one's place, in the background.
+    func resize(_ box: CloudBox, vcpu: Int, memoryGib: Int) async throws {
+        try await callNoResult("POST", "/machines/cloud/\(box.provider)/\(box.id)/resize", ResizeRequest(vcpu: vcpu, memoryGib: memoryGib))
+    }
+    func boxCommands() async throws -> BoxCommands { try await get("/build-box/commands") }
+    func setBoxCommands(off: [String], extra: [String]) async throws -> BoxCommands {
+        try await call("POST", "/build-box/commands", SetBoxCommands(off: off, extra: extra))
+    }
+    func updateNode(_ idOrName: String) async throws -> Node {
+        try await call("POST", "/nodes/" + Self.escape(idOrName) + "/update", [String: String]())
+    }
+    func updateNodes() async throws -> [Node] {
+        (try await call("POST", "/nodes/update-all", [String: String]()) as [Node]?) ?? []
+    }
+    func move(_ id: String, to machine: String) async throws -> Work {
+        try await call("POST", work(id) + "/move", ["machine": machine])
+    }
+
     func create(_ req: CreateWork) async throws -> Work { try await call("POST", "/works", req) }
     func start(_ id: String) async throws -> Work { try await call("POST", work(id) + "/start", [String: String]()) }
     func resume(_ id: String) async throws -> Work { try await call("POST", work(id) + "/resume", [String: String]()) }

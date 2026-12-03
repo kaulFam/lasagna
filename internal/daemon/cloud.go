@@ -256,6 +256,9 @@ type boxRecord struct {
 	Pending      string `json:"pending,omitempty"`
 	PendingSince int64  `json:"pending_since,omitempty"`
 	ActionError  string `json:"action_error,omitempty"`
+	// Resize is a resize of this box under way, or the last one that
+	// failed.
+	Resize *api.BoxResize `json:"resize,omitempty"`
 }
 
 // Docker says the box was set up with Docker.
@@ -619,6 +622,14 @@ func (s *Server) cloudBox(p cloud.Provider, m cloud.Machine, provider string) ap
 		// Lasagna has no record of setting it up.
 		box.Phase = api.PhaseUnconfirmed
 	}
+	if haveRec && rec.Resize != nil {
+		r := *rec.Resize
+		if r.State != api.ResizeFailed && !s.resizing(m.ID) {
+			// The daemon restarted while it ran.
+			r.State, r.Error = api.ResizeFailed, "Lasagna restarted during the resize; this box and its works are as they were"
+		}
+		box.Resize = &r
+	}
 	box.Sync = s.boxSync(m.ID)
 	return box
 }
@@ -668,8 +679,12 @@ func (s *Server) cloudAction(ctx context.Context, provider, id, action string) e
 	if action == "stop" && s.boxBusy(id) > 0 {
 		return errors.New("a command is running on it; stop it once that finishes")
 	}
+	if s.resizing(id) {
+		return errors.New("it's being resized; wait for that to finish")
+	}
 	rec.Provider = provider
 	rec.Pending, rec.PendingSince, rec.ActionError = pending, time.Now().Unix(), ""
+	rec.Resize = nil
 	s.saveBox(id, rec)
 	// The provider can take minutes: the action runs on, the machine shows
 	// it as pending meanwhile, and its record keeps that across restarts
