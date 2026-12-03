@@ -153,7 +153,7 @@ struct BuildsChip: View {
             .frame(height: 20)
             .background((work.buildBox == nil ? Palette.raised : Palette.box.opacity(0.12)), in: Pill())
         }
-        .menuStyle(.borderlessButton)
+        .modifier(ThemedMenuStyle())
         .menuIndicator(.hidden)
         .fixedSize()
         .help("Where this work's builds and tests run")

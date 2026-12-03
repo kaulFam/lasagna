@@ -55,9 +55,14 @@ struct WorkHeader: View {
         HStack(spacing: 8) {
             if let r = work.repoNames.first {
                 RepoBadge(name: r)
-                Text(WorkRow.repoLine(work))
+                // The repo line gives way to the summary first. In a
+                // monospaced theme the summary is wide enough to squeeze it
+                // to a letter, so there a short one keeps its width.
+                let repos = WorkRow.repoLine(work)
+                Text(repos)
                     .foregroundStyle(Palette.muted)
                     .lineLimit(1)
+                    .fixedSize(horizontal: ThemeStore.shared.traits.mono && repos.count <= 24, vertical: false)
                     .layoutPriority(-1)
                 Text("/").foregroundStyle(Palette.faint)
             }
@@ -131,7 +136,7 @@ struct WorkHeader: View {
                     .foregroundStyle(Palette.muted)
                     .frame(width: 28, height: 28)
             }
-            .menuStyle(.borderlessButton)
+            .modifier(ThemedMenuStyle())
             .menuIndicator(.hidden)
             .fixedSize()
         }

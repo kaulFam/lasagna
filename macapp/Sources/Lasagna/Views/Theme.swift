@@ -51,6 +51,20 @@ extension Font {
     }
 }
 
+/// A borderless menu. AppKit draws such a menu's label itself, in the
+/// system font, so in a theme with a font of its own SwiftUI draws the
+/// label instead, in the theme's font. Lasagna keeps AppKit's.
+struct ThemedMenuStyle: ViewModifier {
+    func body(content: Content) -> some View {
+        let t = ThemeStore.shared.traits
+        if t.family != nil || t.mono {
+            content.menuStyle(.button).buttonStyle(.plain)
+        } else {
+            content.menuStyle(.borderlessButton)
+        }
+    }
+}
+
 /// A capsule, or a plain rectangle in a square theme.
 struct Pill: InsettableShape {
     var square = ThemeStore.shared.traits.square

@@ -223,7 +223,7 @@ final class SnapshotTests: XCTestCase {
         defer { ThemeFixture.use("lasagna") }
         ThemeFixture.use("lasagna")
         let size = CGSize(width: 900, height: 600)
-        let host = NSHostingView(rootView: RootView().environment(SampleData.store()).frame(width: size.width, height: size.height))
+        let host = NSHostingView(rootView: RootView().environment(SampleData.store(selected: "w-1a2b")).frame(width: size.width, height: size.height))
         host.appearance = NSAppearance(named: .darkAqua)
         let window = NSWindow(contentRect: CGRect(origin: .zero, size: size), styleMask: [.titled], backing: .buffered, defer: false)
         window.contentView = host
@@ -232,8 +232,8 @@ final class SnapshotTests: XCTestCase {
             host.layoutSubtreeIfNeeded()
             let rep = try XCTUnwrap(host.bitmapImageRepForCachingDisplay(in: host.bounds))
             host.cacheDisplay(in: host.bounds, to: rep)
-            // A spot of empty canvas in the middle of the chat.
-            return try XCTUnwrap(rep.colorAt(x: rep.pixelsWide * 2 / 3, y: rep.pixelsHigh / 2)?.usingColorSpace(.sRGB)).hexString
+            // A spot of empty canvas in the chat, above its empty-state note.
+            return try XCTUnwrap(rep.colorAt(x: rep.pixelsWide * 55 / 100, y: rep.pixelsHigh * 3 / 10)?.usingColorSpace(.sRGB)).hexString
         }
         XCTAssertEqual(try canvas(), "000000")
         ThemeFixture.use("msdos")

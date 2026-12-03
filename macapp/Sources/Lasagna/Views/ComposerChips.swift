@@ -6,7 +6,7 @@ import SwiftUI
 struct ChipStyle: ViewModifier {
     func body(content: Content) -> some View {
         content
-            .menuStyle(.borderlessButton)
+            .modifier(ThemedMenuStyle())
             .menuIndicator(.hidden)
             .fixedSize()
             .padding(.leading, 9)
