@@ -318,6 +318,11 @@ func TestPinnedFirst(t *testing.T) {
 	if card := Card(m.shown()[0], 40, false, false, ""); !strings.Contains(card, "pinned") {
 		t.Fatalf("card doesn't say pinned:\n%s", card)
 	}
+	// A status too long for the word still shows the pin.
+	queued := api.Work{ID: "w-5", Summary: "Audit the api rate limits", Status: api.StatusQueued, Pinned: true}
+	if card := ansi.Strip(Card(queued, 34, false, false, "")); !strings.Contains(card, "⇡") {
+		t.Fatalf("queued card hides its pin:\n%s", card)
+	}
 }
 
 // The rail keeps the daemon's order, pinned works first: a status change

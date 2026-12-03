@@ -890,7 +890,12 @@ func card(w api.Work, width int, selected, current bool, parent string, box api.
 	if line := BoxLine(w, box); line != "" {
 		b.WriteString(BoxStyle(box).Render(Truncate(line, inner)) + "\n")
 	}
-	line := StatusLine(w, inner)
+	statusRoom := inner
+	if w.Pinned {
+		// The pin always shows: at least " ⇡" after the status.
+		statusRoom -= 2
+	}
+	line := StatusLine(w, statusRoom)
 	if w.Node != "" {
 		// Another machine's work says whose it is.
 		badge := " ⇢ " + w.Node
@@ -901,8 +906,11 @@ func card(w api.Work, width int, selected, current bool, parent string, box api.
 		}
 		line += nodeStyle.Render(badge)
 	}
-	if w.Pinned && lipgloss.Width(line)+len(" pinned") <= inner {
+	switch {
+	case w.Pinned && lipgloss.Width(line)+len(" pinned") <= inner:
 		line += dimStyle.Render(" pinned")
+	case w.Pinned:
+		line += dimStyle.Render(" ⇡")
 	}
 	if len(w.Tickets) > 0 && !strings.Contains(w.Summary, w.Tickets[0].Key) {
 		key := " " + w.Tickets[0].Key
