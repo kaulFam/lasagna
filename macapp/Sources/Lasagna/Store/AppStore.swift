@@ -83,20 +83,10 @@ struct StoreState: Equatable {
         }
     }
 
-    /// The sidebar's order: pinned works first, then works waiting on the
-    /// user, then working, then the rest, each group in the rail's order.
+    /// The sidebar's order: pinned works first, then the rest in the rail's
+    /// order. A work's status doesn't move it, so the list stays put.
     static func sidebarOrder(_ works: [Work]) -> [Work] {
-        func group(_ w: Work) -> Int {
-            if w.isPinned { return -1 }
-            if w.isOffline { return 2 }
-            if w.waitsOnUser { return 0 }
-            if w.isWorking { return 1 }
-            return 2
-        }
-        return works.enumerated().sorted { a, b in
-            let (ga, gb) = (group(a.element), group(b.element))
-            return ga != gb ? ga < gb : a.offset < b.offset
-        }.map(\.element)
+        works.filter(\.isPinned) + works.filter { !$0.isPinned }
     }
 
     /// The files each turn of a chat edited, by the id of the turn's last
