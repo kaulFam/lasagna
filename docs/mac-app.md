@@ -250,8 +250,8 @@ The prompt routes go through to nodes and join the node allow-list.
 
 **Keyboard:**
 - ⌘1 to ⌘9 jump to works.
-- ⌘[ and ⌘] go to the previous and next work.
-- ⌘K focuses search.
+- ⌥⌘↑ and ⌥⌘↓ (or ⌘[ and ⌘]) go to the previous and next work.
+- ⌘K opens Go to Work: search every open work by summary, ticket, repo or PR, Return to open it. ⌘F focuses the sidebar search.
 - ⌘N new, ⌘T terminal, ⌘⌫ complete, ⌘E edit summary, ⌘L add link.
 
 **Errors and offline:**

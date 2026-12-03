@@ -15,9 +15,8 @@ enum Theme {
     static let large: CGFloat = 16
     static let corner: CGFloat = 8
 
-    // Layout.
-    static let sidebarWidth: CGFloat = 300
-    static let detailsWidth: CGFloat = 280
+    // Layout. The sidebar's and details panel's widths are the user's to
+    // drag: see PaneWidth.
     static let chatWidth: CGFloat = 736
     static let topBar: CGFloat = 52
 
@@ -246,21 +245,7 @@ extension MarkdownUI.Theme {
             }
             .fixedSize(horizontal: false, vertical: true)
         }
-        .codeBlock { c in
-            ScrollView(.horizontal) {
-                c.label
-                    .fixedSize(horizontal: false, vertical: true)
-                    .relativeLineSpacing(.em(0.25))
-                    .markdownTextStyle {
-                        FontFamilyVariant(.monospaced)
-                        FontSize(.em(0.86))
-                        BackgroundColor(nil)
-                    }
-                    .padding(14)
-            }
-            .surface(Palette.card, radius: 10)
-            .markdownMargin(top: 0, bottom: 12)
-        }
+        .codeBlock { c in CodeBlockView(configuration: c) }
         .table { c in
             c.label
                 .fixedSize(horizontal: false, vertical: true)

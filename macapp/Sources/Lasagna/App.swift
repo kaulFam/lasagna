@@ -81,17 +81,21 @@ struct LasagnaCommands: Commands {
                 .keyboardShortcut(.delete, modifiers: .command)
                 .disabled(store.selected == nil || store.selected?.isOffline == true)
             Divider()
+            // ⌥⌘ rather than ⌘ alone: ⌘↑ and ⌘↓ (and ⌥↑ and ⌥↓) move the
+            // cursor in the composer. ⌘[ and ⌘] still work too.
             Button("Previous Work") { store.selectNext(-1) }
-                .keyboardShortcut("[")
+                .keyboardShortcut(.upArrow, modifiers: [.command, .option])
             Button("Next Work") { store.selectNext(1) }
-                .keyboardShortcut("]")
+                .keyboardShortcut(.downArrow, modifiers: [.command, .option])
             ForEach(1..<10) { n in
                 Button("Work \(n)") { store.selectIndex(n - 1) }
                     .keyboardShortcut(KeyEquivalent(Character(String(n))))
             }
             Divider()
-            Button("Find") { NotificationCenter.default.post(name: .focusSearch, object: nil) }
+            Button("Go to Work…") { store.showSwitcher = true }
                 .keyboardShortcut("k")
+            Button("Search Works") { NotificationCenter.default.post(name: .focusSearch, object: nil) }
+                .keyboardShortcut("f")
             Button("History") { store.sheet = .history }
             Button("Machines") { store.showMachines() }
                 .keyboardShortcut("m", modifiers: [.command, .shift])
@@ -117,6 +121,20 @@ struct RootView: View {
         VStack(spacing: 0) {
             content
         }
+        .overlay {
+            if store.showSwitcher && !store.daemonDown {
+                QuickSwitcher()
+            }
+        }
+        .background {
+            // ⌘[ and ⌘], the older keys for the previous and next work.
+            Group {
+                Button("") { store.selectNext(-1) }.keyboardShortcut("[")
+                Button("") { store.selectNext(1) }.keyboardShortcut("]")
+            }
+            .opacity(0)
+            .accessibilityHidden(true)
+        }
         .background(Palette.canvas)
         .ignoresSafeArea(.container, edges: .top)
         .onAppear {
@@ -136,19 +154,21 @@ struct RootView: View {
     }
 
     @ViewBuilder private var content: some View {
+        @Bindable var store = store
         if store.daemonDown {
             OfflineView()
         } else {
             HStack(spacing: 0) {
                 Sidebar()
-                    .frame(width: Theme.sidebarWidth)
-                Rectangle().fill(Palette.border).frame(width: 1)
+                    .frame(width: store.sidebarWidth)
+                ResizeHandle(width: $store.sidebarWidth, pane: .sidebar, direction: 1)
                 if let w = store.selected {
                     WorkView(work: w)
                         .id(w.id)
                     if store.showDetails {
+                        ResizeHandle(width: $store.detailsWidth, pane: .details, direction: -1)
                         DetailsPanel(work: w)
-                            .frame(width: Theme.detailsWidth)
+                            .frame(width: store.detailsWidth)
                     }
                 } else {
                     EmptyNote(symbol: "square.stack.3d.up", title: "No work open",
@@ -157,6 +177,14 @@ struct RootView: View {
                 }
             }
             .background(Palette.canvas)
+            .overlay(alignment: .top) {
+                if store.reconnecting {
+                    ConnectionBanner()
+                        .padding(.top, Theme.topBar + 6)
+                        .transition(.move(edge: .top).combined(with: .opacity))
+                }
+            }
+            .animation(.easeOut(duration: 0.2), value: store.reconnecting)
         }
     }
 }

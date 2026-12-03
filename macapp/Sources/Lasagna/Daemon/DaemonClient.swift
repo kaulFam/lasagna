@@ -166,8 +166,11 @@ final class DaemonClient: @unchecked Sendable {
         try JSON.decoder.decode(Work.self, from: try await send(request("DELETE", work(id) + "/links/\(n)")))
     }
 
+    /// Takes a PR off a work, linked or found from its branch. The address
+    /// goes in the query, as every daemon reads it.
     func unlinkPR(_ id: String, url: String) async throws -> Work {
-        try await call("DELETE", work(id) + "/linked-prs", ["url": url])
+        let data = try await send(request("DELETE", work(id) + "/linked-prs", query: [URLQueryItem(name: "url", value: url)]))
+        return try JSON.decoder.decode(Work.self, from: data)
     }
 
     func commands(_ id: String) async throws -> [SlashCommand] { try await get(work(id) + "/commands") }

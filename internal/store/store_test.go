@@ -207,3 +207,61 @@ func TestBuildBoxKeepsDocker(t *testing.T) {
 		t.Fatalf("box: %+v %v", w.BuildBox, err)
 	}
 }
+
+// A PR removed from a work stays gone: one found from its branch is hidden
+// across refreshes, a linked one is forgotten and not brought back when the
+// agent touches it again, and linking one by hand shows it again.
+func TestUnlinkHidesBranchAndLinkedPRs(t *testing.T) {
+	s, err := Open(filepath.Join(t.TempDir(), "l.db"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer s.Close()
+	if _, err := s.Insert(api.Work{ID: "w-1", Summary: "Ship it", Folder: "/f", Session: "w-1"}); err != nil {
+		t.Fatal(err)
+	}
+	if err := s.AddRepo("w-1", api.WorkRepo{Name: "web", Path: "/r/web", Worktree: "/f/web", Branch: "b"}); err != nil {
+		t.Fatal(err)
+	}
+	branch := []api.PR{{Number: 1, URL: "https://github.com/acme/web/pull/1"}, {Number: 2, URL: "https://github.com/acme/web/pull/2"}}
+	if _, err := s.SetPRs("w-1", "web", branch); err != nil {
+		t.Fatal(err)
+	}
+	linked := api.PR{Repo: "acme/api", Number: 9, URL: "https://github.com/acme/api/pull/9"}
+	if _, err := s.LinkPR("w-1", linked); err != nil {
+		t.Fatal(err)
+	}
+
+	for _, u := range []string{branch[0].URL, linked.URL} {
+		if err := s.UnlinkPR("w-1", u); err != nil {
+			t.Fatal(err)
+		}
+	}
+	// The next refresh finds the same branch PRs; the agent links #9 again.
+	if _, err := s.SetPRs("w-1", "web", append([]api.PR{}, branch...)); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := s.LinkPR("w-1", linked); err != nil {
+		t.Fatal(err)
+	}
+	w, err := s.Get("w-1")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if prs := w.Repos[0].PRs; len(prs) != 1 || prs[0].Number != 2 {
+		t.Fatalf("branch PRs = %+v", prs)
+	}
+	if len(w.LinkedPRs) != 0 {
+		t.Fatalf("linked PRs = %+v", w.LinkedPRs)
+	}
+
+	if err := s.UnhidePR("w-1", branch[0].URL); err != nil {
+		t.Fatal(err)
+	}
+	if w, _ = s.Get("w-1"); len(w.Repos[0].PRs) != 2 {
+		t.Fatalf("after unhiding, branch PRs = %+v", w.Repos[0].PRs)
+	}
+	if err := s.UnlinkPR("w-nope", branch[0].URL); err != ErrNotFound {
+		t.Fatalf("unlinking from a missing work: %v", err)
+	}
+}

@@ -126,12 +126,13 @@ struct StoreState: Equatable {
         items.last { $0.kind == ChatKind.user }?.date
     }
 
-    /// Works whose summary, tickets or PRs match the search.
+    /// Works whose summary, tickets, repos or PRs match the search: the
+    /// sidebar's search and the ⌘K switcher.
     static func filter(_ works: [Work], _ query: String) -> [Work] {
         let q = query.trimmingCharacters(in: .whitespaces).lowercased()
         guard !q.isEmpty else { return works }
         return works.filter { w in
-            var hay = [w.summary, w.id]
+            var hay = [w.summary, w.id] + w.repoNames
             for t in w.tickets ?? [] { hay += [t.key, t.title ?? ""] }
             for (_, p) in w.allPRs { hay += ["#\(p.number)", p.title ?? "", p.url] }
             return hay.contains { $0.lowercased().contains(q) }
@@ -172,6 +173,20 @@ final class AppStore {
     var state = StoreState()
     var selectedID: String?
     var connection: EventStream.State = .connecting
+    /// Set once the event stream has been live: from then on, losing it
+    /// shows the reconnecting banner rather than a blank wait.
+    var everLive = false
+    /// The ⌘K quick switcher is open.
+    var showSwitcher = false
+    /// The sidebar's and the details panel's widths, as last dragged.
+    var sidebarWidth = PaneWidth.sidebar.load() {
+        didSet { PaneWidth.sidebar.save(sidebarWidth) }
+    }
+    var detailsWidth = PaneWidth.details.load() {
+        didSet { PaneWidth.details.save(detailsWidth) }
+    }
+    /// Each work's half-typed message.
+    @ObservationIgnored var drafts = Drafts()
     /// Set while the daemon can't be reached: the app shows its offline
     /// state.
     var daemonDown = false
@@ -306,12 +321,21 @@ final class AppStore {
 
     func retry() { events?.retryNow() }
 
+    /// The daemon was reached before and the live stream is down now: the
+    /// window says so and keeps trying, instead of looking stuck.
+    var reconnecting: Bool {
+        everLive && !daemonDown && connection != .live
+    }
+
     private func connectionChanged(_ st: EventStream.State) {
         connection = st
         switch st {
         case .live:
             daemonDown = false
+            everLive = true
             Task { await refreshSide() }
+            // Chats missed events while away: each loads again when opened.
+            for id in state.chats.keys { state.chats[id]?.loaded = false }
             if let id = selectedID {
                 // Missed while away: load the chat again.
                 state.chats[id]?.loaded = false
@@ -352,6 +376,8 @@ final class AppStore {
         if ev.type == "removed", ev.id == selectedID {
             selectedID = works.first?.id
         }
+        if ev.type == "removed", let id = ev.id { drafts.clear(id) }
+        if ev.type == "snapshot" { drafts.keep(only: Set(state.works.map(\.id))) }
         if ev.type == "status", let id = ev.id, id == selectedID, ev.status == Status.needsInput, state.prompts[id] == nil {
             Task { await loadPrompt(id) }
         }
@@ -470,16 +496,13 @@ final class AppStore {
         if let id { Task { await opened(id) } }
     }
 
+    /// ⌘1 to ⌘9: the nth work in the sidebar, as it shows now.
     func selectIndex(_ n: Int) {
-        let list = shownWorks
-        if n >= 0 && n < list.count { select(list[n].id) }
+        if let id = WorkNav.numbered(n + 1, in: shownWorks) { select(id) }
     }
 
     func selectNext(_ step: Int) {
-        let list = shownWorks
-        guard !list.isEmpty else { return }
-        let at = list.firstIndex { $0.id == selectedID } ?? -step
-        select(list[(at + step + list.count) % list.count].id)
+        if let id = WorkNav.neighbour(of: selectedID, step: step, in: shownWorks) { select(id) }
     }
 
     private func opened(_ id: String) async {
@@ -694,6 +717,15 @@ final class AppStore {
 
     func addLink(_ id: String, url: String, title: String) {
         run { _ = try await self.client.addLink(id, url: url, title: title) }
+    }
+
+    /// Takes a PR off the work: a linked one is forgotten, one found from
+    /// the work's branch stays hidden. The PR itself is untouched.
+    func removePR(_ id: String, _ pr: PR) {
+        run {
+            let w = try await self.client.unlinkPR(id, url: pr.url)
+            self.state.apply(Event(type: "updated", work: w))
+        }
     }
 
     func removeLink(_ id: String, _ link: Link) {

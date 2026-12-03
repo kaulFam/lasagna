@@ -136,13 +136,18 @@ func (s *Server) LinkPR(id, raw string) (api.Work, error) {
 	if _, err := s.Store.LinkPR(id, api.PR{Repo: repo, Number: number, URL: u}); err != nil {
 		return api.Work{}, err
 	}
+	// Linking it by hand shows it again after it was removed.
+	if err := s.Store.UnhidePR(id, u); err != nil {
+		return api.Work{}, err
+	}
 	w, err := s.publishWork(id)
 	s.Refresh()
 	return w, err
 }
 
-// UnlinkPR removes a linked pull request from a work. The PR itself is
-// untouched.
+// UnlinkPR removes a pull request from a work: one linked by address, or
+// one found from the work's branches, which stays hidden across refreshes.
+// The PR itself is untouched.
 func (s *Server) UnlinkPR(id, raw string) (api.Work, error) {
 	u := raw
 	if _, _, canonical, ok := doclinks.PullRequest(raw); ok {
@@ -166,8 +171,22 @@ func (s *Server) linkPRHandler(w http.ResponseWriter, r *http.Request) {
 	reply(w, http.StatusOK, wk, err)
 }
 
+// unlinkPRHandler takes the PR's address as ?url=, or as {"url": ...} in
+// the body, which the app and the web UI sent before.
 func (s *Server) unlinkPRHandler(w http.ResponseWriter, r *http.Request) {
-	wk, err := s.UnlinkPR(r.PathValue("id"), r.URL.Query().Get("url"))
+	u := r.URL.Query().Get("url")
+	if u == "" && r.Body != nil {
+		var req struct {
+			URL string `json:"url"`
+		}
+		_ = json.NewDecoder(r.Body).Decode(&req)
+		u = req.URL
+	}
+	if u == "" {
+		http.Error(w, "no PR address given", http.StatusBadRequest)
+		return
+	}
+	wk, err := s.UnlinkPR(r.PathValue("id"), u)
 	reply(w, http.StatusOK, wk, err)
 }
 

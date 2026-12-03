@@ -4,7 +4,8 @@ import UniformTypeIdentifiers
 
 /// Where the user writes to the agent. Return sends, Shift-Return makes a
 /// new line. A pasted or dropped image is uploaded to the work and its path
-/// put in the message. Esc interrupts the agent.
+/// put in the message. Esc interrupts the agent. What's typed and not sent
+/// is kept per work, across switching works and restarts.
 struct Composer: View {
     @Environment(AppStore.self) private var store
     let work: Work
@@ -12,10 +13,12 @@ struct Composer: View {
     let blocked: Bool
     @State private var text: String
 
-    init(work: Work, blocked: Bool, draft: String = "") {
+    /// draft is the text to start with; nil starts with the work's kept
+    /// draft.
+    init(work: Work, blocked: Bool, draft: String? = nil) {
         self.work = work
         self.blocked = blocked
-        _text = State(initialValue: draft)
+        _text = State(initialValue: draft ?? Drafts().text(work.id))
     }
     @State private var uploading = false
     @State private var askInterrupt = false
@@ -96,7 +99,10 @@ struct Composer: View {
                         interrupt()
                         return .handled
                     }
-                    .onChange(of: text) { menuIndex = 0 }
+                    .onChange(of: text) {
+                        menuIndex = 0
+                        store.drafts.set(work.id, text)
+                    }
                     .onKeyPress(characters: ["v"], phases: .down) { press in
                         guard press.modifiers.contains(.command), let image = Self.pastedImage() else { return .ignored }
                         upload([(image.name, image.data)])
@@ -221,6 +227,7 @@ struct Composer: View {
         guard !t.isEmpty, !disabled else { return }
         store.send(t)
         text = ""
+        store.drafts.clear(work.id)
     }
 
     private func interrupt() {
