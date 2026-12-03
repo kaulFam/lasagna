@@ -8,6 +8,7 @@ package boxsync
 import (
 	"path/filepath"
 	"regexp"
+	"sort"
 	"strings"
 )
 
@@ -48,6 +49,39 @@ var Heavy = map[string][]string{
 	"uv":      {"run", "sync", "pip"},
 	"python":  {"-m"},
 	"python3": {"-m"},
+	"bun":     {"install", "i", "add", "test", "run", "build", "x"},
+	"bunx":    nil,
+	"deno":    {"test", "run", "task", "compile", "install", "check", "bench"},
+	"dotnet":  {"build", "test", "run", "restore", "publish", "pack"},
+}
+
+// Rules tune which commands count as heavy: Extra adds programs (every use
+// counts), Off takes Lasagna's own ones out, and Docker says the box runs
+// Docker, so docker commands go there too.
+type Rules struct {
+	Extra  []string
+	Off    []string
+	Docker bool
+}
+
+// DefaultNames is the programs in Heavy, sorted.
+func DefaultNames() []string {
+	names := make([]string, 0, len(Heavy))
+	for n := range Heavy {
+		names = append(names, n)
+	}
+	sort.Strings(names)
+	return names
+}
+
+// MacOnlyNames is the programs in MacOnly, sorted.
+func MacOnlyNames() []string {
+	names := make([]string, 0, len(MacOnly))
+	for n := range MacOnly {
+		names = append(names, n)
+	}
+	sort.Strings(names)
+	return names
 }
 
 // MacOnly runs only on this Mac: credentials, the Mac itself, or files
@@ -114,6 +148,13 @@ var separators = regexp.MustCompile(`&&|\|\||;|\||&|\n`)
 // line goes to the box when it has a heavy command and nothing that needs
 // this Mac.
 func Route(command, cwd string, worktrees, extra []string, docker bool) Decision {
+	return RouteWith(command, cwd, worktrees, Rules{Extra: extra, Docker: docker})
+}
+
+// RouteWith is Route with every rule given: the person's own list of
+// heavy commands, as well as the repo's.
+func RouteWith(command, cwd string, worktrees []string, r Rules) Decision {
+	docker := r.Docker
 	line := strings.TrimSpace(command)
 	if line == "" {
 		return Decision{}
@@ -125,7 +166,7 @@ func Route(command, cwd string, worktrees, extra []string, docker bool) Decision
 		return Decision{}
 	}
 	if inner, ok := unwrap(line); ok {
-		d := Route(inner, cwd, worktrees, extra, docker)
+		d := RouteWith(inner, cwd, worktrees, r)
 		if d.Remote && d.Command == "" {
 			d.Command = inner
 		}
@@ -143,43 +184,49 @@ func Route(command, cwd string, worktrees, extra []string, docker bool) Decision
 			continue
 		}
 		if MacOnly[prog] {
-			if heavy || anyHeavy(line, extra) {
+			if heavy || anyHeavy(line, r) {
 				return Decision{Reason: "it also runs " + prog + ", which needs this Mac"}
 			}
 			return Decision{}
 		}
 		for _, w := range words[1:] {
 			if outside(w, cwd, worktrees) {
-				if heavy || anyHeavy(line, extra) {
+				if heavy || anyHeavy(line, r) {
 					return Decision{Reason: "it touches " + w + ", which is outside this work's worktrees and isn't on the box"}
 				}
 				return Decision{}
 			}
 		}
-		if isHeavy(prog, words[1:], extra) {
+		if isHeavy(prog, words[1:], r) {
 			heavy = true
 		}
 	}
 	return Decision{Remote: heavy}
 }
 
-func anyHeavy(line string, extra []string) bool {
+func anyHeavy(line string, r Rules) bool {
 	for _, part := range separators.Split(line, -1) {
 		words := fields(part)
-		if len(words) > 0 && isHeavy(filepath.Base(words[0]), words[1:], extra) {
+		if len(words) > 0 && isHeavy(filepath.Base(words[0]), words[1:], r) {
 			return true
 		}
 	}
 	return false
 }
 
-func isHeavy(prog string, args []string, extra []string) bool {
-	for _, e := range extra {
+func isHeavy(prog string, args []string, r Rules) bool {
+	for _, e := range r.Extra {
 		if prog == e {
 			return true
 		}
 	}
-	subs, ok := Heavy[strings.TrimPrefix(prog, "./")]
+	name := strings.TrimPrefix(prog, "./")
+	for _, o := range r.Off {
+		if name == o {
+			return false
+		}
+	}
+	subs, ok := Heavy[name]
 	if !ok {
 		return false
 	}

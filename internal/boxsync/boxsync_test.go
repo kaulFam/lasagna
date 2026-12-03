@@ -35,6 +35,10 @@ func TestRoute(t *testing.T) {
 		{"npm test", "/elsewhere", false, ""},
 		{"FOO=1 make build", tree, true, ""},
 		{"buf generate", tree, false, ""},
+		{"bun test", tree, true, ""},
+		{"bunx tsc", tree, true, ""},
+		{"dotnet build", tree, true, ""},
+		{"deno task check", tree, true, ""},
 	} {
 		d := Route(c.cmd, c.cwd, trees, nil, false)
 		if d.Remote != c.remote || (c.reason == "") != (d.Reason == "") || (c.reason != "" && !strings.Contains(d.Reason, c.reason)) {
@@ -43,6 +47,12 @@ func TestRoute(t *testing.T) {
 	}
 	if !Route("buf generate", tree, trees, []string{"buf"}, false).Remote {
 		t.Error("a repo's extra heavy program didn't go to the box")
+	}
+	// The person's own list: a default turned off stays here, one they
+	// added goes.
+	r := Rules{Off: []string{"make"}, Extra: []string{"just"}}
+	if RouteWith("make build", tree, trees, r).Remote || !RouteWith("just test", tree, trees, r).Remote {
+		t.Error("the person's command list wasn't followed")
 	}
 }
 

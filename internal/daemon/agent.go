@@ -355,7 +355,8 @@ func (s *Server) routeToBox(w api.Work, cfg setup.Config, g api.Guard, cmd strin
 			}
 		}
 	}
-	d := boxsync.Route(cmd, g.Cwd, worktrees, extra, w.BuildBox.Docker)
+	extra = append(extra, cfg.BuildBox.Heavy...)
+	d := boxsync.RouteWith(cmd, g.Cwd, worktrees, boxsync.Rules{Extra: extra, Off: cfg.BuildBox.Off, Docker: w.BuildBox.Docker})
 	name := firstNonEmpty(w.BuildBox.Name, w.BuildBox.ID)
 	if !d.Remote {
 		if d.Reason != "" {
