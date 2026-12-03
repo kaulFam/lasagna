@@ -154,6 +154,8 @@ enum SheetKind: Identifiable, Equatable {
     case addLink(String)
     case diff(String)
     case ship(String)
+    /// Moving a work to the named machine.
+    case move(String, String)
 
     var id: String {
         switch self {
@@ -163,6 +165,7 @@ enum SheetKind: Identifiable, Equatable {
         case .addLink(let id): return "link-" + id
         case .diff(let id): return "diff-" + id
         case .ship(let id): return "ship-" + id
+        case .move(let id, let machine): return "move-" + id + "-" + machine
         }
     }
 }

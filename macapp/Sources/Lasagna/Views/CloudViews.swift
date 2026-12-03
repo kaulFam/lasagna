@@ -389,29 +389,7 @@ struct NewMachineWizard: View {
         if let why = draft.scanned?.why {
             Text("Suggested from the repos: \(why).").font(.system(size: 12)).foregroundStyle(Palette.muted)
         }
-        HStack(spacing: 8) {
-            ForEach(SizeShortcut.all, id: \.self) { s in
-                Chip(title: "\(s.title) · \(s.vcpu) vCPU / \(s.memoryGib) GiB", on: draft.vcpu == s.vcpu && draft.memoryGib == s.memoryGib) {
-                    draft.setSize(vcpu: s.vcpu, memoryGib: s.memoryGib, provider: provider)
-                }
-            }
-        }
-        VStack(spacing: 12) {
-            SizeStepper(label: "CPU", unit: "vCPU", value: $draft.vcpu, range: 1...NewMachineDraft.maxVCPU(provider))
-            SizeStepper(label: "Memory", unit: "GiB", value: $draft.memoryGib, range: 1...NewMachineDraft.maxMemory(provider))
-        }
-        .padding(14)
-        .surface(Palette.canvas, radius: 12)
-        HStack {
-            VStack(alignment: .leading, spacing: 2) {
-                Text("About \(CloudFormat.hourly(CloudFormat.price(provider, vcpu: draft.vcpu, memoryGib: draft.memoryGib))) while it runs")
-                    .font(.system(size: 14, weight: .semibold)).foregroundStyle(Palette.text)
-                Text("and " + CloudFormat.whileStopped(provider, diskGib: Self.diskGib))
-                    .font(.system(size: 12)).foregroundStyle(Palette.muted)
-            }
-            Spacer()
-            Text("Disk: \(Self.diskGib) GiB").font(.system(size: 12)).foregroundStyle(Palette.faint)
-        }
+        BoxSizePicker(vcpu: $draft.vcpu, memoryGib: $draft.memoryGib, provider: provider, diskGib: Self.diskGib)
     }
 
     // Review: name, auto-stop and the price.
@@ -537,6 +515,118 @@ struct StepDots: View {
     }
 }
 
+/// A build box's size: the size shortcuts, CPU and memory sliders within
+/// the provider's limits, and what it costs, running and stopped. The New
+/// build box wizard and Resize use it.
+struct BoxSizePicker: View {
+    @Binding var vcpu: Int
+    @Binding var memoryGib: Int
+    let provider: Provider?
+    let diskGib: Int
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 12) {
+            HStack(spacing: 8) {
+                ForEach(SizeShortcut.all, id: \.self) { s in
+                    Chip(title: "\(s.title) · \(s.vcpu) vCPU / \(s.memoryGib) GiB", on: vcpu == s.vcpu && memoryGib == s.memoryGib) {
+                        vcpu = min(max(s.vcpu, 1), NewMachineDraft.maxVCPU(provider))
+                        memoryGib = min(max(s.memoryGib, 1), NewMachineDraft.maxMemory(provider))
+                    }
+                }
+            }
+            VStack(spacing: 12) {
+                SizeStepper(label: "CPU", unit: "vCPU", value: $vcpu, range: 1...NewMachineDraft.maxVCPU(provider))
+                SizeStepper(label: "Memory", unit: "GiB", value: $memoryGib, range: 1...NewMachineDraft.maxMemory(provider))
+            }
+            .padding(14)
+            .surface(Palette.canvas, radius: 12)
+            HStack {
+                VStack(alignment: .leading, spacing: 2) {
+                    Text("About \(CloudFormat.hourly(CloudFormat.price(provider, vcpu: vcpu, memoryGib: memoryGib))) while it runs")
+                        .font(.system(size: 14, weight: .semibold)).foregroundStyle(Palette.text)
+                    Text("and " + CloudFormat.whileStopped(provider, diskGib: diskGib))
+                        .font(.system(size: 12)).foregroundStyle(Palette.muted)
+                }
+                Spacer()
+                Text("Disk: \(diskGib) GiB").font(.system(size: 12)).foregroundStyle(Palette.faint)
+            }
+        }
+    }
+}
+
+/// Resize… on a build box: the new size, with the wizard's sliders and
+/// prices. A provider can't resize a box, so the daemon makes a new one of
+/// this size, moves the box's works to it once it's ready, and deletes the
+/// old one; a failure leaves the old box and its works as they were.
+struct ResizeBoxSheet: View {
+    @Environment(AppStore.self) private var store
+    let name: String
+    let box: CloudBox
+    var live = true
+    let done: () -> Void
+    @State private var vcpu: Int
+    @State private var memoryGib: Int
+    @State private var asking = false
+    @State private var error: String?
+
+    init(name: String, box: CloudBox, live: Bool = true, done: @escaping () -> Void) {
+        self.name = name
+        self.box = box
+        self.live = live
+        self.done = done
+        _vcpu = State(initialValue: box.vcpu)
+        _memoryGib = State(initialValue: box.memoryGib)
+    }
+
+    private var provider: Provider? { store.providers.first { $0.name == box.provider } }
+    private var works: Int { box.sync?.works?.count ?? 0 }
+    private var unchanged: Bool { vcpu == box.vcpu && memoryGib == box.memoryGib }
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 14) {
+            Text("Resize \(name)").font(.system(size: 17, weight: .semibold)).foregroundStyle(Palette.text)
+            Text("\(box.provider.capitalized) can't change a box's size, so Lasagna makes a new box of this size with the same repos, tools, Docker and auto-stop, moves \(works == 1 ? "the work" : works == 0 ? "any works" : "the \(works) works") building here over once it's ready, then deletes this one. If anything fails, this box and its works stay as they are.")
+                .font(.system(size: 12)).foregroundStyle(Palette.muted)
+                .fixedSize(horizontal: false, vertical: true)
+            Text("Now: \(CloudFormat.size(box)), \(CloudFormat.hourly(box.pricePerHour))")
+                .font(.system(size: 12)).foregroundStyle(Palette.text2)
+            BoxSizePicker(vcpu: $vcpu, memoryGib: $memoryGib, provider: provider, diskGib: box.diskGib)
+            if let error {
+                Text(error).font(.system(size: 12)).foregroundStyle(Palette.danger).textSelection(.enabled)
+                    .fixedSize(horizontal: false, vertical: true)
+            }
+            HStack(spacing: 8) {
+                Button("Cancel") { done() }.buttonStyle(LasagnaButton(kind: .quiet))
+                Spacer()
+                if asking { ProgressView().controlSize(.small) }
+                Button("Resize") { resize() }
+                    .buttonStyle(LasagnaButton(kind: .primary))
+                    .disabled(asking || unchanged)
+                    .keyboardShortcut(.defaultAction)
+            }
+        }
+        .padding(22)
+        .frame(width: 600)
+        .background(Palette.card)
+    }
+
+    private func resize() {
+        guard live else { return }
+        asking = true
+        error = nil
+        Task {
+            do {
+                try await store.client.resize(box, vcpu: vcpu, memoryGib: memoryGib)
+                await store.refreshMachines()
+                done()
+            } catch {
+                self.error = error.localizedDescription
+            }
+            asking = false
+        }
+    }
+}
+
 /// A labelled − value + stepper with a slider, for CPU or memory.
 struct SizeStepper: View {
     let label: String
@@ -643,6 +733,7 @@ struct CloudMachineCard: View {
     let machine: Machine
     let box: CloudBox
     @State private var confirmDestroy = false
+    @State private var resizing = false
     @State private var asking = false
     @State private var error: String?
 
@@ -703,6 +794,18 @@ struct CloudMachineCard: View {
                 .frame(maxWidth: .infinity, alignment: .leading)
                 .background(Palette.raised, in: RoundedRectangle(cornerRadius: 8))
             }
+            if let r = box.resize {
+                HStack(spacing: 8) {
+                    if box.isResizing { ProgressView().controlSize(.small) }
+                    Text(r.label).font(.system(size: 13))
+                        .foregroundStyle(box.isResizing ? Palette.text2 : Palette.danger)
+                        .textSelection(.enabled)
+                        .fixedSize(horizontal: false, vertical: true)
+                }
+                .padding(10)
+                .frame(maxWidth: .infinity, alignment: .leading)
+                .background(Palette.raised, in: RoundedRectangle(cornerRadius: 8))
+            }
             if box.phase == "setup not confirmed" && busy == nil {
                 Text("Lasagna can't confirm this box's tools were installed. Re-run setup to install and check them.")
                     .font(.system(size: 12)).foregroundStyle(Palette.warning)
@@ -723,22 +826,29 @@ struct CloudMachineCard: View {
             if let e = box.actionError, !e.isEmpty, busy == nil {
                 Text(e).font(.system(size: 12)).foregroundStyle(Palette.danger).textSelection(.enabled)
             }
-            HStack(spacing: 8) {
-                if box.state == "stopped" {
-                    Button("Start") { act("start") }.buttonStyle(LasagnaButton())
-                } else if box.state == "running" {
-                    Button("Stop") { act("stop") }.buttonStyle(LasagnaButton())
-                        .disabled((box.sync?.busy ?? 0) > 0)
-                        .help((box.sync?.busy ?? 0) > 0 ? "A command is running on it; stop it once that finishes" : "")
-                    if ["ready", "failed", "setup not confirmed"].contains(box.phase ?? "") {
-                        Button("Re-run setup") { act("setup") }.buttonStyle(LasagnaButton())
+            if !box.isResizing {
+                HStack(spacing: 8) {
+                    if box.state == "stopped" {
+                        Button("Start") { act("start") }.buttonStyle(LasagnaButton())
+                    } else if box.state == "running" {
+                        Button("Stop") { act("stop") }.buttonStyle(LasagnaButton())
+                            .disabled((box.sync?.busy ?? 0) > 0)
+                            .help((box.sync?.busy ?? 0) > 0 ? "A command is running on it; stop it once that finishes" : "")
+                        if ["ready", "failed", "setup not confirmed"].contains(box.phase ?? "") {
+                            Button("Re-run setup") { act("setup") }.buttonStyle(LasagnaButton())
+                        }
                     }
+                    if box.state == "running" || box.state == "stopped" {
+                        Button("Resize…") { resizing = true }.buttonStyle(LasagnaButton())
+                            .disabled((box.sync?.busy ?? 0) > 0)
+                            .help((box.sync?.busy ?? 0) > 0 ? "A command is running on it; resize it once that finishes" : "Replace it with a box of another size")
+                    }
+                    Button("Destroy…") { confirmDestroy = true }.buttonStyle(LasagnaButton(kind: .danger))
+                    if asking { ProgressView().controlSize(.small) }
+                    Spacer()
                 }
-                Button("Destroy…") { confirmDestroy = true }.buttonStyle(LasagnaButton(kind: .danger))
-                if asking { ProgressView().controlSize(.small) }
-                Spacer()
+                .disabled(asking || !BoxStatus.canAct(box))
             }
-            .disabled(asking || !BoxStatus.canAct(box))
             if let error {
                 Text(error).font(.system(size: 12)).foregroundStyle(Palette.danger).textSelection(.enabled)
             }
@@ -746,6 +856,10 @@ struct CloudMachineCard: View {
         .padding(14)
         .frame(maxWidth: .infinity, alignment: .leading)
         .surface(Palette.canvas, radius: 12)
+        .sheet(isPresented: $resizing) {
+            ResizeBoxSheet(name: machine.name, box: box) { resizing = false }
+                .environment(store)
+        }
         .confirmationDialog("Destroy \(machine.name)?", isPresented: $confirmDestroy) {
             Button("Destroy", role: .destructive) { act("delete") }
         } message: {

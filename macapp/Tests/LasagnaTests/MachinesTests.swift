@@ -20,6 +20,40 @@ final class MachinesTests: XCTestCase {
         XCTAssertEqual(m[1].lastSeen, 1796000000)
     }
 
+    /// What qol-2's daemon adds: a box's resize, a joined machine's
+    /// features and update, the heavy-command list, and which works can
+    /// move where.
+    func testDecodeResizeUpdateCommandsAndMove() throws {
+        let box = try JSON.decoder.decode(CloudBox.self, from: Data("""
+        {"id":"sb-1","provider":"daytona","state":"running","vcpu":4,"memory_gib":8,"disk_gib":20,"price_per_hour":0.3,
+         "cost_so_far":1,"resize":{"state":"installing","vcpu":8,"memory_gib":32,"new_id":"sb-2","new_name":"crispy-rigatoni","step":"2/5 installing mise"}}
+        """.utf8))
+        XCTAssertTrue(box.isResizing)
+        XCTAssertEqual(box.resize?.label, "Resizing to 8 vCPU, 32 GiB: setting up crispy-rigatoni (2/5 installing mise)…")
+        let nodes = try JSON.decoder.decode([Node].self, from: Data("""
+        [{"id":"n1","name":"mini","connected":true,"version":"v1.0.0","features":["update","move"],"behind":true,
+          "update":{"state":"restarting","from":"v1.0.0"}},
+         {"id":"n2","name":"studio","connected":true,"version":"v0.9.0","behind":true}]
+        """.utf8))
+        XCTAssertTrue(nodes[0].canUpdate && nodes[0].isUpdating)
+        XCTAssertFalse(nodes[1].canUpdate)
+        let cmds = try JSON.decoder.decode(BoxCommands.self, from: Data("""
+        {"defaults":[{"name":"npm","subcommands":["install","test"],"on":true},{"name":"make","on":false}],"extra":["just"],"mac_only":["git"]}
+        """.utf8))
+        XCTAssertEqual(BoxCommandsPanel.off(cmds), ["make"])
+        XCTAssertEqual(BoxCommandsPanel.uses(cmds.defaults[1]), "every use")
+
+        var w = SampleData.works[0]
+        w.node = nil
+        w.status = Status.working
+        let machines = [Machine(name: "laptop", this: true, online: true), Machine(name: "mini", kind: "lasagna", online: true),
+                        Machine(name: "gone", online: false), SampleData.deleting]
+        XCTAssertEqual(WorkMove.targets(w, machines: machines), ["mini"])
+        XCTAssertFalse(WorkMove.canMove(w))
+        w.status = Status.idle
+        XCTAssertTrue(WorkMove.canMove(w))
+    }
+
     func testRoomHint() {
         XCTAssertEqual(RoomHint(nil).text, "")
         XCTAssertEqual(RoomHint(stats(room: 0)).text, "no room")

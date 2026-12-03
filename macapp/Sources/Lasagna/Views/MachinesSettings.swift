@@ -27,11 +27,22 @@ struct MachinesSettings: View {
                     ForEach(rows.filter { !$0.build }) { r in
                         MachineSidebarRow(row: r, selected: r.id == chosen) { stored = r.id }
                     }
+                    let updatable = store.nodes.filter { $0.canUpdate && !$0.isUpdating }
+                    if !updatable.isEmpty {
+                        SidebarActionRow(symbol: "arrow.down.circle", title: updatable.count == 1 ? "Update \(updatable[0].name)" : "Update all (\(updatable.count))",
+                                         help: "Run lasagna update on every joined machine that's behind") { updateAll() }
+                            .disabled(!live)
+                    }
                     SidebarHeading(text: "Build boxes").padding(.top, 10)
                     ForEach(rows.filter(\.build)) { r in
                         MachineSidebarRow(row: r, selected: r.id == chosen) { stored = r.id }
                     }
                     NewMachineRow { wizard = true }
+                    MachineSidebarRow(row: MachinesSelection.Row(id: MachinesSelection.commands, title: "Box commands",
+                                                                 dot: .unknown, symbol: "terminal"),
+                                      selected: chosen == MachinesSelection.commands, showsDot: false) {
+                        stored = MachinesSelection.commands
+                    }
                     SidebarHeading(text: "Providers").padding(.top, 10)
                     ForEach(store.providers) { p in
                         ProviderSidebarRow(title: p.title, dot: MachinesSelection.dot(p),
@@ -81,7 +92,9 @@ struct MachinesSettings: View {
     }
 
     @ViewBuilder private func detail(_ chosen: String) -> some View {
-        if let name = MachinesSelection.providerName(chosen), let p = store.providers.first(where: { $0.name == name }) {
+        if chosen == MachinesSelection.commands {
+            BoxCommandsPanel(live: live)
+        } else if let name = MachinesSelection.providerName(chosen), let p = store.providers.first(where: { $0.name == name }) {
             VStack(alignment: .leading, spacing: 12) {
                 Text("Build boxes run your builds: commands only, no Claude or Lasagna on them. Lasagna makes them at \(p.title) with your own account.")
                     .font(.system(size: 13)).foregroundStyle(Palette.muted)
@@ -158,8 +171,22 @@ struct MachinesSettings: View {
                 Text(w).font(.system(size: 12)).foregroundStyle(Palette.warning)
             }
             if let node {
+                NodeUpdateRow(node: node, live: live) { self.error = $0 }
                 Button("Remove…") { removing = node }
                     .buttonStyle(LasagnaButton(kind: .danger))
+            }
+        }
+    }
+
+    private func updateAll() {
+        error = nil
+        Task {
+            do {
+                _ = try await store.client.updateNodes()
+                await store.refreshSide()
+                await store.refreshMachines()
+            } catch {
+                self.error = error.localizedDescription
             }
         }
     }
@@ -181,6 +208,90 @@ struct MachinesSettings: View {
             } catch {
                 self.error = error.localizedDescription
             }
+        }
+    }
+}
+
+/// An action in the machine list's sidebar, such as Update all.
+struct SidebarActionRow: View {
+    let symbol: String
+    let title: String
+    var help = ""
+    let action: () -> Void
+    @State private var hovering = false
+
+    var body: some View {
+        Button(action: action) {
+            HStack(spacing: 8) {
+                Image(systemName: symbol).font(.system(size: 11, weight: .semibold)).frame(width: 12)
+                Text(title).lineLimit(1)
+                Spacer()
+            }
+            .foregroundStyle(Color.accentColor)
+            .padding(.horizontal, 10)
+            .frame(height: 30)
+            .background(hovering ? Color.primary.opacity(0.05) : .clear, in: RoundedRectangle(cornerRadius: 7, style: .continuous))
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .onHover { hovering = $0 }
+        .help(help)
+    }
+}
+
+/// A joined machine's update from here: Update when it's behind and can
+/// be updated from here, how an update under way is going, or, for one
+/// too old to know how, to update it on that machine.
+struct NodeUpdateRow: View {
+    @Environment(AppStore.self) private var store
+    let node: Node
+    var live = true
+    let failed: (String) -> Void
+    @State private var asking = false
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 6) {
+            if let u = node.update {
+                HStack(spacing: 8) {
+                    if u.isRunning { ProgressView().controlSize(.small) }
+                    Text(u.label).font(.system(size: 12))
+                        .foregroundStyle(["failed", "unsupported"].contains(u.state) ? Palette.danger : Palette.text2)
+                        .textSelection(.enabled)
+                        .fixedSize(horizontal: false, vertical: true)
+                }
+                if u.state == "updated", let note = u.note, !note.isEmpty {
+                    Text(note).font(.system(size: 11, design: .monospaced)).foregroundStyle(Palette.muted)
+                        .textSelection(.enabled).lineLimit(6)
+                        .fixedSize(horizontal: false, vertical: true)
+                }
+            }
+            if node.isBehind && node.connected && !node.has("update") {
+                Text("It runs an older Lasagna: run lasagna update on that machine to update it.")
+                    .font(.system(size: 12)).foregroundStyle(Palette.muted)
+                    .fixedSize(horizontal: false, vertical: true)
+            } else if node.canUpdate {
+                HStack(spacing: 8) {
+                    Button(node.isUpdating ? "Updating…" : "Update") { update() }
+                        .buttonStyle(LasagnaButton(kind: .primary))
+                        .disabled(!live || asking || node.isUpdating)
+                        .help("Runs lasagna update on \(node.name), then it reconnects on the new version")
+                    if asking { ProgressView().controlSize(.small) }
+                }
+            }
+        }
+    }
+
+    private func update() {
+        asking = true
+        Task {
+            do {
+                _ = try await store.client.updateNode(node.id)
+                await store.refreshSide()
+                await store.refreshMachines()
+            } catch {
+                failed(error.localizedDescription)
+            }
+            asking = false
         }
     }
 }
@@ -215,6 +326,8 @@ struct NewMachineRow: View {
 enum MachinesSelection {
     static let key = "machinesSelection"
     static let thisMac = "this"
+    /// Settings for which commands run on a build box.
+    static let commands = "commands"
 
     static func node(_ name: String) -> String { "node:" + name }
     static func cloud(_ id: String) -> String { "cloud:" + id }
@@ -250,7 +363,7 @@ enum MachinesSelection {
             .sorted { (order($0.element), $0.offset) < (order($1.element), $1.offset) }
             .map { _, m in
                 Row(id: id(m), title: m.name, dot: dot(m), hint: m.isThis ? "this Mac" : hint(m),
-                    build: m.isBuildBox, busy: m.cloud.map { BoxStatus.busy($0) != nil } ?? false,
+                    build: m.isBuildBox, busy: m.cloud.map { BoxStatus.busy($0) != nil || $0.isResizing } ?? false,
                     symbol: m.isBuildBox ? "server.rack" : m.isThis ? "laptopcomputer" : "desktopcomputer")
             }
     }
@@ -262,7 +375,7 @@ enum MachinesSelection {
     /// The selection to show: the remembered one while it still exists,
     /// else this Mac.
     static func resolve(_ stored: String, rows: [Row], providers: [Provider]) -> String {
-        if rows.contains(where: { $0.id == stored }) { return stored }
+        if rows.contains(where: { $0.id == stored }) || stored == commands { return stored }
         if let p = providerName(stored), providers.contains(where: { $0.name == p }) { return stored }
         return rows.first?.id ?? thisMac
     }
@@ -282,6 +395,7 @@ enum MachinesSelection {
     /// cloud machine.
     static func hint(_ m: Machine) -> String? {
         if let box = m.cloud {
+            if box.isResizing { return "resizing…" }
             if BoxStatus.busy(box) != nil { return BoxStatus.short(box).lowercased() }
             return box.state == "running" && box.phase == "ready" ? CloudFormat.hourly(box.pricePerHour) : BoxStatus.settled(box).lowercased()
         }
@@ -296,6 +410,7 @@ enum MachinesSelection {
 struct MachineSidebarRow: View {
     let row: MachinesSelection.Row
     var selected = false
+    var showsDot = true
     var choose: () -> Void = {}
     @State private var hovering = false
 
@@ -305,7 +420,7 @@ struct MachineSidebarRow: View {
                 ZStack {
                     if row.busy {
                         ProgressView().controlSize(.mini)
-                    } else {
+                    } else if showsDot {
                         Circle().fill(row.dot.color).frame(width: 7, height: 7)
                     }
                 }

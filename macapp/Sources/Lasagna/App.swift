@@ -149,6 +149,7 @@ struct RootView: View {
             case .addLink(let id): AddLinkSheet(workID: id)
             case .diff(let id): DiffSheet(workID: id)
             case .ship(let id): ShipSheet(workID: id)
+            case .move(let id, let machine): MoveSheet(workID: id, machine: machine)
             }
         }
     }
