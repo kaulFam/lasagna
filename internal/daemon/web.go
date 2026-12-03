@@ -174,6 +174,7 @@ func (s *Server) webRoutes(mux *http.ServeMux, guard func(http.HandlerFunc) http
 	mux.HandleFunc("GET /web/me", guard(func(w http.ResponseWriter, _ *http.Request) {
 		writeJSON(w, http.StatusOK, map[string]string{"version": s.Version})
 	}))
+	mux.HandleFunc("GET /web/claude-models", guard(s.claudeModelsHandler))
 	mux.HandleFunc("POST /web/code", guard(func(w http.ResponseWriter, _ *http.Request) {
 		writeJSON(w, http.StatusOK, map[string]string{"code": s.LoginCode()})
 	}))

@@ -5,47 +5,15 @@
 import { h, render, Fragment } from 'preact';
 import { useState, useEffect, useRef, useMemo, useCallback } from 'preact/hooks';
 import { Terminal } from '@xterm/xterm';
+import {
+  ls, setSignedOut, HttpError, api, enc, wpath, wsURL, isPhone, isWide, when, ago, took, since, useNow,
+  showToast, Toast, fail, Mark, Badge, Sheet, Switch,
+} from './common';
+import { Settings } from './settings';
 
 type Work = any;
 type Item = any;
 type Call = any;
-
-// ---- small helpers -------------------------------------------------------
-
-const ls = {
-  get(k: string) { try { return localStorage.getItem('lasagna.' + k) || ''; } catch { return ''; } },
-  set(k: string, v: string) { try { localStorage.setItem('lasagna.' + k, v); } catch { /* private mode */ } },
-};
-
-let onSignedOut = () => {};
-
-class HttpError extends Error {
-  status: number; json: any;
-  constructor(status: number, msg: string, json?: any) { super(msg); this.status = status; this.json = json; }
-}
-
-async function api(path: string, opts: { method?: string; body?: any; raw?: Blob } = {}): Promise<any> {
-  const init: RequestInit = { method: opts.method || 'GET', credentials: 'same-origin', headers: {} };
-  if (opts.raw !== undefined) init.body = opts.raw;
-  else if (opts.body !== undefined) {
-    (init.headers as any)['Content-Type'] = 'application/json';
-    init.body = JSON.stringify(opts.body);
-  }
-  const r = await fetch(path, init);
-  if (r.status === 401) { onSignedOut(); throw new HttpError(401, 'signed out'); }
-  const text = await r.text();
-  let json: any;
-  try { json = text ? JSON.parse(text) : null; } catch { json = undefined; }
-  if (!r.ok) throw new HttpError(r.status, (text || r.statusText).trim(), json);
-  return json === undefined ? text : json;
-}
-
-const enc = encodeURIComponent;
-const wpath = (id: string) => '/works/' + enc(id);
-const wsURL = (path: string) => (location.protocol === 'https:' ? 'wss://' : 'ws://') + location.host + path;
-const isPhone = () => window.matchMedia('(max-width: 699px)').matches;
-const isWide = () => window.matchMedia('(min-width: 1100px)').matches;
-const when = (unix: number) => (unix ? new Date(unix * 1000).toLocaleString() : '');
 
 function allPRs(w: Work): any[] {
   const out: any[] = [];
@@ -58,66 +26,57 @@ const waits = (w: Work) => w.status === 'needs_input' || (w.approvals || []).len
 const working = (w: Work) => w.status === 'working' || w.status === 'starting';
 const hasAgent = (w: Work) => !['queued', 'ended', 'completed'].includes(w.status);
 
-// The order the sidebar shows works in: pinned first, then those waiting on
-// you, then those working, then the rest, each as the daemon listed them.
-function order(works: Work[]): Work[] {
-  const g = (w: Work) => (w.offline ? 3 : waits(w) ? 0 : working(w) ? 1 : 2);
-  return works.map((w, i) => ({ w, i })).sort((a, b) => {
-    const pa = a.w.pinned ? 0 : 1, pb = b.w.pinned ? 0 : 1;
-    if (pa !== pb) return pa - pb;
-    return g(a.w) - g(b.w) || a.i - b.i;
-  }).map((x) => x.w);
+// The sidebar's order, as the Mac app's: pinned works first, then the rest
+// in the daemon's (the rail's) order. A work's status never moves it, so
+// the list stays put while agents work.
+function sidebarOrder(works: Work[]): Work[] {
+  return [...works.filter((w) => w.pinned), ...works.filter((w) => !w.pinned)];
 }
 
-// A repo's two-letter mark, in a colour of its own.
-function initials(name: string) {
-  const words = name.split(/[-_. ]/).filter(Boolean);
-  return (words.length >= 2 ? words[0][0] + words[1][0] : name.slice(0, 2)).toUpperCase();
+// Works whose summary, id, tickets or PRs match the search.
+function matchWorks(works: Work[], q: string): Work[] {
+  const s = q.trim().toLowerCase();
+  if (!s) return works;
+  return works.filter((w) => {
+    const hay: string[] = [w.summary, w.id];
+    for (const t of w.tickets || []) hay.push(t.key, t.title || '');
+    for (const p of allPRs(w)) hay.push('#' + p.number, p.title || '', p.url);
+    return hay.some((x) => (x || '').toLowerCase().includes(s));
+  });
 }
-const HUES = ['#2dd4bf', '#818cf8', '#f472b6', '#fbbf24', '#60a5fa', '#a3e635', '#fb923c'];
-function hue(name: string) { let s = 0; for (const c of name) s += c.codePointAt(0) || 0; return HUES[s % HUES.length]; }
-function Badge({ name }: { name: string }) {
-  const c = hue(name);
-  return <span class="badge" style={`color:${c};background:${c}29`}>{initials(name)}</span>;
+
+// A PR's repo: the last part of its repo field, else from its URL.
+function prRepo(p: any): string {
+  if (p.repo) return String(p.repo).split('/').pop() || '';
+  const m = /^https?:\/\/[^/]+\/[^/]+\/([^/]+)/.exec(p.url || '');
+  return m ? m[1] : '';
+}
+// The repos to name a work by: its own, or for a work that never edited
+// code, its linked PRs' repos, each once.
+function repoNames(w: Work): string[] {
+  if ((w.repos || []).length) return w.repos.map((r: any) => r.name);
+  const out: string[] = [];
+  for (const p of w.linked_prs || []) { const n = prRepo(p); if (n && !out.includes(n)) out.push(n); }
+  return out;
 }
 function repoLine(w: Work) {
-  const r = w.repos || [];
-  return r.length ? r[0].name + (r.length > 1 ? ` +${r.length - 1}` : '') : '';
+  const r = repoNames(w);
+  return r.length ? r[0] + (r.length > 1 ? ` +${r.length - 1}` : '') : '';
 }
 function secondLine(w: Work) {
   if (w.node) return 'on ' + w.node;
   const t = (w.tickets || [])[0];
   if (t) return t.key + (t.title ? ' · ' + t.title : '');
   const b = (w.repos || [])[0]?.branch;
-  return b || w.status_detail || '';
+  if (b) return b;
+  if ((w.linked_prs || []).length) return w.linked_prs.slice(0, 3).map((p: any) => '#' + p.number).join(' · ');
+  return w.status_detail || '';
 }
-
-function ago(unix: number, now = Date.now()) {
-  if (!unix) return '';
-  const s = Math.floor(now / 1000 - unix);
-  if (s < 60) return 'now';
-  if (s < 3600) return Math.floor(s / 60) + 'm';
-  if (s < 86400) return Math.floor(s / 3600) + 'h';
-  return Math.floor(s / 86400) + 'd';
-}
-
-function took(ms: number) {
-  const s = Math.max(0, Math.floor((ms || 0) / 1000));
-  if (s < 60) return s + 's';
-  if (s < 3600) return `${Math.floor(s / 60)}m ${s % 60}s`;
-  return `${Math.floor(s / 3600)}h ${Math.floor((s % 3600) / 60)}m`;
-}
-const since = (iso?: string, now = Date.now()) => (iso ? now - Date.parse(iso) : 0);
-
-// Ticks once a second while on, so timers move.
-function useNow(on: boolean) {
-  const [now, setNow] = useState(Date.now());
-  useEffect(() => {
-    if (!on) return;
-    const t = setInterval(() => setNow(Date.now()), 1000);
-    return () => clearInterval(t);
-  }, [on]);
-  return now;
+function secondIcon(w: Work) {
+  if (w.node) return '▣';
+  if ((w.tickets || []).length) return '▭';
+  if (!(w.repos || []).length && (w.linked_prs || []).length) return '⇡';
+  return '⑂';
 }
 
 // Claude's model id as a name: "claude-opus-5-5" is "Opus 5.5".
@@ -130,9 +89,67 @@ function modelName(m?: string) {
   const ver = parts.slice(1).filter((p) => /^\d+$/.test(p)).join('.');
   return fam[0].toUpperCase() + fam.slice(1) + (ver ? ' ' + ver : '');
 }
-const MODELS: [string, string][] = [['opus', 'Opus'], ['sonnet', 'Sonnet'], ['haiku', 'Haiku'], ['default', 'Default']];
-const MODES: [string, string][] = [['default', 'Default'], ['accept-edits', 'Accept edits'], ['plan', 'Plan'], ['auto', 'Auto']];
+const ALIASES: [string, string][] = [['fable', 'Fable'], ['opus', 'Opus'], ['sonnet', 'Sonnet'], ['haiku', 'Haiku'], ['default', 'Default']];
+// What the model chip offers: Claude Code's aliases, then the models the
+// user's Claude settings name, then the model the agent is on now, each once.
+function modelChoices(current: string | undefined, settings: { model?: string; available?: string[] } | null): [string, string][] {
+  const out = ALIASES.slice();
+  const add = (id?: string) => {
+    const t = (id || '').trim();
+    if (!t || out.some(([a]) => a === t)) return;
+    out.push([t, modelName(t)]);
+  };
+  add(settings?.model);
+  for (const m of settings?.available || []) add(m);
+  add(current);
+  return out;
+}
+function isCurrentModel(id: string, current?: string) {
+  if (!current) return false;
+  if (id === current) return true;
+  return ALIASES.some(([a]) => a === id) && modelName(current).toLowerCase().startsWith(id);
+}
+const MODES: [string, string, string][] = [['default', 'Default', '✋'], ['accept-edits', 'Accept edits', '»'], ['plan', 'Plan', 'Ⅱ'], ['auto', 'Auto', 'ϟ']];
 const modeLabel = (m?: string) => (MODES.find(([k]) => k === m)?.[1] || (m === 'bypass' ? 'Bypass' : 'Mode'));
+const modeSymbol = (m?: string) => (MODES.find(([k]) => k === m)?.[2] || (m === 'bypass' ? 'ϟ' : '✋'));
+
+// ---- build boxes and tool calls --------------------------------------------
+
+// A command Lasagna sent to a work's build box reads
+// `lasagna box exec --work <id> -- '<command>'`: the command inside it, or
+// undefined for one that ran here.
+const BOX_PREFIX = 'lasagna box exec ';
+function boxInner(command: string): string | undefined {
+  if (!command.startsWith(BOX_PREFIX)) return undefined;
+  const i = command.indexOf(' -- ');
+  if (i < 0) return undefined;
+  return unquote(command.slice(i + 4).trim());
+}
+// Undoes the guard's single quoting: 'a'\''b' is a'b.
+function unquote(s: string) {
+  if (s.length < 2 || s[0] !== "'" || s[s.length - 1] !== "'") return s;
+  const parts = s.slice(1, -1).split("'\\''");
+  if (parts.some((p) => p.includes("'"))) return s;
+  return parts.join("'");
+}
+// The build box a call ran on: the daemon's mark, or a command that still
+// reads `lasagna box exec` (an older daemon).
+function ranOn(c: Call, workBox?: string): string | undefined {
+  if (c.box) return c.box;
+  if (c.tool === 'Bash' && boxInner(c.summary || '') !== undefined) return workBox || 'build box';
+  return undefined;
+}
+// "mcp__brigade__run" reads "brigade run".
+function prettyTool(t: string) {
+  if (!t || !t.startsWith('mcp__')) return t;
+  return t.slice(5).split('__').join(' ').replace(/_/g, ' ');
+}
+// The CLI a helper's harness names.
+function harnessName(n?: string) {
+  if (!n) return undefined;
+  return ({ codex: 'Codex', agy: 'Antigravity', claude: 'Claude Code' } as Record<string, string>)[n] || n;
+}
+const boxTitle = (b: any) => (b ? b.name || b.id : '');
 
 // ---- markdown ------------------------------------------------------------
 
@@ -207,23 +224,6 @@ function markdown(src: string): string {
   return out.join('');
 }
 
-// ---- toast ---------------------------------------------------------------
-
-let showToast = (_m: string, _err?: boolean) => {};
-
-function Toast() {
-  const [t, setT] = useState<{ m: string; err?: boolean } | null>(null);
-  useEffect(() => {
-    let timer: any;
-    showToast = (m, err) => { setT({ m, err }); clearTimeout(timer); timer = setTimeout(() => setT(null), 4500); };
-  }, []);
-  return t ? <div class={'toast' + (t.err ? ' err' : '')} role="status">{t.m}</div> : null;
-}
-
-const fail = (e: any) => { if (!(e instanceof HttpError && e.status === 401)) showToast(e.message || String(e), true); };
-
-function Mark() { return <span class="mark" aria-hidden="true"><i /><i /><i /></span>; }
-
 // ---- sign in -------------------------------------------------------------
 
 function Login({ onDone }: { onDone: () => void }) {
@@ -262,6 +262,10 @@ function useLive(enabled: boolean) {
   const [chats, setChats] = useState<Record<string, Thread>>({});
   const [prompts, setPrompts] = useState<Record<string, any>>({});
   const [activity, setActivity] = useState<Record<string, number>>({});
+  // What each work's build box is doing for it now, from "box" events.
+  const [boxes, setBoxes] = useState<Record<string, any>>({});
+  // Bumped on a "nodes" event: the machines changed.
+  const [nodesTick, setNodesTick] = useState(0);
   useEffect(() => {
     if (!enabled) return;
     let ws: WebSocket | null = null; let stop = false; let delay = 500; let timer: any;
@@ -286,10 +290,23 @@ function useLive(enabled: boolean) {
           return;
         }
         if (ev.type === 'prompt') {
+          touch(ev.id);
           setPrompts((p) => ({ ...p, [ev.id]: ev.prompt && ev.prompt.kind ? ev.prompt : null }));
           return;
         }
+        if (ev.type === 'box') {
+          const a = ev.box_activity;
+          setBoxes((b) => {
+            const next = { ...b };
+            if (a && (a.running > 0 || a.waking)) next[ev.id] = a; else delete next[ev.id];
+            return next;
+          });
+          return;
+        }
+        if (ev.type === 'nodes') { setNodesTick((n) => n + 1); return; }
         if (ev.type === 'status') touch(ev.id);
+        if (ev.type === 'updated' && ev.work) touch(ev.work.id);
+        if (ev.type === 'removed') setBoxes((b) => { const next = { ...b }; delete next[ev.id]; return next; });
         setWorks((cur) => {
           switch (ev.type) {
             case 'snapshot': return ev.works || [];
@@ -337,7 +354,7 @@ function useLive(enabled: boolean) {
   const loadPrompt = useCallback(async (id: string) => {
     try { const p = await api(wpath(id) + '/prompt'); setPrompts((x) => ({ ...x, [id]: p && p.kind ? p : null })); } catch { /* an older daemon */ }
   }, []);
-  return { works, live, chats, prompts, activity, loadChat, loadOlder, loadPrompt };
+  return { works, live, chats, prompts, activity, boxes, nodesTick, loadChat, loadOlder, loadPrompt };
 }
 
 // ---- the sidebar ---------------------------------------------------------
@@ -349,41 +366,66 @@ function Status({ w, age }: { w: Work; age: string }) {
     return <span class="st c-warning">{perm ? '⛉ Approval' : '? Asked'}</span>;
   }
   if (working(w)) return <span class="st"><span class="spin" aria-label="working" /> <span class="faint">{age}</span></span>;
-  if (w.status === 'ended' || w.error) return <span class="st c-danger" title={w.error || 'The agent ended'}>! {w.status === 'ended' ? 'Ended' : 'Error'}</span>;
-  if (w.status === 'queued') return <span class="st faint">▷ Queued</span>;
+  if (w.error || w.status === 'ended') return <span class="st c-danger" title={w.error || 'The agent ended'}>! {w.status === 'ended' ? 'Ended' : 'Error'}</span>;
   if (w.status === 'idle') return <span class="st"><span class="faint">{age}</span> <span class="dot" aria-label="done" /></span>;
-  return <span class="st faint">{w.status}</span>;
+  const s = w.status || '';
+  return <span class="st faint">{s ? s[0].toUpperCase() + s.slice(1).replace(/_/g, ' ') : ''}</span>;
 }
 
 function WorkRow({ w, sel, age, onPick, onMenu }: any) {
-  const first = (w.repos || [])[0];
+  const first = repoNames(w)[0];
   return (
     <button class={'row-w' + (sel ? ' sel' : '') + (w.offline ? ' off' : '')} onClick={onPick} aria-current={sel ? 'true' : undefined}
+      title={w.offline ? `${w.node || 'That machine'} is offline` : undefined}
       onContextMenu={(e: any) => { e.preventDefault(); onMenu(e.clientX, e.clientY); }}>
       <div class="l1">
-        {first ? <Fragment><Badge name={first.name} /><span class="repo">{repoLine(w)}</span></Fragment>
+        {first ? <Fragment><Badge name={first} /><span class="repo">{repoLine(w)}</span></Fragment>
           : <span class="faint">{w.node || 'No repo yet'}</span>}
         <span class="grow" />
-        {w.pinned && <span class="pin" title="Pinned">⚑</span>}
+        {w.pinned && <span class="pin" title="Pinned" aria-label="Pinned"><PinIcon /></span>}
         <Status w={w} age={age} />
       </div>
       <div class="l2">{w.summary || w.id}</div>
-      <div class={'l3' + (w.node ? ' node' : '')}><span>{w.node ? '▣ ' : ''}{secondLine(w)}</span></div>
+      <div class={'l3' + (w.node ? ' node' : '')}><span aria-hidden="true">{secondIcon(w)}</span><span>{secondLine(w)}</span></div>
     </button>
   );
 }
 
-function Sidebar({ works, sel, live, activity, nodes, onPick, onMenu, onNew, onHistory, onLogout }: any) {
+function PinIcon() {
+  return <svg width="10" height="10" viewBox="0 0 16 16" aria-hidden="true" style="transform:rotate(45deg)"><path fill="currentColor" d="M5 1h6l-1 5 3 3v1H9v5l-1 1-1-1v-5H3V9l3-3z" /></svg>;
+}
+
+// The room a machine has, as the Mac app's hint: "room for 3", colour by
+// how close it is to full.
+function roomHint(stats: any): { text: string; color: string; full: boolean } {
+  if (!stats) return { text: '', color: 'var(--faint)', full: false };
+  const r = stats.room;
+  return {
+    text: r <= 0 ? 'no room' : `room for ${r}`,
+    color: r <= 0 ? 'var(--danger)' : r <= 2 ? 'var(--warning)' : 'var(--success)',
+    full: r <= 0,
+  };
+}
+
+// The machines at the sidebar's foot: how many, with a dot coloured by the
+// one with the least room, amber when a machine's login ran out.
+function MachinesButton({ machines, nodes, onOpen }: any) {
+  const count = Math.max(machines.length, nodes.length + 1);
+  const stats = machines.map((m: any) => m.stats).filter(Boolean);
+  const lowest = stats.length ? stats.reduce((a: any, b: any) => (b.room < a.room ? b : a)) : null;
+  const warn = nodes.some((n: any) => n.connected && (n.logins || []).length > 0);
+  return (
+    <button class="btn quiet machines-btn" onClick={onOpen} title={'Machines' + (warn ? ": a machine's login ran out" : '')}>
+      <span class="dot" style={`background:${warn ? 'var(--warning)' : roomHint(lowest).color}`} />
+      {count === 1 ? '1 machine' : `${count} machines`}
+    </button>
+  );
+}
+
+function Sidebar({ works, sel, live, activity, nodes, machines, completed, onPick, onMenu, onNew, onHistory, onMachines, onSettings }: any) {
   const [q, setQ] = useState('');
   const now = useNow(true);
-  const shown = useMemo(() => {
-    const s = q.trim().toLowerCase();
-    const all = order(works);
-    if (!s) return all;
-    return all.filter((w: Work) => [w.summary, ...(w.tickets || []).map((t: any) => t.key), ...allPRs(w).map((p) => '#' + p.number)]
-      .some((x) => (x || '').toLowerCase().includes(s)));
-  }, [works, q]);
-  const on = nodes.filter((n: any) => n.connected).length;
+  const shown = useMemo(() => matchWorks(sidebarOrder(works), q), [works, q]);
   return (
     <nav class="side" aria-label="Works">
       <div class="brand"><Mark /> Lasagna <span class={'conn' + (live ? ' on' : '')} title={live ? 'live' : 'reconnecting'} /></div>
@@ -393,7 +435,8 @@ function Sidebar({ works, sel, live, activity, nodes, onPick, onMenu, onNew, onH
         <button class="icon" onClick={onNew} title="New work" aria-label="New work">✎</button>
       </div>
       <div class="rows">
-        {works.length === 0 && <div class="empty"><b>No works yet</b>Start one with the ✎ button.</div>}
+        {works.length === 0 && (live ? <div class="empty"><b>No works yet</b>Start one with the ✎ button.</div>
+          : <div class="empty"><span class="spin" /></div>)}
         {works.length > 0 && shown.length === 0 && <div class="empty"><b>No matches</b>Nothing matches “{q}”.</div>}
         {shown.map((w: Work) => (
           <WorkRow key={w.id} w={w} sel={w.id === sel} age={ago(activity[w.id] || w.created, now)}
@@ -401,11 +444,10 @@ function Sidebar({ works, sel, live, activity, nodes, onPick, onMenu, onNew, onH
         ))}
       </div>
       <div class="side-foot">
-        <button class="btn quiet" onClick={onHistory}>Completed ›</button>
+        <button class="btn quiet" onClick={onHistory}>Completed{completed !== null && <span class="faint" style="font-weight:400">{completed}</span>} <span class="faint">›</span></button>
         <span class="grow" />
-        {nodes.length > 0 && <span class="small muted" title={nodes.map((n: any) => `${n.name}: ${n.connected ? 'connected' : 'offline'}`).join('\n')}>
-          <span class="dot" style={on === nodes.length ? '' : 'background:var(--faint)'} /> {nodes.length === 1 ? nodes[0].name : `${on}/${nodes.length} machines`}</span>}
-        <button class="btn quiet" onClick={onLogout}>Sign out</button>
+        <MachinesButton machines={machines} nodes={nodes} onOpen={onMachines} />
+        <button class="icon" onClick={onSettings} title="Settings" aria-label="Settings">⚙</button>
       </div>
     </nav>
   );
@@ -453,60 +495,162 @@ function turnChanges(items: Item[]): Record<string, { path: string; added: numbe
   return out;
 }
 
-function CallLine({ c, now }: { c: Call; now: number }) {
+// The box a command ran on: a server icon and its name in a teal pill, so
+// a command that ran on a build box can't be mistaken for one that ran here.
+function OnBoxBadge({ name }: { name?: string }) {
+  return <span class="pill-box" title={'Ran on build box ' + (name || '')}><span aria-hidden="true">▤</span>{name || 'build box'}</span>;
+}
+// A heavy command that ran on this Mac although the work builds on a box.
+function OnThisMacBadge({ reason }: { reason: string }) {
+  return <span class="pill-here" title={'Ran on this Mac, not the build box: ' + reason}><span aria-hidden="true">▭</span>on this Mac</span>;
+}
+function LineCounts({ added, removed }: { added: number; removed: number }) {
+  return <span class="counts"><span class="plus">+{added}</span> <span class="minus">−{removed}</span></span>;
+}
+
+// What the shown work's build box is: its name, and what it does now.
+type BoxCtx = { name?: string; act?: any };
+
+// One tool call on a line: its mark, tool and main input, where it ran,
+// and an edit's line counts.
+function CallLine({ c, now, bx }: { c: Call; now: number; bx: BoxCtx }) {
   const mk = c.running ? '◌' : c.ok ? '✓' : '✕';
+  const box = ranOn(c, bx.name);
+  const inner = c.tool === 'Bash' ? boxInner(c.summary || '') : undefined;
   return (
     <div class="call">
       <span class={'mk ' + (c.running ? 'faint' : c.ok ? 'c-success' : 'c-danger')}>{mk}</span>
-      <span class="tool">{c.tool}</span>
-      <span class="sum">{c.summary}</span>
+      <span class="tool">{prettyTool(c.tool)}</span>
+      <span class="sum" title={inner ?? c.summary}>{inner ?? c.summary}</span>
+      {box ? <OnBoxBadge name={box} /> : c.local ? <OnThisMacBadge reason={c.local} /> : null}
+      {(c.added || 0) + (c.removed || 0) > 0 && <LineCounts added={c.added || 0} removed={c.removed || 0} />}
       {c.running && c.at && <span class="faint">{took(since(c.at, now))}</span>}
     </div>
   );
 }
 
-function AgentGroup({ a, now }: { a: any; now: number }) {
-  const [open, setOpen] = useState(!!a.running);
+// A call still running: "Running Bash: gh pr checks · 6m 32s". On a build
+// box it says so first ("Running on <box> · Bash: ./gradlew test"), or
+// "Waking <box>…" while the box starts for it.
+function RunningCallRow({ c, now, bx }: { c: Call; now: number; bx: BoxCtx }) {
+  const box = ranOn(c, bx.name);
+  const command = (c.tool === 'Bash' ? boxInner(c.summary || '') : undefined) ?? c.summary;
+  let body;
+  if (c.helper) {
+    const cli = harnessName(c.helper.harness);
+    body = <Fragment><span class="lead">Asking {c.helper.name}</span>{cli && <span class="muted">in {cli}</span>}</Fragment>;
+  } else if (box && bx.act?.waking) {
+    body = <Fragment><span class="lead c-box" style="font-weight:500">▤ Waking {box}…</span><span class="sum">{command}</span></Fragment>;
+  } else if (box) {
+    body = <Fragment><span class="lead">Running on</span><OnBoxBadge name={box} /><span class="faint">·</span>
+      <span class="lead">{prettyTool(c.tool)}:</span><span class="sum">{command}</span></Fragment>;
+  } else {
+    body = <Fragment><span class="lead">Running {prettyTool(c.tool)}{c.summary ? ':' : ''}</span><span class="sum">{c.summary}</span>
+      {c.local && <OnThisMacBadge reason={c.local} />}</Fragment>;
+  }
+  return (
+    <span class="running">
+      <span class="spin" />{body}
+      {c.at && <Fragment><span class="faint">·</span><span class="muted" style="flex:none">{took(since(c.at, now))}</span></Fragment>}
+    </span>
+  );
+}
+
+const agentRunning = (c: Call) => (c.agent?.running ?? !!c.running);
+
+// A subagent's run under the call that started it: its type and task, how
+// long it ran, and its own calls on a hairline. A running one is open.
+function SubagentGroup({ c, now, bx, startOpen }: { c: Call; now: number; bx: BoxCtx; startOpen?: boolean }) {
+  const a = c.agent;
+  const running = agentRunning(c);
+  const [open, setOpen] = useState(startOpen ?? running);
+  const n = (a.calls || []).length + (a.more || 0);
   return (
     <div class="agent">
-      <button class="ah" style="border:0;background:none;padding:0;cursor:pointer;color:inherit;width:100%;text-align:left" onClick={() => setOpen(!open)}>
-        {a.running ? <span class="spin" /> : <span class="c-success">✓</span>}
-        <b>{a.type || 'agent'}</b><span class="muted grow" style="white-space:nowrap;overflow:hidden;text-overflow:ellipsis">{a.description}</span>
-        <span class="faint">{a.took_ms ? took(a.took_ms) : ''} · {(a.calls || []).length + (a.more || 0)} calls</span>
-        <span class={'chev' + (open || a.running ? ' open' : '')}>›</span>
+      <button class="ah" onClick={() => setOpen(!open)} aria-expanded={open}>
+        {running ? <span class="spin" /> : <span class="c-node" aria-hidden="true">⚇</span>}
+        <b>{a.type || prettyTool(c.tool)}</b>
+        <span class="muted grow ell">{a.description || c.summary}</span>
+        <span class="faint nowrap">· {running ? (c.at ? took(since(c.at, now)) : '') : took(a.took_ms)} {n} {n === 1 ? 'call' : 'calls'}</span>
+        <span class={'chev' + (open ? ' open' : '')}>›</span>
       </button>
-      {(open || a.running) && <div class="calls">
-        {a.more > 0 && <div class="faint small">{a.more} earlier calls</div>}
-        {(a.calls || []).map((c: Call, i: number) => <CallLine key={i} c={c} now={now} />)}
+      {open && <div class="calls sub">
+        {a.more > 0 && <div class="faint small">{a.more} earlier {a.more === 1 ? 'call' : 'calls'}</div>}
+        {(a.calls || []).map((s: Call, i: number) => <CallLine key={i} c={s} now={now} bx={bx} />)}
+        {(a.calls || []).length === 0 && <div class="faint small">{running ? 'Starting…' : 'No tool calls'}</div>}
       </div>}
     </div>
   );
 }
 
-function ToolGroup({ it, now }: { it: Item; now: number }) {
-  const [open, setOpen] = useState(false);
-  const calls: Call[] = it.calls || [];
-  const runningCall = calls.find((c) => c.running);
+// A brigade run: the helper, the CLI it ran in, its task and time, and
+// once it ended, its reply.
+function HelperRunGroup({ c, now }: { c: Call; now: number }) {
+  const hp = c.helper;
+  const [open, setOpen] = useState(!!hp.running || !!hp.reply);
+  const cli = harnessName(hp.harness);
   return (
-    <div class="tools">
-      {runningCall ? (
-        <div class="running">
-          <span class="spin" /> <span>Running {runningCall.tool}:</span>
-          <span class="sum grow">{runningCall.summary}</span>
-          {runningCall.at && <span class="faint">{took(since(runningCall.at, now))}</span>}
-          <button class="icon" style="width:22px;height:22px" onClick={() => setOpen(!open)} aria-label="Show steps"><span class={'chev' + (open ? ' open' : '')}>›</span></button>
-        </div>
-      ) : (
-        <button onClick={() => setOpen(!open)}>Worked for {took(it.took_ms)} <span class={'chev' + (open ? ' open' : '')}>›</span></button>
-      )}
-      {calls.filter((c) => c.agent).map((c, i) => (open || c.running) && <AgentGroup key={'a' + i} a={{ ...c.agent, running: c.agent.running || c.running }} now={now} />)}
-      {open && <div class="calls">{calls.filter((c) => !c.agent).map((c, i) => <CallLine key={i} c={c} now={now} />)}
-        {it.truncated && <div class="faint small">Cut short here; the terminal has the rest.</div>}</div>}
+    <div class="agent helper">
+      <button class="ah" onClick={() => setOpen(!open)} aria-expanded={open}>
+        {hp.running ? <span class="spin" /> : <span class={hp.status === 'done' ? 'c-primary' : 'c-warning'} aria-hidden="true">{hp.status === 'done' ? '✦' : '⚠'}</span>}
+        <b>{hp.name}</b>
+        {cli && <span class="pill-cli">{cli}</span>}
+        <span class="muted grow ell">{hp.task || c.summary}</span>
+        <span class="faint nowrap">· {hp.running ? (c.at ? took(since(c.at, now)) : '') : hp.status && hp.status !== 'done' ? hp.status : took(hp.took_ms)}</span>
+        <span class={'chev' + (open ? ' open' : '')}>›</span>
+      </button>
+      {open && <div class="calls sub helper-reply">
+        {hp.reply ? <div style="white-space:pre-wrap;font-size:13px;color:var(--text2)">{hp.reply}</div>
+          : <div class="faint small">{hp.running ? `Working on it in ${cli || 'its CLI'}…` : 'No reply'}</div>}
+      </div>}
     </div>
   );
 }
 
-function ChangesCard({ files, onDiff }: { files: any[]; onDiff: () => void }) {
+// A group of tool calls: "Worked for 2m 14s ›" that opens to a line per
+// call. While a call runs, the line names it with a ticking timer, and
+// running subagents and helper runs show their own work even when closed.
+function ToolGroup({ it, now, bx }: { it: Item; now: number; bx: BoxCtx }) {
+  const [open, setOpen] = useState(false);
+  const calls: Call[] = it.calls || [];
+  const live = [...calls].reverse().find((c) => c.running);
+  const liveAgents = calls.filter((c) => c.agent && agentRunning(c));
+  const helpers = calls.filter((c) => c.helper);
+  const boxes = calls.map((c) => ranOn(c, bx.name)).filter(Boolean) as string[];
+  return (
+    <div class="tools">
+      <button class="th" onClick={() => setOpen(!open)} aria-expanded={open}>
+        {live ? (
+          <Fragment><RunningCallRow c={live} now={now} bx={bx} />{calls.length > 1 && <span class="faint nowrap">· {calls.length} steps</span>}</Fragment>
+        ) : (
+          <Fragment>Worked for {took(it.took_ms)}
+            {boxes.length > 0 && <Fragment><span class="faint">·</span><span class="c-box">▤ {boxes.length} on {boxes[0]}</span></Fragment>}</Fragment>
+        )}
+        <span class={'chev' + (open ? ' open' : '')}>›</span>
+      </button>
+      {open ? (
+        <div class="calls">
+          {calls.map((c, i) => c.agent ? <SubagentGroup key={i} c={c} now={now} bx={bx} />
+            : c.helper ? <HelperRunGroup key={i} c={c} now={now} /> : <CallLine key={i} c={c} now={now} bx={bx} />)}
+          {it.truncated && <div class="faint small">Cut short here; the terminal has the rest.</div>}
+        </div>
+      ) : (liveAgents.length > 0 || helpers.length > 0) && (
+        <div class="calls">
+          {liveAgents.map((c, i) => <SubagentGroup key={'a' + i} c={c} now={now} bx={bx} startOpen />)}
+          {helpers.map((c, i) => <HelperRunGroup key={'h' + i} c={c} now={now} />)}
+        </div>
+      )}
+    </div>
+  );
+}
+
+// A path as the work sees it: inside its folder, relative to it.
+function shortPath(p: string, folder?: string) {
+  const f = (folder || '').replace(/\/$/, '');
+  return f && p.startsWith(f + '/') ? p.slice(f.length + 1) : p;
+}
+
+function ChangesCard({ files, folder, onDiff, ro }: { files: any[]; folder?: string; onDiff: () => void; ro?: boolean }) {
   const [open, setOpen] = useState(false);
   const a = files.reduce((s, f) => s + f.added, 0), r = files.reduce((s, f) => s + f.removed, 0);
   return (
@@ -515,27 +659,32 @@ function ChangesCard({ files, onDiff }: { files: any[]; onDiff: () => void }) {
         <span aria-hidden="true">▤</span>
         <b>{files.length} changed file{files.length === 1 ? '' : 's'}</b>
         <span class="plus">+{a}</span><span class="minus">−{r}</span>
-        <button class="icon" style="width:22px;height:22px" onClick={() => setOpen(!open)} aria-label="Show files"><span class={'chev' + (open ? ' open' : '')}>›</span></button>
+        <button class="icon" style="width:22px;height:22px" onClick={() => setOpen(!open)} aria-label="Show files" aria-expanded={open}><span class={'chev' + (open ? ' open' : '')}>›</span></button>
         <span class="grow" />
-        <button class="btn quiet" onClick={onDiff}>Open diff</button>
+        <button class="btn quiet" onClick={onDiff} disabled={ro}>Open diff</button>
       </div>
-      {open && <div class="files">{files.map((f) => <div key={f.path}><span class="mono grow">{f.path}</span><span class="plus">+{f.added}</span><span class="minus">−{f.removed}</span></div>)}</div>}
+      {open && <div class="files">{files.map((f) => {
+        const p = shortPath(f.path, folder); const k = p.lastIndexOf('/');
+        return <div key={f.path} title={p}><span style="font-weight:500;color:var(--text2);flex:none">{p.slice(k + 1)}</span>
+          <span class="faint grow ell" style="direction:rtl;text-align:left">{k > 0 ? p.slice(0, k) : ''}</span><LineCounts added={f.added} removed={f.removed} /></div>;
+      })}</div>}
     </div>
   );
 }
 
-function ChatItem({ it, now }: { it: Item; now: number }) {
+function ChatItem({ it, now, bx }: { it: Item; now: number; bx: BoxCtx }) {
   switch (it.kind) {
     case 'user':
       return (
         <div class="bubble-row"><div>
           {it.images > 0 && <div class="imgs">{Array.from({ length: it.images }).map((_, i) => <span key={i}>▧</span>)}</div>}
           {it.text && <div class="bubble">{it.text}</div>}
+          {it.truncated && <div class="faint small" style="text-align:right">Cut short here; the terminal has the rest.</div>}
         </div></div>
       );
     case 'assistant':
       return <div class="md" dangerouslySetInnerHTML={{ __html: markdown(it.markdown || '') + (it.truncated ? '<p class="faint small">Cut short here; the terminal has the rest.</p>' : '') }} />;
-    case 'tools': return <ToolGroup it={it} now={now} />;
+    case 'tools': return <ToolGroup it={it} now={now} bx={bx} />;
     case 'question':
       return (
         <div class="surface question-i">
@@ -551,12 +700,13 @@ function ChatItem({ it, now }: { it: Item; now: number }) {
   return null;
 }
 
-function ChatView({ w, thread, onOlder, onDiff, onTerminal }: any) {
+function ChatView({ w, thread, boxAct, since: lastActive, onOlder, onDiff, onTerminal }: any) {
   const box = useRef<HTMLDivElement>(null);
   const bottom = useRef(true);
   const [unseen, setUnseen] = useState(false);
   const isWorking = working(w);
-  const runningCall = (thread?.items || []).some((it: Item) => (it.calls || []).some((c: Call) => c.running || c.agent?.running));
+  const runningCall = (thread?.items || []).some((it: Item) => (it.calls || []).some((c: Call) => c.running || c.agent?.running || c.helper?.running));
+  const bx: BoxCtx = { name: w.build_box ? boxTitle(w.build_box) : undefined, act: w.build_box ? boxAct : undefined };
   const now = useNow(isWorking || runningCall);
   const changes = useMemo(() => turnChanges(thread?.items || []), [thread?.items]);
   const items: Item[] = thread?.items || [];
@@ -588,14 +738,25 @@ function ChatView({ w, thread, onOlder, onDiff, onTerminal }: any) {
           <div class="empty" style="padding-top:120px"><b>Nothing said yet</b>The agent's conversation shows here as it goes.</div>
         ) : items.map((it) => (
           <Fragment key={it.id}>
-            <ChatItem it={it} now={now} />
-            {changes[it.id] && <ChangesCard files={changes[it.id]} onDiff={onDiff} />}
+            <ChatItem it={it} now={now} bx={bx} />
+            {changes[it.id] && <ChangesCard files={changes[it.id]} folder={w.folder} onDiff={onDiff} ro={!!w.offline} />}
           </Fragment>
         ))}
-        {isWorking && thread?.loaded && <div class="working"><span class="spin" /> Working{lastUser?.at ? ' · ' + took(since(lastUser.at, now)) : ''}</div>}
+        {isWorking && thread?.loaded && !w.offline && <WorkingLine at={lastUser?.at ? Date.parse(lastUser.at) : lastActive ? lastActive * 1000 : 0} now={now} act={bx.act} />}
       </div>
       {unseen && <button class="btn" style="position:sticky;bottom:10px;left:50%;transform:translateX(-50%);box-shadow:var(--shadow)"
         onClick={() => { const el = box.current; if (el) el.scrollTop = el.scrollHeight; setUnseen(false); }}>↓ New messages</button>}
+    </div>
+  );
+}
+
+// The line at the foot of the chat while the agent works: "Working · 9m
+// 28s", and what the work's build box is doing for it.
+function WorkingLine({ at, now, act }: { at: number; now: number; act?: any }) {
+  return (
+    <div class="working" role="status"><span class="spin" /> Working
+      {at > 0 && <Fragment><span class="faint">·</span>{took(now - at)}</Fragment>}
+      {act && (act.running > 0 || act.waking) && <Fragment><span class="faint">·</span><span class="c-box">▤ {act.waking ? 'waking ' + act.box : 'building on ' + act.box}</span></Fragment>}
     </div>
   );
 }
@@ -691,8 +852,24 @@ function ApprovalCard({ a, ro }: { a: any; ro: boolean }) {
 
 // ---- the composer --------------------------------------------------------
 
-const BUILTINS: any[] = ['clear', 'compact', 'cost', 'review', 'init', 'memory', 'model', 'mcp', 'permissions', 'resume', 'config', 'status', 'help', 'agents', 'hooks', 'login', 'doctor']
-  .map((n) => ({ name: n, description: '', source: 'built-in', interactive: ['memory', 'model', 'mcp', 'permissions', 'resume', 'config', 'status', 'help', 'agents', 'hooks', 'login', 'doctor'].includes(n) }));
+// Claude Code's own commands, for a daemon too old to list them (the
+// daemon's list, internal/commands/builtins.go, is the one kept current).
+const BUILTINS: any[] = ([
+  ['add-dir', 'Add a working directory', false], ['agents', 'Manage subagents', true],
+  ['clear', 'Clear the conversation and start fresh', false], ['compact', 'Summarise the conversation to free up context', false],
+  ['config', 'Open settings', true], ['context', "Show what's using the context window", true],
+  ['cost', "Show this session's cost and duration", true], ['doctor', "Check Claude Code's installation", true],
+  ['export', 'Export the conversation', true], ['help', 'Show help and commands', true],
+  ['hooks', 'Manage hooks', true], ['ide', 'Connect to an IDE', true],
+  ['init', 'Write a CLAUDE.md for this project', false], ['login', 'Sign in to your Anthropic account', true],
+  ['mcp', 'Manage MCP servers', true], ['memory', "Edit Claude's memory files", true],
+  ['model', 'Choose the model', true], ['permissions', 'View and edit permission rules', true],
+  ['plugin', 'Manage plugins', true], ['pr-comments', "Get a pull request's comments", false],
+  ['resume', 'Resume an earlier conversation', true], ['review', 'Review a pull request', false],
+  ['rewind', 'Rewind the conversation or code', true], ['security-review', "Review the branch's changes for security issues", false],
+  ['status', 'Show version, model and account', true], ['theme', 'Change the colour theme', true],
+  ['todos', 'Show the to-do list', true], ['usage', 'Show plan usage and limits', true],
+] as [string, string, boolean][]).map(([name, description, interactive]) => ({ name, description, source: 'built-in', interactive }));
 
 function slashMatches(q: string, cmds: any[]) {
   const s = q.toLowerCase();
@@ -709,27 +886,52 @@ function slashMatches(q: string, cmds: any[]) {
     .sort((a, b) => a[1] - b[1] || a[0].name.length - b[0].name.length || a[0].name.localeCompare(b[0].name)).map(([c]) => c);
 }
 
-function Composer({ w, blocked, onTerminal }: any) {
+// A chip under the composer that opens a menu (the model or the mode).
+function ChipMenu({ label, title, disabled, open, onToggle, children }: any) {
+  return (
+    <span style="position:relative">
+      <button class="chip" disabled={disabled} onClick={onToggle} aria-haspopup="menu" aria-expanded={open} title={title}>{label} <span class="faint" style="font-size:9px">▾</span></button>
+      {open && <div class="pop" role="menu" style="bottom:calc(100% + 6px);left:0;min-width:180px">{children}</div>}
+    </span>
+  );
+}
+
+// Where the user writes to the agent. Enter sends (on a phone, the send
+// button does), Shift-Enter makes a new line. A pasted or dropped image is
+// uploaded to the work and its path put in the message. Esc interrupts the
+// agent, after asking the first time.
+function Composer({ w, blocked, models, onTerminal }: any) {
   const [text, setText] = useState('');
   const [focus, setFocus] = useState(false);
   const [busy, setBusy] = useState(false);
+  const [uploading, setUploading] = useState(false);
   const [cmds, setCmds] = useState<any[]>(BUILTINS);
   const [pick, setPick] = useState(0);
   const [st, setSt] = useState<{ model?: string; mode?: string }>({});
   const [pop, setPop] = useState<'' | 'model' | 'mode'>('');
   const [switching, setSwitching] = useState(false);
+  const [other, setOther] = useState<string | null>(null);
+  const [askInterrupt, setAskInterrupt] = useState(false);
   const ta = useRef<HTMLTextAreaElement>(null);
   const disabled = blocked || !!w.offline || w.status === 'ended' || w.status === 'queued';
-  const placeholder = blocked ? 'Waiting for your answer above' : w.offline ? `${w.node} is offline`
+  const placeholder = blocked ? 'Waiting for your answer above' : w.offline ? `${w.node || 'That machine'} is offline`
     : w.status === 'ended' ? 'The agent ended. Resume it from the ⋯ menu.' : w.status === 'queued' ? 'Queued: start it first'
       : 'Ask anything. Paste or drop a screenshot to attach it.';
 
   const loadState = () => api(wpath(w.id) + '/mode').then((s: any) => setSt(s || {})).catch(() => {});
-  useEffect(() => { api(wpath(w.id) + '/commands').then((c: any) => setCmds(Array.isArray(c) && c.length ? c : BUILTINS)).catch(() => setCmds(BUILTINS)); }, [w.id]);
-  useEffect(() => { if (!w.offline) loadState(); }, [w.id, w.status]);
+  useEffect(() => { setSt({}); api(wpath(w.id) + '/commands').then((c: any) => setCmds(Array.isArray(c) && c.length ? c : BUILTINS)).catch(() => setCmds(BUILTINS)); }, [w.id]);
+  useEffect(() => { if (!w.offline && !switching) loadState(); }, [w.id, w.status]);
+  useEffect(() => {
+    if (!pop) return;
+    const off = () => setPop('');
+    setTimeout(() => window.addEventListener('click', off), 0);
+    return () => window.removeEventListener('click', off);
+  }, [pop]);
 
-  const q = /^\/([^\s]*)$/.exec(text)?.[1];
-  const matches = q !== undefined ? slashMatches(q, cmds).slice(0, 40) : [];
+  const q = disabled ? undefined : /^\/([^\s]*)$/.exec(text)?.[1];
+  const found = q !== undefined ? slashMatches(q, cmds).slice(0, 40) : [];
+  // Typed in full already: nothing left to complete.
+  const matches = found.length === 1 && found[0].name === q ? [] : found;
   useEffect(() => setPick(0), [q]);
 
   const grow = () => { const el = ta.current; if (el) { el.style.height = 'auto'; el.style.height = Math.min(180, el.scrollHeight) + 'px'; } };
@@ -740,15 +942,18 @@ function Composer({ w, blocked, onTerminal }: any) {
     try {
       await api(wpath(w.id) + '/send', { method: 'POST', body: { text: t, enter: true } });
       setText(''); setTimeout(grow);
+      // A command that opens its own screen (/model, /mcp, ...) shows up in
+      // the terminal, so go there.
       const name = /^\/([^\s]+)/.exec(t)?.[1];
       if (name && cmds.find((c) => c.name === name)?.interactive) onTerminal();
     } catch (e) { fail(e); }
     setBusy(false);
   };
+  const interrupt = () => api(wpath(w.id) + '/keys', { method: 'POST', body: { keys: ['Escape'] } }).catch(fail);
   const upload = async (files: File[]) => {
     const imgs = files.filter((f) => f.type.startsWith('image/') || f.type === 'application/pdf');
     if (!imgs.length || disabled) return;
-    setBusy(true);
+    setUploading(true);
     for (const [i, f] of imgs.entries()) {
       const name = f.name && f.name !== 'image.png' ? f.name : `pasted-${i + 1}.${f.type.split('/')[1] || 'png'}`;
       try {
@@ -757,8 +962,9 @@ function Composer({ w, blocked, onTerminal }: any) {
         setText((t) => t + (t && !/\s$/.test(t) ? ' ' : '') + path + ' ');
       } catch (e) { fail(e); }
     }
-    setBusy(false);
+    setUploading(false);
   };
+  // Switches the agent's model as `/model <id>` does.
   const setModel = async (alias: string) => {
     setPop('');
     try { await api(wpath(w.id) + '/send', { method: 'POST', body: { text: '/model ' + alias, enter: true } }); setTimeout(loadState, 1500); } catch (e) { fail(e); }
@@ -775,7 +981,7 @@ function Composer({ w, blocked, onTerminal }: any) {
       if (!start) throw new Error("Claude's mode can't be read while a dialog is up. Answer it first.");
       let now = start; let presses = 0;
       while (now !== target) {
-        if (presses === 6 || (presses > 0 && now === start)) throw new Error(`Claude didn't offer ${modeLabel(target).toLowerCase()} mode.`);
+        if (presses === 6 || (presses > 0 && now === start)) throw new Error(`Claude didn't offer ${modeLabel(target).toLowerCase()} mode. Its settings decide which modes Shift+Tab steps through.`);
         await api(wpath(w.id) + '/keys', { method: 'POST', body: { keys: ['BTab'] } });
         presses++;
         const from = now;
@@ -789,6 +995,7 @@ function Composer({ w, blocked, onTerminal }: any) {
   const statusLine = w.offline ? 'Offline' : working(w) ? 'Claude is working' : w.status === 'needs_input' ? 'Claude is waiting on you'
     : w.status === 'ended' ? 'Agent ended' : w.status === 'queued' ? 'Queued' : 'Claude is ready';
   const statusColor = w.offline || w.status === 'ended' ? 'var(--faint)' : working(w) ? 'var(--primary)' : w.status === 'needs_input' ? 'var(--warning)' : 'var(--success)';
+  const modeKnown = !!st.mode;
 
   return (
     <div class={'surface composer' + (focus ? ' focus' : '')} style={disabled ? 'opacity:.7' : ''}
@@ -798,7 +1005,7 @@ function Composer({ w, blocked, onTerminal }: any) {
           {matches.map((c, i) => (
             <button key={c.name} class={i === pick ? 'on' : ''} role="option" aria-selected={i === pick} onMouseDown={(e: any) => { e.preventDefault(); choose(c); }}>
               <span class="name">/{c.name}</span><span class="desc">{c.description}</span>
-              {c.interactive && <span class="term">▣ terminal</span>}<span class="src">{c.source}</span>
+              {c.interactive && <span class="term" title="Opens its own screen: the terminal shows after sending it">▣ terminal</span>}<span class="src">{c.source}</span>
             </button>
           ))}
         </div>
@@ -812,28 +1019,63 @@ function Composer({ w, blocked, onTerminal }: any) {
           if (matches.length) {
             if (e.key === 'ArrowDown') { e.preventDefault(); setPick((pick + 1) % matches.length); return; }
             if (e.key === 'ArrowUp') { e.preventDefault(); setPick((pick - 1 + matches.length) % matches.length); return; }
-            if (e.key === 'Tab' || (e.key === 'Enter' && !e.shiftKey && text.trim() !== '/' + matches[pick].name)) { e.preventDefault(); choose(matches[pick]); return; }
+            if (e.key === 'Tab' || (e.key === 'Enter' && !e.shiftKey)) { e.preventDefault(); choose(matches[pick]); return; }
             if (e.key === 'Escape') { e.preventDefault(); setText(text + ' '); return; }
+          }
+          if (e.key === 'Escape' && !w.offline) {
+            e.preventDefault();
+            if (ls.get('interruptConfirmed') === '1') interrupt(); else setAskInterrupt(true);
+            return;
           }
           if (e.key === 'Enter' && !e.shiftKey && !e.altKey && !isPhone()) { e.preventDefault(); send(); }
         }} />
       <div class="bar">
         <label class="icon" title="Attach an image (or paste or drop one)" style={disabled ? 'opacity:.5' : ''}>⌁
           <input type="file" accept="image/*,application/pdf" multiple class="sr" disabled={disabled} onChange={(e: any) => { upload([...e.target.files]); e.target.value = ''; }} /></label>
-        <span style="position:relative">
-          <button class="chip" disabled={!!w.offline} onClick={() => setPop(pop === 'model' ? '' : 'model')} aria-haspopup="menu">◇ {modelName(st.model)} ▾</button>
-          {pop === 'model' && <div class="pop" style="bottom:calc(100% + 6px);left:0;min-width:160px">{MODELS.map(([a, l]) => <button key={a} onClick={() => setModel(a)}>{l}</button>)}</div>}
-        </span>
-        <span style="position:relative">
-          <button class="chip" disabled={!!w.offline || switching} onClick={() => setPop(pop === 'mode' ? '' : 'mode')} aria-haspopup="menu">
-            {switching ? <span class="spin" /> : '»'} {modeLabel(st.mode)} ▾</button>
-          {pop === 'mode' && <div class="pop" style="bottom:calc(100% + 6px);left:0;min-width:170px">{MODES.map(([m, l]) => <button key={m} class={st.mode === m ? 'on' : ''} onClick={() => setMode(m)}>{l}</button>)}</div>}
-        </span>
-        {busy && <span class="spin" />}
+        <ChipMenu label={<Fragment><span aria-hidden="true">◇</span> {modelName(st.model)}</Fragment>} disabled={disabled} open={pop === 'model'}
+          title={st.model ? `Model: ${st.model}. Choosing one sends /model.` : 'The model shows once the agent has answered.'}
+          onToggle={() => setPop(pop === 'model' ? '' : 'model')}>
+          {modelChoices(st.model, models).map(([id, label]) => (
+            <button key={id} role="menuitemradio" aria-checked={isCurrentModel(id, st.model)} onClick={() => setModel(id)}>
+              <span class="check">{isCurrentModel(id, st.model) ? '✓' : ''}</span>{label}</button>
+          ))}
+          <hr />
+          <button role="menuitem" onClick={() => { setPop(''); setOther(''); }}><span class="check" />Other…</button>
+        </ChipMenu>
+        <ChipMenu label={<Fragment><span aria-hidden="true">{switching ? '…' : modeSymbol(st.mode)}</span> {switching ? 'Switching…' : modeKnown ? modeLabel(st.mode) : 'Mode'}</Fragment>}
+          disabled={disabled || !modeKnown || switching} open={pop === 'mode'}
+          title={modeKnown ? 'Permission mode. Choosing one presses Shift+Tab until Claude shows it.' : "Claude's mode shows when its input box is on screen."}
+          onToggle={() => setPop(pop === 'mode' ? '' : 'mode')}>
+          {MODES.map(([m, l]) => (
+            <button key={m} role="menuitemradio" aria-checked={st.mode === m} onClick={() => setMode(m)}><span class="check">{st.mode === m ? '✓' : ''}</span>{l}</button>
+          ))}
+        </ChipMenu>
+        {(busy || uploading) && <span class="spin" />}
+        {uploading && <span class="small muted attaching">Attaching…</span>}
         <span class="grow" />
-        <span class="agent-st"><span class="dot" style={`background:${statusColor}`} />{statusLine}</span>
-        <button class="send" onClick={send} disabled={disabled || busy || !text.trim()} aria-label="Send">↑</button>
+        <span class="agent-st"><span class="dot" style={`background:${statusColor}`} /><span class="agent-st-t">{statusLine}</span></span>
+        <button class="send" onClick={send} disabled={disabled || busy || !text.trim()} aria-label="Send" title="Send (Return)">↑</button>
       </div>
+      {other !== null && (
+        <Sheet title="Use another model" onClose={() => setOther(null)}>
+          <form style="display:flex;flex-direction:column;gap:14px" onSubmit={(e: any) => { e.preventDefault(); const id = (other || '').trim(); setOther(null); if (id) setModel(id); }}>
+            <h2>Use another model</h2>
+            <input class="field" value={other} autoFocus placeholder="Model ID, e.g. claude-opus-5-5" aria-label="Model ID" onInput={(e: any) => setOther(e.target.value)} />
+            <p class="small muted" style="margin:0">Lasagna sends /model with it. Claude Code says if your account can't use it.</p>
+            <div class="acts"><button type="button" class="btn" onClick={() => setOther(null)}>Cancel</button><button class="btn primary" type="submit" disabled={!(other || '').trim()}>Use</button></div>
+          </form>
+        </Sheet>
+      )}
+      {askInterrupt && (
+        <Sheet title="Interrupt the agent?" onClose={() => setAskInterrupt(false)}>
+          <h2>Interrupt the agent?</h2>
+          <p class="muted" style="margin:0">Esc stops what the agent is doing, as Esc does in the terminal.</p>
+          <div class="acts">
+            <button class="btn" onClick={() => setAskInterrupt(false)}>Cancel</button>
+            <button class="btn primary" autoFocus onClick={() => { ls.set('interruptConfirmed', '1'); setAskInterrupt(false); interrupt(); }}>Interrupt</button>
+          </div>
+        </Sheet>
+      )}
     </div>
   );
 }
@@ -962,21 +1204,91 @@ function InputBar({ w }: { w: Work }) {
 
 // ---- the header ----------------------------------------------------------
 
-function Header({ w, term, setTerm, details, setDetails, onBack, onMenu, onShip, onMore }: any) {
+// The cloud build boxes a work can build on.
+const buildBoxes = (machines: any[]) => machines.filter((m) => m.cloud);
+const boxOf = (w: Work, machines: any[]) => (w.build_box ? buildBoxes(machines).find((m) => m.cloud.id === w.build_box.id) : undefined);
+
+// Moves a work's heavy commands to a build box, or back to this Mac.
+function setBuildBox(w: Work, m: any) {
+  const box = m ? { provider: m.cloud.provider, id: m.cloud.id, name: m.name } : { provider: '', id: '' };
+  return api(wpath(w.id), { method: 'PATCH', body: { build_box: box } }).catch(fail);
+}
+
+// Beside the Builds chip while the work's box runs its commands: a pulsing
+// dot and "building" (or "waking" while it starts).
+function BoxActivityPill({ a }: { a: any }) {
+  return (
+    <span class="pill-act" title={a.waking ? `Waking ${a.box} for a command` : `Running on ${a.box}`}>
+      <span class="pulse" />{a.waking ? 'waking' : a.running > 1 ? `building · ${a.running}` : 'building'}
+    </span>
+  );
+}
+
+// The header's "Builds" chip: where the work's heavy commands run,
+// switchable any time, with the ports forwarded from its box.
+function BuildsChip({ w, machines, act, host }: any) {
+  const [open, setOpen] = useState(false);
+  useEffect(() => {
+    if (!open) return;
+    const off = () => setOpen(false);
+    setTimeout(() => window.addEventListener('click', off), 0);
+    return () => window.removeEventListener('click', off);
+  }, [open]);
+  const boxes = buildBoxes(machines);
+  const current = boxOf(w, machines);
+  const ports: any[] = current?.cloud?.sync?.ports || [];
+  const on = !!w.build_box;
+  return (
+    <span class="builds" style="position:relative">
+      <button class={'pill-builds' + (on ? ' on' : '')} onClick={() => setOpen(!open)} aria-haspopup="menu" aria-expanded={open} title="Where this work's builds and tests run">
+        <span aria-hidden="true">{on ? '▤' : '▭'}</span><span class="builds-label">Builds: {on ? boxTitle(w.build_box) : host}</span>
+        {ports.length > 0 && <span class="muted builds-label">· {ports.length} port{ports.length === 1 ? '' : 's'}</span>}
+      </button>
+      {on && act && (act.running > 0 || act.waking) && <BoxActivityPill a={act} />}
+      {open && (
+        <div class="pop" role="menu" style="top:calc(100% + 6px);right:0;min-width:220px">
+          <div class="pop-h">Builds run on</div>
+          <button role="menuitemradio" aria-checked={!on} onClick={() => { setOpen(false); if (on) setBuildBox(w, null); }}><span class="check">{!on ? '✓' : ''}</span>▭ {host}</button>
+          {boxes.map((m) => (
+            <button key={m.cloud.id} role="menuitemradio" aria-checked={w.build_box?.id === m.cloud.id}
+              onClick={() => { setOpen(false); if (w.build_box?.id !== m.cloud.id) setBuildBox(w, m); }}>
+              <span class="check">{w.build_box?.id === m.cloud.id ? '✓' : ''}</span>▤ {m.name}</button>
+          ))}
+          {ports.length > 0 && <Fragment>
+            <hr /><div class="pop-h">Forwarded from {current?.name || 'the box'}</div>
+            {ports.map((p) => (
+              <a key={p.remote} role="menuitem" class="pop-a" href={`http://localhost:${p.local}`} target="_blank" rel="noopener"
+                title={`Port ${p.remote} on the box, forwarded to the daemon's Mac`}>localhost:{p.local}{p.local === p.remote ? '' : `  (box :${p.remote})`}</a>
+            ))}
+          </Fragment>}
+        </div>
+      )}
+    </span>
+  );
+}
+
+// "Commit & PR" is for a work with a worktree here; a joined machine's
+// works open theirs from there.
+const canShip = (w: Work) => !w.node && !w.offline && (w.repos || []).some((r: any) => r.worktree);
+
+function Header({ w, machines, boxAct, host, shipping, term, setTerm, details, setDetails, onBack, onMenu, onShip, onMore }: any) {
   const [editing, setEditing] = useState(false);
   const [draft, setDraft] = useState(w.summary);
   useEffect(() => { setEditing(false); setDraft(w.summary); }, [w.id, w.summary]);
   const save = async () => {
-    try { await api(wpath(w.id), { method: 'PATCH', body: { summary: draft.trim() } }); setEditing(false); } catch (e) { fail(e); }
+    const s = draft.trim();
+    if (!s || s === w.summary) { setEditing(false); return; }
+    try { await api(wpath(w.id), { method: 'PATCH', body: { summary: s } }); setEditing(false); } catch (e) { fail(e); }
   };
-  const first = (w.repos || [])[0];
+  const first = repoNames(w)[0];
   const canEdit = !w.offline && w.status !== 'completed';
+  const ship = canShip(w);
   return (
     <header class="head">
       <button class="icon back phone" onClick={onBack} aria-label="Back to works">‹</button>
       <button class="icon back menu-btn" onClick={onMenu} aria-label="Show works">☰</button>
       <div class="crumb">
-        {first && <Fragment><Badge name={first.name} /><span class="repo">{repoLine(w)}</span><span class="faint slash-sep">/</span></Fragment>}
+        {first && <Fragment><Badge name={first} /><span class="repo">{repoLine(w)}</span><span class="faint slash-sep">/</span></Fragment>}
         {editing ? (
           <input value={draft} autoFocus onInput={(e: any) => setDraft(e.target.value)} onBlur={() => setEditing(false)}
             onKeyDown={(e: any) => { if (e.key === 'Enter') save(); if (e.key === 'Escape') setEditing(false); }} aria-label="Summary" />
@@ -985,8 +1297,12 @@ function Header({ w, term, setTerm, details, setDetails, onBack, onMenu, onShip,
         )}
         {w.node && <span class="pill-node">▣ {w.node}</span>}
       </div>
+      {!w.node && (w.build_box || buildBoxes(machines).length > 0) && <BuildsChip w={w} machines={machines} act={boxAct} host={host} />}
       {!w.node && (w.repos || []).length > 0 && w.status !== 'completed' && (
-        <button class="btn quiet" onClick={onShip} title="Commit, push and open a PR, after your OK">⇡ <span class="ship-label">Commit &amp; PR</span></button>
+        <button class="btn quiet ship" onClick={onShip} disabled={shipping || !ship}
+          title={ship ? 'Commit, push and open a PR, after your OK' : "No worktree yet: the agent's first edit in a repo makes one"}>
+          {shipping ? <Fragment><span class="spin" /> <span class="ship-label">Waiting for OK</span></Fragment> : <Fragment>⇡ <span class="ship-label">Commit &amp; PR</span></Fragment>}
+        </button>
       )}
       <span class="seg" role="group" aria-label="View">
         <button class={'icon' + (!term ? ' on' : '')} onClick={() => setTerm(false)} title="Chat" aria-pressed={!term}>◱</button>
@@ -1017,7 +1333,7 @@ function Group({ title, children }: any) {
   return <div class="group"><h4>{title}</h4><div class="surface">{children}</div></div>;
 }
 
-function Details({ w, works, diff, onPick, onLink, onDiff }: any) {
+function Details({ w, works, machines, host, diff, onPick, onLink, onDiff }: any) {
   const id = w.id;
   const ro = !!w.offline;
   const done = w.status === 'completed' || ro;
@@ -1065,7 +1381,9 @@ function Details({ w, works, diff, onPick, onLink, onDiff }: any) {
             {prs.map((p) => { const [g, c] = glyph(p); return (
               <div class="line" key={p.url}><span class={c} style="width:12px">{g}</span>
                 <a href={p.url} target="_blank" rel="noopener" style="font-weight:500;color:var(--text)">#{p.number}</a>
-                <span class="t" style="color:var(--text2)">{p.title}</span></div>
+                <span class="t grow" style="color:var(--text2)">{p.title}</span>
+                {!done && (w.linked_prs || []).some((x: any) => x.url === p.url) && <button class="icon" style="width:20px;height:20px" title="Remove this linked PR" aria-label={'Remove #' + p.number}
+                  onClick={() => api(wpath(id) + '/linked-prs', { method: 'DELETE', body: { url: p.url } }).catch(fail)}>×</button>}</div>
             ); })}
           </div>
         ))}
@@ -1074,7 +1392,7 @@ function Details({ w, works, diff, onPick, onLink, onDiff }: any) {
         {(w.links || []).length === 0 && (w.attachments || []).length === 0 && <span class="faint">None yet</span>}
         {(w.links || []).map((l: any) => (
           <div class="line" key={l.n}>
-            <span class="faint" style="width:12px">↗</span>
+            <span class="faint" style="width:12px" aria-hidden="true">{({ artifact: '✦', wiki: '❡', doc: '▤' } as Record<string, string>)[l.kind] || '↗'}</span>
             <a class="t grow" href={l.url} target="_blank" rel="noopener" style="color:var(--text)">{l.title || l.url}</a>
             {!done && <button class="icon" style="width:20px;height:20px" aria-label={'Remove ' + (l.title || l.url)} onClick={() => api(wpath(id) + '/links/' + l.n, { method: 'DELETE' }).catch(fail)}>×</button>}
           </div>
@@ -1085,7 +1403,13 @@ function Details({ w, works, diff, onPick, onLink, onDiff }: any) {
         ))}</div>}
         {!done && <button class="line" style="border:0;background:none;cursor:pointer;color:var(--muted);padding:0" onClick={onLink}><span style="width:12px">+</span>Add link</button>}
       </Group>
-      <Group title="Run on"><div class="line"><span class={w.node ? 'c-node' : 'faint'}>▣</span>{w.node || 'This machine'}{ro && <span class="tag">offline</span>}</div></Group>
+      <Group title="Run on"><div class="line"><span class={w.node ? 'c-node' : 'faint'}>{w.node ? '▣' : '▭'}</span>{w.node || host}{ro && <span class="tag">offline</span>}</div></Group>
+      {w.build_box && <Group title="Builds run on">
+        <div class="line"><span class="c-box" style="width:12px">▤</span>{boxTitle(w.build_box)}</div>
+        {(boxOf(w, machines)?.cloud?.sync?.ports || []).map((p: any) => (
+          <a key={p.remote} class="mono" href={`http://localhost:${p.local}`} target="_blank" rel="noopener" title={`Port ${p.remote} on the box`}>localhost:{p.local}</a>
+        ))}
+      </Group>}
       {(parent || children.length > 0 || w.parent_id) && <Group title="Related">
         {w.parent_id && <div class="line small">From: {parent ? <a href="#" onClick={(e: any) => { e.preventDefault(); onPick(parent.id); }}>{parent.summary}</a> : <span class="muted">{w.parent_id}</span>}</div>}
         {children.map((c: Work) => <div class="line small" key={c.id}>Led to: <a href="#" onClick={(e: any) => { e.preventDefault(); onPick(c.id); }}>{c.summary}</a></div>)}
@@ -1097,19 +1421,6 @@ function Details({ w, works, diff, onPick, onLink, onDiff }: any) {
 }
 
 // ---- sheets --------------------------------------------------------------
-
-function Sheet({ title, onClose, wide, children }: any) {
-  useEffect(() => {
-    const k = (e: KeyboardEvent) => e.key === 'Escape' && onClose();
-    window.addEventListener('keydown', k);
-    return () => window.removeEventListener('keydown', k);
-  }, []);
-  return (
-    <div class="backdrop" onClick={(e: any) => e.target === e.currentTarget && onClose()}>
-      <div class={'sheet' + (wide ? ' wide' : '')} role="dialog" aria-modal="true" aria-label={title}>{children}</div>
-    </div>
-  );
-}
 
 function DiffSheet({ w, onClose }: any) {
   const [d, setD] = useState<any>(null);
@@ -1183,7 +1494,7 @@ function DiffSheet({ w, onClose }: any) {
   );
 }
 
-function ShipSheet({ w, onClose }: any) {
+function ShipSheet({ w, onClose, onShipping }: any) {
   const repos = (w.repos || []).filter((r: any) => r.worktree || r.branch);
   const [repo, setRepo] = useState(repos[0]?.name || '');
   const [d, setD] = useState<any>(null);
@@ -1198,9 +1509,11 @@ function ShipSheet({ w, onClose }: any) {
   const go = () => {
     onClose();
     showToast('Waiting for your OK on the approval card');
+    onShipping(true);
     api(wpath(w.id) + '/prs', { method: 'POST', body: { repo, title: title.trim(), body, draft, commit: unc ? commit.trim() : undefined } })
       .then((r: any) => showToast('Opened ' + (r?.url || 'the PR')))
-      .catch(fail);
+      .catch((e: any) => { if (e instanceof HttpError && e.status === 403) showToast("No PR opened: you declined, or didn't answer in time."); else fail(e); })
+      .finally(() => onShipping(false));
   };
   return (
     <Sheet title="Commit & open a PR" onClose={onClose}>
@@ -1225,13 +1538,40 @@ function ShipSheet({ w, onClose }: any) {
   );
 }
 
-function NewWork({ nodes, onClose, onMade }: any) {
+// A Run on choice with its room under it ("room for 3"). A machine with no
+// room is dimmed but can still be picked.
+function RoomChip({ hint, children }: any) {
+  return (
+    <span class="roomchip">
+      <span style={hint.full ? 'opacity:.55' : ''}>{children}</span>
+      {hint.text && <span class="small muted"><span class="dot" style={`background:${hint.color};width:5px;height:5px`} /> {hint.text}</span>}
+    </span>
+  );
+}
+
+// Whether a helper is allowed: an empty list allows all.
+const helperAllowed = (name: string, list?: string[]) => !(list || []).length || (list || []).includes(name);
+
+function NewWork({ nodes, machines, host, onClose, onMade }: any) {
   const [summary, setSummary] = useState('');
   const [space, setSpace] = useState(ls.get('space'));
   const [files, setFiles] = useState<File[]>([]);
   const [over, setOver] = useState(false);
   const [busy, setBusy] = useState(false);
   const [node, setNode] = useState('');
+  const [box, setBox] = useState('');
+  const [helpers, setHelpers] = useState<any>(null);
+  const [useHelpers, setUseHelpers] = useState(true);
+  const boxes = buildBoxes(machines);
+  const hintFor = (name: string) => roomHint((name ? machines.find((m: any) => m.name === name) : machines.find((m: any) => m.this))?.stats);
+  // The chosen machine's helpers; the switch starts at its default.
+  useEffect(() => {
+    let gone = false;
+    setHelpers(null);
+    api('/helpers' + (node ? '?node=' + enc(node) : '')).then((h: any) => { if (!gone) { setHelpers(h); setUseHelpers(!!h?.ready); } }).catch(() => {});
+    return () => { gone = true; };
+  }, [node]);
+  const brigade = (helpers?.tools || []).find((t: any) => t.name === 'brigade');
   const add = (list: FileList | File[] | null) => {
     const imgs = [...(list || [])].filter((f) => f.type.startsWith('image/'));
     if (imgs.length) setFiles((cur) => [...cur, ...imgs]);
@@ -1245,8 +1585,13 @@ function NewWork({ nodes, onClose, onMade }: any) {
     setBusy(true);
     try {
       ls.set('space', space.trim());
+      const m = !node && box ? boxes.find((x: any) => x.cloud.id === box) : null;
       // Made held so the images are there before the agent starts.
-      const w = await api('/works', { method: 'POST', body: { summary: summary.trim(), jira_space: keys.length ? undefined : space.trim() || undefined, hold: true, node: node || undefined } });
+      const w = await api('/works', { method: 'POST', body: {
+        summary: summary.trim(), jira_space: keys.length ? undefined : space.trim() || undefined, hold: true, node: node || undefined,
+        helpers: brigade?.installed ? useHelpers : undefined,
+        build_box: m ? { provider: m.cloud.provider, id: m.cloud.id, name: m.name } : undefined,
+      } });
       for (const [i, f] of files.entries()) {
         const name = f.name && f.name !== 'image.png' ? f.name : `pasted-${i + 1}.${(f.type.split('/')[1] || 'png')}`;
         await api(wpath(w.id) + '/attachments?name=' + enc(name), { method: 'POST', raw: f });
@@ -1255,6 +1600,7 @@ function NewWork({ nodes, onClose, onMade }: any) {
       onMade(w.id);
     } catch (err) { fail(err); setBusy(false); }
   };
+  const names = (helpers?.roster || []).map((a: any) => a.name).filter((n: string) => helperAllowed(n, helpers?.allowed));
   return (
     <Sheet title="New work" onClose={onClose}>
       <form onSubmit={make} onPaste={(e: any) => add(e.clipboardData?.files)} style="display:flex;flex-direction:column;gap:14px">
@@ -1269,10 +1615,30 @@ function NewWork({ nodes, onClose, onMade }: any) {
         {nodes.length > 0 && <div style="display:flex;flex-direction:column;gap:6px">
           <span class="lbl">Run on</span>
           <div class="chips">
-            <button type="button" class={node === '' ? 'on' : ''} onClick={() => setNode('')}>This machine</button>
-            {nodes.map((n: any) => <button type="button" key={n.id} class={node === n.name ? 'on' : ''} disabled={!n.connected} onClick={() => setNode(n.name)}>▣ {n.name}{n.connected ? '' : ' (offline)'}</button>)}
+            <RoomChip hint={hintFor('')}><button type="button" class={node === '' ? 'on' : ''} onClick={() => setNode('')}>▭ {host}</button></RoomChip>
+            {nodes.map((n: any) => (
+              <RoomChip key={n.id} hint={n.connected ? hintFor(n.name) : roomHint(null)}>
+                <button type="button" class={node === n.name ? 'on' : ''} disabled={!n.connected} onClick={() => setNode(n.name)}>▣ {n.connected ? n.name : `${n.name} (offline)`}</button>
+              </RoomChip>
+            ))}
           </div>
         </div>}
+        {!node && boxes.length > 0 && <div style="display:flex;flex-direction:column;gap:6px">
+          <span class="lbl">Builds run on</span>
+          <div class="chips">
+            <button type="button" class={box === '' ? 'on' : ''} onClick={() => setBox('')}>▭ {host}</button>
+            {boxes.map((m: any) => <button type="button" key={m.cloud.id} class={box === m.cloud.id ? 'on' : ''} onClick={() => setBox(m.cloud.id)}>▤ {m.name}</button>)}
+          </div>
+          <span class="small faint">{box ? 'Claude stays here; builds and tests run on the box, which wakes when needed.' : 'Claude runs everything here.'}</span>
+        </div>}
+        {brigade?.installed && (
+          <div class="helpers-t">
+            <span class="c-primary" aria-hidden="true">✦</span>
+            <span class="grow"><div style="font-weight:500;font-size:13px">Helpers</div>
+              <div class="small muted">{names.length ? 'Claude can hand tasks to ' + names.join(', ') : 'Other models through brigade'}</div></span>
+            <Switch on={useHelpers} label="Helpers" onChange={setUseHelpers} />
+          </div>
+        )}
         <div class={'drop' + (over ? ' over' : '')}
           onDragOver={(e: any) => { e.preventDefault(); setOver(true); }} onDragLeave={() => setOver(false)}
           onDrop={(e: any) => { e.preventDefault(); setOver(false); add(e.dataTransfer?.files); }}>
@@ -1383,8 +1749,8 @@ function History({ onClose }: any) {
       {!list && <div class="empty"><span class="spin" /></div>}
       {list && list.length === 0 && <div class="empty"><b>Nothing completed yet</b>Completed works show here with their tickets and PRs.</div>}
       <div style="display:flex;flex-direction:column;gap:2px">{list?.map((w) => (
-        <a key={w.id} class="row-w" href={link(w) || undefined} target="_blank" rel="noopener" style="text-decoration:none">
-          <div class="l1">{(w.repos || [])[0] && <Badge name={w.repos[0].name} />}<span class="grow" /><span class="faint">{when(w.completed)}</span></div>
+        <a key={w.id} class={'row-w' + (link(w) ? '' : ' nolink')} href={link(w) || undefined} target="_blank" rel="noopener" style="text-decoration:none">
+          <div class="l1">{repoNames(w)[0] && <Badge name={repoNames(w)[0]} />}<span class="grow" /><span class="faint">{w.completed ? new Date(w.completed * 1000).toLocaleDateString() : ''}</span></div>
           <div class="l2">{w.summary}</div>
           <div class="l3"><span>{[(w.tickets || [])[0]?.key, ...allPRs(w).slice(0, 3).map((p) => '#' + p.number)].filter(Boolean).join('  ·  ')}</span></div>
         </a>
@@ -1408,7 +1774,7 @@ function useViewport() {
 function App() {
   const [authed, setAuthed] = useState<boolean | null>(null);
   useEffect(() => {
-    onSignedOut = () => setAuthed(false);
+    setSignedOut(() => setAuthed(false));
     api('/web/me').then(() => setAuthed(true)).catch(() => setAuthed(false));
   }, []);
   if (authed === null) return null;
@@ -1417,7 +1783,7 @@ function App() {
 }
 
 function Main({ onLogout }: { onLogout: () => void }) {
-  const { works, live, chats, prompts, activity, loadChat, loadOlder, loadPrompt } = useLive(true);
+  const { works, live, chats, prompts, activity, boxes, nodesTick, loadChat, loadOlder, loadPrompt } = useLive(true);
   const [sel, setSel] = useState(new URLSearchParams(location.hash.slice(1)).get('w') || '');
   const [screen, setScreen] = useState<'list' | 'work'>(sel ? 'work' : 'list');
   const [term, setTerm] = useState(false);
@@ -1426,21 +1792,42 @@ function Main({ onLogout }: { onLogout: () => void }) {
   const [sheet, setSheet] = useState<any>(null);
   const [menu, setMenu] = useState<any>(null);
   const [nodes, setNodes] = useState<any[]>([]);
+  // This machine, the joined ones and the build boxes, with their room.
+  const [machines, setMachines] = useState<any[]>([]);
+  const [completed, setCompleted] = useState<number | null>(null);
+  // The models the user's Claude settings name, for the model chip.
+  const [models, setModels] = useState<any>(null);
+  const [shipping, setShipping] = useState<Record<string, boolean>>({});
   const [diff, setDiff] = useState<any>(null);
   useViewport();
 
-  useEffect(() => { api('/nodes').then((n: any) => setNodes(n || [])).catch(() => {}); }, [live]);
+  const refreshMachines = useCallback(() => api('/machines').then((m: any) => setMachines(Array.isArray(m) ? m : [])).catch(() => {}), []);
+  const refreshSide = useCallback(() => {
+    api('/nodes').then((n: any) => setNodes(n || [])).catch(() => {});
+    api('/works?status=completed').then((l: any) => setCompleted((l || []).length)).catch(() => {});
+    refreshMachines();
+  }, []);
+  useEffect(() => { if (live) refreshSide(); }, [live, nodesTick]);
+  // Build boxes change state on their own (starting, stopping, installing).
+  useEffect(() => { const t = setInterval(refreshMachines, sheet?.kind === 'settings' ? 4000 : 30000); return () => clearInterval(t); }, [sheet?.kind]);
+  useEffect(() => { api('/web/claude-models').then(setModels).catch(() => {}); }, []);
+  // New work shows each machine's room: read it fresh.
+  useEffect(() => { if (sheet?.kind === 'new') refreshMachines(); }, [sheet?.kind]);
   useEffect(() => { history.replaceState(null, '', sel ? '#w=' + enc(sel) : location.pathname); }, [sel]);
   useEffect(() => {
     const on = () => { const id = new URLSearchParams(location.hash.slice(1)).get('w'); if (id) pick(id); };
     window.addEventListener('hashchange', on);
     return () => window.removeEventListener('hashchange', on);
   }, []);
-  useEffect(() => { if (!sel && works.length && !isPhone()) setSel(order(works)[0].id); }, [works.length]);
+  useEffect(() => { if (!sel && works.length && !isPhone()) setSel(sidebarOrder(works)[0].id); }, [works.length]);
 
   const w = works.find((x) => x.id === sel) || null;
   const waiting = works.filter((x) => waits(x) && !x.offline).length;
   useEffect(() => { document.title = waiting ? `(${waiting}) Lasagna` : 'Lasagna'; }, [waiting]);
+  // What the daemon's own machine is called: the Mac app's "This Mac", or
+  // "This machine" when the daemon runs on something else.
+  const os = machines.find((m) => m.this)?.stats?.os || '';
+  const host = !os || os.startsWith('darwin') ? 'This Mac' : 'This machine';
 
   // A work's chat, dialog and changes load when it is opened; events keep
   // them live after that.
@@ -1460,27 +1847,35 @@ function Main({ onLogout }: { onLogout: () => void }) {
   const workMenu = (x: Work, mx: number, my: number) => setMenu({
     x: mx, y: my, items: [
       { label: x.pinned ? 'Unpin' : 'Pin to top', run: () => pin(x), disabled: !!x.offline },
+      '-',
       { label: 'Edit summary…', run: () => setSheet({ kind: 'edit', w: x }), disabled: !!x.offline || x.status === 'completed' },
       { label: 'Add link…', run: () => setSheet({ kind: 'link', w: x }), disabled: !!x.offline },
       { label: 'Show terminal', run: () => { pick(x.id); setTerm(true); }, disabled: !!x.offline },
-      ...(x.status === 'ended' ? [{ label: 'Resume agent', run: () => api(wpath(x.id) + '/resume', { method: 'POST' }).catch(fail) }] : []),
+      { label: 'Show diff', run: () => setSheet({ kind: 'diff', w: x }), disabled: !!x.offline },
+      ...(x.status === 'ended' ? [{ label: 'Resume agent', run: () => api(wpath(x.id) + '/resume', { method: 'POST' }).catch(fail), disabled: !!x.offline }] : []),
       '-',
       { label: 'Complete…', danger: true, run: () => setSheet({ kind: 'complete', w: x }), disabled: !!x.offline },
     ],
   });
+  // The machines count opens Settings > Machines on this machine, as the
+  // Mac app's does; the gear opens the tab last shown.
+  const openSettings = (tab: string) => { if (tab === 'machines') ls.set('machinesSelection', 'this'); setDrawer(false); setSheet({ kind: 'settings', tab }); };
 
   const ro = !!w?.offline;
   const prompt = w ? prompts[w.id] : null;
+  const boxAct = w && w.build_box ? boxes[w.id] : undefined;
 
   return (
     <div class={`app screen-${screen}` + (drawer ? ' drawer' : '') + (details && w ? '' : ' no-details')}>
-      <Sidebar works={works} sel={sel} live={live} activity={activity} nodes={nodes} onPick={pick} onMenu={workMenu}
-        onNew={() => setSheet({ kind: 'new' })} onHistory={() => setSheet({ kind: 'history' })} onLogout={onLogout} />
+      <Sidebar works={works} sel={sel} live={live} activity={activity} nodes={nodes} machines={machines} completed={completed}
+        onPick={pick} onMenu={workMenu} onNew={() => setSheet({ kind: 'new' })} onHistory={() => setSheet({ kind: 'history' })}
+        onMachines={() => openSettings('machines')} onSettings={() => openSettings('')} />
       <div class="scrim" onClick={() => setDrawer(false)} />
       <main class="center">
         {w ? (
           <Fragment>
-            <Header w={w} term={term} setTerm={setTerm} details={details} setDetails={setDetails}
+            <Header w={w} machines={machines} boxAct={boxAct} host={host} shipping={!!shipping[w.id]}
+              term={term} setTerm={setTerm} details={details} setDetails={setDetails}
               onBack={() => setScreen('list')} onMenu={() => setDrawer(true)} onShip={() => setSheet({ kind: 'ship', w })}
               onMore={(x: number, y: number) => workMenu(w, x, y)} />
             {ro ? (
@@ -1492,14 +1887,14 @@ function Main({ onLogout }: { onLogout: () => void }) {
               </Fragment>
             ) : (
               <Fragment>
-                <ChatView w={w} thread={chats[w.id]} onOlder={(c: string) => loadOlder(w.id, c)}
+                <ChatView w={w} thread={chats[w.id]} boxAct={boxAct} since={activity[w.id]} onOlder={(c: string) => loadOlder(w.id, c)}
                   onDiff={() => setSheet({ kind: 'diff', w })} onTerminal={() => setTerm(true)} />
                 <div class="foot">
                   {prompt && <PromptCard w={w} p={prompt} onTerminal={() => setTerm(true)} onReload={() => loadPrompt(w.id)} />}
                   {(w.approvals || []).map((a: any) => <ApprovalCard key={a.id} a={a} ro={ro} />)}
                   {w.status === 'queued' && <button class="btn primary" style="align-self:center" onClick={() => api(wpath(w.id) + '/start', { method: 'POST' }).catch(fail)}>Start this work</button>}
                   {w.status === 'ended' && <button class="btn" style="align-self:center" onClick={resume}>Resume the agent</button>}
-                  <Composer w={w} blocked={!!prompt} onTerminal={() => setTerm(true)} />
+                  <Composer w={w} blocked={!!prompt} models={models} onTerminal={() => setTerm(true)} />
                 </div>
               </Fragment>
             )}
@@ -1512,16 +1907,18 @@ function Main({ onLogout }: { onLogout: () => void }) {
           </Fragment>
         )}
       </main>
-      {w && details && <Details w={w} works={works} diff={diff} onPick={pick} onLink={() => setSheet({ kind: 'link', w })} onDiff={() => setSheet({ kind: 'diff', w })} />}
+      {w && details && <Details w={w} works={works} machines={machines} host={host} diff={diff} onPick={pick} onLink={() => setSheet({ kind: 'link', w })} onDiff={() => setSheet({ kind: 'diff', w })} />}
       {w && details && !isWide() && <div class="scrim" style="display:block;position:fixed;inset:0;z-index:21;background:rgba(0,0,0,.3)" onClick={() => setDetails(false)} />}
       {menu && <Menu x={menu.x} y={menu.y} items={menu.items} onClose={() => setMenu(null)} />}
-      {sheet?.kind === 'new' && <NewWork nodes={nodes} onClose={() => setSheet(null)} onMade={(id: string) => { setSheet(null); pick(id); }} />}
+      {sheet?.kind === 'new' && <NewWork nodes={nodes} machines={machines} host={host} onClose={() => setSheet(null)} onMade={(id: string) => { setSheet(null); pick(id); }} />}
       {sheet?.kind === 'link' && <AddLink w={sheet.w} onClose={() => setSheet(null)} />}
       {sheet?.kind === 'edit' && <EditSummary w={sheet.w} onClose={() => setSheet(null)} />}
       {sheet?.kind === 'complete' && <Complete w={sheet.w} onClose={() => setSheet(null)} />}
       {sheet?.kind === 'history' && <History onClose={() => setSheet(null)} />}
       {sheet?.kind === 'diff' && <DiffSheet w={sheet.w} onClose={() => setSheet(null)} />}
-      {sheet?.kind === 'ship' && <ShipSheet w={sheet.w} onClose={() => setSheet(null)} />}
+      {sheet?.kind === 'ship' && <ShipSheet w={sheet.w} onClose={() => setSheet(null)} onShipping={(on: boolean) => setShipping((s) => ({ ...s, [sheet.w.id]: on }))} />}
+      {sheet?.kind === 'settings' && <Settings tab={sheet.tab} machines={machines} nodes={nodes} works={works} host={host}
+        onRefresh={refreshSide} onPick={(id: string) => { setSheet(null); pick(id); }} onLogout={onLogout} onClose={() => setSheet(null)} />}
       <Toast />
     </div>
   );
