@@ -132,7 +132,7 @@ Claude leads each work, and with [brigade](https://github.com/sddamico/brigade) 
 
 - Notifications tell you when a work needs you, with Allow and Decline right in the notification. The menu bar and Dock badge count what's waiting.
 - Right-click a work to pin it, edit it, add a link, open its folder or terminal, or complete it.
-- ⌘N new work · ⌘E edit · ⌘L link · ⌘⌫ complete · ⌘K search · ⌘1 to ⌘9 jump · ⌘T terminal · ⇧⌘M Settings > Machines · ⌥⌘L bring Lasagna forward from anywhere · ⌘, settings.
+- ⌘N new work · ⌘E edit · ⌘L link · ⌘⌫ complete · ⌘K go to a work · ⌘F search · ⌘1 to ⌘9 jump · ⌥⌘↑ ⌥⌘↓ previous and next · ⌘T terminal · ⇧⌘M Settings > Machines · ⌥⌘L bring Lasagna forward from anywhere · ⌘, settings.
 
 The app is ad-hoc signed. Installed by `install.sh` it opens straight away; downloaded in a browser, macOS wants you to click **Open Anyway** once in System Settings > Privacy & Security.
 
