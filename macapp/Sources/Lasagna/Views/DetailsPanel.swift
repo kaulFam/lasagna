@@ -59,27 +59,7 @@ struct DetailsPanel: View {
                     ForEach(Self.byRepo(prs), id: \.repo) { group in
                         Text(group.repo).font(.system(size: 11, weight: .medium)).foregroundStyle(Palette.faint)
                         ForEach(group.prs, id: \.url) { p in
-                            Button { store.open(p.url) } label: {
-                                HStack(alignment: .firstTextBaseline, spacing: 7) {
-                                    Text(Self.glyph(p)).foregroundStyle(Self.glyphColor(p)).frame(width: 12)
-                                    Text("#\(p.number)").font(.system(size: 13, weight: .medium).monospacedDigit())
-                                    Text(p.title ?? "").foregroundStyle(Palette.text2).lineLimit(1)
-                                    Spacer(minLength: 0)
-                                }
-                                .contentShape(Rectangle())
-                            }
-                            .buttonStyle(.plain)
-                            .contextMenu {
-                                if work.linkedPrs?.contains(where: { $0.url == p.url }) == true {
-                                    Button("Remove") {
-                                        Task {
-                                            do { _ = try await store.client.unlinkPR(work.id, url: p.url) } catch {
-                                                store.error = error.localizedDescription
-                                            }
-                                        }
-                                    }
-                                }
-                            }
+                            PRRow(pr: p, canRemove: !work.isOffline) { store.removePR(work.id, p) }
                         }
                     }
                 }
@@ -164,7 +144,6 @@ struct DetailsPanel: View {
         .scrollIndicators(.never)
         .padding(.top, Theme.topBar - 8)
         .background(Palette.canvas)
-        .overlay(alignment: .leading) { Rectangle().fill(Palette.border).frame(width: 1) }
     }
 
     private var none: some View {
@@ -242,6 +221,55 @@ struct DetailsPanel: View {
         case "wiki": return "book"
         case "doc": return "doc.text"
         default: return "link"
+        }
+    }
+}
+
+/// A PR in the details panel: Return or a click opens it; the × that
+/// shows on hover, or Remove from Work in its menu, takes it off the work.
+/// A PR found from the work's branch stays hidden after that.
+struct PRRow: View {
+    @Environment(AppStore.self) private var store
+    let pr: PR
+    let canRemove: Bool
+    let remove: () -> Void
+    @State private var hovering = false
+
+    var body: some View {
+        HStack(alignment: .firstTextBaseline, spacing: 7) {
+            Button { store.open(pr.url) } label: {
+                HStack(alignment: .firstTextBaseline, spacing: 7) {
+                    Text(DetailsPanel.glyph(pr)).foregroundStyle(DetailsPanel.glyphColor(pr)).frame(width: 12)
+                    Text("#\(pr.number)").font(.system(size: 13, weight: .medium).monospacedDigit())
+                    Text(pr.title ?? "").foregroundStyle(Palette.text2).lineLimit(1)
+                    Spacer(minLength: 0)
+                }
+                .contentShape(Rectangle())
+            }
+            .buttonStyle(.plain)
+            if canRemove {
+                Button(action: remove) {
+                    Image(systemName: "xmark")
+                        .font(.system(size: 9, weight: .bold))
+                        .foregroundStyle(Palette.muted)
+                        .frame(width: 18, height: 18)
+                        .background(Palette.hover, in: RoundedRectangle(cornerRadius: 5))
+                }
+                .buttonStyle(.plain)
+                .opacity(hovering ? 1 : 0)
+                .help("Remove #\(pr.number) from this work (the PR itself stays)")
+                .accessibilityLabel("Remove #\(pr.number) from this work")
+            }
+        }
+        .onHover { hovering = $0 }
+        .contextMenu {
+            Button("Open in Browser") { store.open(pr.url) }
+            Button("Copy Link") {
+                NSPasteboard.general.clearContents()
+                NSPasteboard.general.setString(pr.url, forType: .string)
+            }
+            Divider()
+            Button("Remove from Work", action: remove).disabled(!canRemove)
         }
     }
 }
