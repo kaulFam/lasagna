@@ -58,6 +58,8 @@ const usage = `lasagna
   lasagna theme [list|<name>]              the colour theme every Lasagna UI on this machine uses
   lasagna appearance [system|light|dark]   follow the system, or always light or dark
   lasagna node [ls|invite|remove <name>]   the machines joined to this one (the main)
+  lasagna workflow [list|add "<sentence>"|on <name>|off <name>|rm <name>]
+                                           your workflows: "when X happens to a work, do Y"
   lasagna join <host[:port]> <code> [--name N] | --leave
                                            join this machine to a main; it keeps a connection open
   lasagna app                              open the Mac app (~/Applications/Lasagna.app)
@@ -163,6 +165,8 @@ func main() {
 		err = runAppearance(os.Args[2:])
 	case "join":
 		err = runJoin(os.Args[2:])
+	case "workflow", "workflows":
+		err = runWorkflow(os.Args[2:])
 	case "mcp":
 		err = mcpserver.Run(context.Background())
 	default:

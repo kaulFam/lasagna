@@ -37,6 +37,10 @@ struct Work: Codable, Identifiable, Hashable {
     var pinned: Bool?
     /// The build box its heavy commands run on; nil runs them on this Mac.
     var buildBox: BuildBox?
+    /// How many workflows that are on watch this work, and its ask-first
+    /// firings waiting for Run now or Skip.
+    var workflows: Int?
+    var workflowAsks: [WorkflowRun]?
 
     var isPinned: Bool { pinned ?? false }
     var isRemote: Bool { node != nil && node != "" }
@@ -105,6 +109,9 @@ struct PR: Codable, Hashable {
     var url: String
     var ci: String?
     var review: String?
+    /// Comments and reviews, counted; the checks that failed.
+    var comments: Int?
+    var failing: [String]?
 }
 
 struct Attachment: Codable, Hashable {
@@ -189,6 +196,12 @@ struct Event: Codable {
     var boxActivity: BoxActivity?
     /// The machine's new mode and theme, on an "appearance" event.
     var appearance: AppearanceInfo?
+    /// What a workflow tells the user, on a "notify" event.
+    var notice: Notice?
+    /// The workflows' new list, on a "workflows" event.
+    var workflows: WorkflowList?
+    /// A workflow's firing, on a "workflow" event.
+    var run: WorkflowRun?
 }
 
 /// What a work's build box is doing for it now: commands running there,
@@ -209,6 +222,7 @@ enum ChatKind {
     static let question = "question"
     static let approval = "approval"
     static let note = "note"
+    static let workflow = "workflow"
 }
 
 struct ChatItem: Codable, Hashable, Identifiable {
@@ -229,6 +243,8 @@ struct ChatItem: Codable, Hashable, Identifiable {
     var input: String?
     var pending: Bool?
     var truncated: Bool?
+    /// A workflow's firing, on a workflow item.
+    var workflow: WorkflowRun?
 }
 
 struct ChatCall: Codable, Hashable {

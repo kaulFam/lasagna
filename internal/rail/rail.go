@@ -185,6 +185,16 @@ func (m model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		case "nodes":
 			m.nodes = api.Event(msg).Status
 			return m, nil
+		case "notify":
+			// A workflow wants the user to see something: shown until the
+			// next key.
+			if n := api.Event(msg).Notice; n != nil {
+				m.note = "⚡ " + n.Title
+				if n.Body != "" {
+					m.note += ": " + n.Body
+				}
+			}
+			return m, nil
 		case "box":
 			if ev := api.Event(msg); ev.BoxActivity != nil {
 				boxes := make(map[string]api.BoxActivity, len(m.boxes)+1)
@@ -310,6 +320,8 @@ func (m model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 			}
 		case "M":
 			m.pop(32, "dialog", "machines")
+		case "W":
+			m.pop(30, "dialog", "workflows")
 		case "/":
 			m.searching = true
 		case "esc":
@@ -507,7 +519,7 @@ func Truncate(s string, n int) string {
 // summaryLines is the most a card shows of a summary.
 const summaryLines = 5
 
-const railHelp = "↵ switch (resumes an ended agent) · n new · e edit · a image · l link · p pin · b builds on · x complete · / search · h history · M machines · w web · t theme · f fit · q leave · lasagna stop ends everything"
+const railHelp = "↵ switch (resumes an ended agent) · n new · e edit · a image · l link · p pin · b builds on · x complete · / search · h history · M machines · w web · t theme · W workflows · f fit · q leave · lasagna stop ends everything"
 
 // frame is the rail as drawn: the header, the blocks under it (cards and
 // "more" markers), which work each block is (-1 for a marker), and the help.

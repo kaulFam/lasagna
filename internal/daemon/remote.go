@@ -351,6 +351,9 @@ func (s *Server) serveMain(method string, body json.RawMessage, name string) (an
 			return nil, err
 		}
 		return s.MoveDone(req.ID, req.To)
+	case "workflows.set":
+		// The main's rules, fired here for this machine's works.
+		return nil, s.setMainRules(body)
 	case "http":
 		var req api.NodeHTTP
 		if err := json.Unmarshal(body, &req); err != nil {

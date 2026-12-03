@@ -152,4 +152,8 @@ func (s *Server) refresh() {
 			s.publish("updated", w)
 		}
 	}
+	// The workflows see each work as the poll left it.
+	if now, err := s.Store.List(); err == nil {
+		s.evalWorkflows(now)
+	}
 }

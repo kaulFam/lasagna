@@ -97,6 +97,7 @@ struct LasagnaCommands: Commands {
             Button("Search Works") { NotificationCenter.default.post(name: .focusSearch, object: nil) }
                 .keyboardShortcut("f")
             Button("History") { store.sheet = .history }
+            Button("Workflows") { store.openWorkflows() }
             Button("Machines") { store.showMachines() }
                 .keyboardShortcut("m", modifiers: [.command, .shift])
         }
@@ -163,7 +164,10 @@ struct RootView: View {
                 Sidebar()
                     .frame(width: store.sidebarWidth)
                 ResizeHandle(width: $store.sidebarWidth, pane: .sidebar, direction: 1)
-                if let w = store.selected {
+                if store.showWorkflows {
+                    WorkflowsPage()
+                        .frame(maxWidth: .infinity, maxHeight: .infinity)
+                } else if let w = store.selected {
                     WorkView(work: w)
                         .id(w.id)
                     if store.showDetails {

@@ -45,7 +45,7 @@ struct Sidebar: View {
             ScrollView {
                 LazyVStack(spacing: 2) {
                     ForEach(store.shownWorks) { w in
-                        WorkRow(work: w, lastActive: store.activity[w.id], selected: w.id == store.selectedID)
+                        WorkRow(work: w, lastActive: store.activity[w.id], selected: w.id == store.selectedID && !store.showWorkflows)
                             .onTapGesture { store.select(w.id) }
                             .help(w.isOffline ? "\(w.node ?? "That machine") is offline" : "")
                             .contextMenu { WorkMenu(work: w) }
@@ -71,6 +71,9 @@ struct Sidebar: View {
                 UpdateBanner(version: v)
             }
             Rectangle().fill(Palette.border).frame(height: 1)
+            WorkflowsButton()
+                .padding(.horizontal, 8)
+                .padding(.top, 6)
             HStack(spacing: 4) {
                 Button { store.sheet = .history } label: {
                     HStack(spacing: 6) {

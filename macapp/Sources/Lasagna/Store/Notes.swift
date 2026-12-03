@@ -2,7 +2,7 @@ import Foundation
 
 /// The kinds of notification, each with its own switch in Settings.
 enum NoteKind: String, CaseIterable, Identifiable {
-    case prompt, approval, done, error, node
+    case prompt, approval, done, error, node, workflow
 
     var id: String { rawValue }
 
@@ -13,6 +13,7 @@ enum NoteKind: String, CaseIterable, Identifiable {
         case .done: return "A work is done"
         case .error: return "A work's agent ended or failed"
         case .node: return "A machine went offline or logged out"
+        case .workflow: return "A workflow tells you something"
         }
     }
 }

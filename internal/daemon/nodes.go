@@ -290,6 +290,10 @@ func (s *Server) nodeEvent(n api.Node, nc *nodeConn, m api.NodeMsg) {
 			defer cancel()
 			_, _ = s.Call(ctx, n.ID, "events.chat", nil)
 		}()
+		// Its copy of the rules, so they fire for its works too.
+		if (api.Node{Features: info.Features}).HasFeature(FeatureWorkflows) {
+			go s.pushRulesTo(n)
+		}
 	case "logins":
 		var info api.NodeInfo
 		if json.Unmarshal(m.Body, &info) != nil {
@@ -314,10 +318,18 @@ func (s *Server) nodeEvent(n api.Node, nc *nodeConn, m api.NodeMsg) {
 		// One of the node's works' chat or dialog: told to this daemon's
 		// clients under the main's id for the work.
 		var ev api.Event
-		if json.Unmarshal(m.Body, &ev) != nil || ev.ID == "" || (ev.Type != "chat" && ev.Type != "prompt") {
+		if json.Unmarshal(m.Body, &ev) != nil || ev.ID == "" ||
+			(ev.Type != "chat" && ev.Type != "prompt" && ev.Type != "notify" && ev.Type != "workflow") {
 			return
 		}
 		ev.ID = RemoteID(n.Name, ev.ID)
+		if ev.Notice != nil {
+			ev.Notice.Work = ev.ID
+		}
+		if ev.Run != nil {
+			ev.Run.Work = ev.ID
+			s.recordRemoteRun(*ev.Run)
+		}
 		s.mu.Lock()
 		s.broadcast(ev)
 		s.mu.Unlock()

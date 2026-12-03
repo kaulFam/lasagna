@@ -536,3 +536,33 @@ label.lbl { font-size: 12px; font-weight: 500; color: var(--muted); }
   .diff-body { grid-template-columns: 1fr; grid-template-rows: 38% 1fr; }
   .diff-files { border-right: 0; border-bottom: 1px solid var(--border); }
 }
+
+/* ---- workflows ---- */
+.sheet.wf-sheet { width: min(820px, 100%); }
+.wf-new { display: flex; align-items: center; gap: 8px; }
+.wf-new .field { flex: 1; }
+.wf-card { padding: 14px; display: flex; flex-direction: column; gap: 10px; }
+.wf-card.draft { border-style: dashed; }
+.wf-card.off .wf-sentence { opacity: .55; }
+.wf-head { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; }
+.wf-title { font-weight: 600; font-size: 14px; }
+.wf-name { font-weight: 600; font-size: 14px; background: transparent; border: 1px solid var(--input); border-radius: 6px; padding: 3px 6px; min-width: 0; }
+.wf-tag { font-size: 10px; font-weight: 600; letter-spacing: .05em; color: var(--warning); border: 1px solid var(--warning); border-radius: 4px; padding: 1px 5px; }
+.wf-sentence { display: flex; align-items: center; flex-wrap: wrap; gap: 6px; font-size: 13px; }
+.wf-word { color: var(--muted); }
+.wf-pill { display: inline-flex; align-items: center; gap: 4px; background: var(--raised); border: 1px solid var(--border); border-radius: 999px; padding: 2px 8px; max-width: 100%; }
+.wf-pill select { background: transparent; border: 0; padding: 2px 0; cursor: pointer; max-width: 220px; }
+.wf-pill.missing { border: 1px dashed var(--danger); color: var(--danger); background: var(--danger-surface); }
+.wf-pill.add { padding: 2px 6px; }
+.wf-pill.add select { width: 22px; text-align: center; color: var(--muted); }
+.wf-in { background: var(--card); border: 1px solid var(--input); border-radius: 6px; padding: 1px 6px; font-size: 12.5px; width: 110px; }
+.wf-in.wide { width: 220px; }
+.wf-x { border: 0; background: transparent; color: var(--faint); cursor: pointer; padding: 0 2px; }
+.wf-x:hover { color: var(--danger); }
+.wf-foot { display: flex; align-items: center; gap: 12px; flex-wrap: wrap; }
+.wf-ran { padding: 10px 12px; display: flex; flex-direction: column; gap: 4px; }
+.wf-ran.failed { border-color: var(--danger); }
+.wf-ran-head { display: flex; align-items: center; gap: 6px; flex-wrap: wrap; font-size: 13px; }
+.wf-bolt { color: var(--pasta); }
+.wf-count { margin-left: 6px; white-space: nowrap; }
+@media (max-width: 699px) { .wf-in.wide { width: 100%; } .wf-count { display: none; } }

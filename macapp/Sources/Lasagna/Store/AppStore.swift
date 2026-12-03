@@ -221,6 +221,15 @@ final class AppStore {
     /// When each work last did something the app heard of.
     var activity: [String: Date] = [:]
 
+    /// The workflows, how many are on, and the lists their menus offer.
+    var workflows: [Workflow] = []
+    var workflowsOn = 0
+    var catalog = WorkflowCatalog.standard
+    /// The Workflows page fills the main area instead of a work.
+    var showWorkflows = false
+    /// Ask-first firings being run or skipped now.
+    var decidingRuns: Set<String> = []
+
     /// A newer release the daemon knows of, offered as an update.
     var updateAvailable: String?
     var updating = false
@@ -350,6 +359,7 @@ final class AppStore {
             daemonDown = false
             everLive = true
             Task { await refreshSide() }
+            Task { await loadWorkflows() }
             // Chats missed events while away: each loads again when opened.
             for id in state.chats.keys { state.chats[id]?.loaded = false }
             Task { await loadAppearance() }
@@ -378,6 +388,10 @@ final class AppStore {
             Task { await refreshSide() }
         }
         if ev.type == "update" { checkForUpdate() }
+        if ev.type == "workflows", let l = ev.workflows { applyWorkflows(l) }
+        if ev.type == "notify", let n = ev.notice {
+            notifier?.post(n, workTitle: n.work.flatMap { work($0)?.summary }, front: front, settings: settings)
+        }
         if ev.type == "appearance", let a = ev.appearance {
             ThemeStore.shared.apply(a)
             if ThemeStore.shared.current == nil { Task { await loadAppearance() } }
@@ -511,6 +525,7 @@ final class AppStore {
     // MARK: selection and chat
 
     func select(_ id: String?) {
+        if id != nil { showWorkflows = false }
         guard id != selectedID else { return }
         selectedID = id
         editingSummary = false
@@ -768,6 +783,73 @@ final class AppStore {
         }
         state.apply(Event(type: "created", work: w))
         select(w.id)
+    }
+
+    // MARK: workflows
+
+    func applyWorkflows(_ l: WorkflowList) {
+        workflows = l.workflows
+        workflowsOn = l.on
+    }
+
+    /// Reads the workflows and the lists their menus offer. A daemon from
+    /// before workflows has neither; the page then stays empty.
+    func loadWorkflows() async {
+        if let l = try? await client.workflows() { applyWorkflows(l) }
+        if let c = try? await client.workflowCatalog() { catalog = c }
+    }
+
+    func openWorkflows() {
+        showWorkflows = true
+        Task { await loadWorkflows() }
+    }
+
+    /// Turns a sentence into a draft rule; the daemon asks Claude Code.
+    func parseWorkflow(_ sentence: String) async throws -> WorkflowDraft {
+        try await client.parseWorkflow(sentence)
+    }
+
+    /// Saves a rule; throws what keeps it from being saved.
+    func saveWorkflow(_ w: Workflow) async throws {
+        _ = try await client.saveWorkflow(w)
+        await loadWorkflows()
+    }
+
+    func setWorkflowOn(_ w: Workflow, _ on: Bool) {
+        if let i = workflows.firstIndex(where: { $0.id == w.id }) {
+            workflows[i].on = on
+            workflowsOn = workflows.filter(\.on).count
+        }
+        run {
+            _ = try await self.client.setWorkflowOn(w.id, on)
+            await self.loadWorkflows()
+        }
+    }
+
+    func deleteWorkflow(_ w: Workflow) {
+        workflows.removeAll { $0.id == w.id }
+        workflowsOn = workflows.filter(\.on).count
+        run {
+            try await self.client.deleteWorkflow(w.id)
+            await self.loadWorkflows()
+        }
+    }
+
+    /// Runs an ask-first firing now, or skips it.
+    func decideRun(_ workID: String, _ r: WorkflowRun, run yes: Bool) {
+        decidingRuns.insert(r.id)
+        Task {
+            defer { decidingRuns.remove(r.id) }
+            do {
+                let done = try await client.decideRun(workID, r.id, run: yes)
+                var item = ChatItem(id: "wf-" + done.id, kind: ChatKind.workflow)
+                item.at = ISO8601DateFormatter().string(from: done.date)
+                item.workflow = done
+                if state.chats[workID]?.loaded == true { state.chats[workID]?.merge([item]) }
+            } catch {
+                self.error = error.localizedDescription
+            }
+        }
     }
 
     func openFolder(_ w: Work) {

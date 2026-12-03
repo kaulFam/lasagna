@@ -13,6 +13,8 @@ struct ChatItemView: View {
         case ChatKind.question: QuestionItem(item: item)
         case ChatKind.approval: ApprovalItem(item: item)
         case ChatKind.note: NoteItem(item: item)
+        case ChatKind.workflow:
+            if let r = item.workflow { WorkflowChatCard(run: r, work: work) }
         default: EmptyView()
         }
     }

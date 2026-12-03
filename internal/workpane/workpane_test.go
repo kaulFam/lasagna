@@ -375,3 +375,29 @@ func TestNeedsAnswerHint(t *testing.T) {
 		}
 	}
 }
+
+// An ask-first workflow shows on its work with what it will do; r runs it
+// and s skips it.
+func TestWorkflowAsks(t *testing.T) {
+	w := api.Work{ID: "w-1", Summary: "BIL-77 rate limit the export", Status: api.StatusIdle,
+		WorkflowAsks: []api.WorkflowRun{{ID: "wr-3", RuleName: "Address review comments", Why: "3 new review comments (#815)",
+			Plan: []string{`Tell the agent: "Address each review comment"`}}}}
+	var got []string
+	var m tea.Model = Model{id: "w-1", width: 60, decideRun: func(work, run string, yes bool) error {
+		got = append(got, fmt.Sprintf("%s %s %v", work, run, yes))
+		return nil
+	}}
+	m, _ = m.Update(eventMsg(api.Event{Type: "snapshot", Works: []api.Work{w}}))
+	view := ansi.Strip(m.View())
+	for _, want := range []string{"Workflow wants to run", "Address review comments: 3 new review comments", "will tell the agent", "r run now · s skip"} {
+		if !strings.Contains(view, want) {
+			t.Fatalf("view lacks %q:\n%s", want, view)
+		}
+	}
+	for _, k := range []string{"r", "s"} {
+		m, _ = m.Update(tea.KeyMsg{Type: tea.KeyRunes, Runes: []rune(k)})
+	}
+	if strings.Join(got, ",") != "w-1 wr-3 true,w-1 wr-3 false" {
+		t.Fatalf("decided %v", got)
+	}
+}

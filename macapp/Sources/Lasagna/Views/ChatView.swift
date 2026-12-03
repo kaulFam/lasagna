@@ -100,6 +100,9 @@ struct WorkHeader: View {
                 .background(Palette.node.opacity(0.12), in: Pill())
             }
             Spacer(minLength: 12)
+            if let n = work.workflows, n > 0 {
+                WorkflowsChip(count: n)
+            }
             if !work.isRemote && (work.buildBox != nil || !store.buildBoxes.isEmpty) {
                 BuildsChip(work: work)
             }
