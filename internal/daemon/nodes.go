@@ -81,7 +81,7 @@ func hashToken(t string) string {
 	return hex.EncodeToString(h[:])
 }
 
-// nodesWant reports whether the tailnet listener must stay up for nodes:
+// nodesWant reports whether the network listener must stay up for nodes:
 // some have joined, or an invite is waiting to be used.
 func (s *Server) nodesWant() bool {
 	h := s.hub()
@@ -105,8 +105,9 @@ func (s *Server) nodesWant() bool {
 }
 
 // Invite makes a one-time code another machine joins with. It serves this
-// daemon on the tailnet so the node can reach it; without Tailscale the
-// address is this daemon's own, which only works from this machine.
+// daemon on the network so the node can reach it, at the same host as the
+// web UI's link; without a network address the address is this daemon's
+// own, which only works from this machine.
 func (s *Server) Invite() (api.NodeInvite, error) {
 	code := randomHex(6)
 	exp := time.Now().Add(s.inviteTTL())
@@ -116,13 +117,15 @@ func (s *Server) Invite() (api.NodeInvite, error) {
 	h.mu.Unlock()
 
 	inv := api.NodeInvite{Code: code, Expires: exp.Unix()}
-	s.wmu.Lock()
-	err := s.startWebLocked()
+	host, err := s.networkHost()
 	if err == nil {
-		_, port, _ := net.SplitHostPort(s.web.addr)
-		inv.Main = net.JoinHostPort(s.web.host, port)
+		s.wmu.Lock()
+		if err = s.startWebLocked(); err == nil {
+			_, port, _ := net.SplitHostPort(s.web.addr)
+			inv.Main = net.JoinHostPort(host, port)
+		}
+		s.wmu.Unlock()
 	}
-	s.wmu.Unlock()
 	if err != nil {
 		inv.Main = s.mainAddr()
 		inv.Warning = fmt.Sprintf("%v; this address only works from this machine", err)
@@ -439,7 +442,7 @@ func (s *Server) RemoveNode(idOrName string) error {
 	}
 	s.dropConn(n.ID)
 	s.forgetNodeWorks(n.ID)
-	// The tailnet listener was only up for nodes: with none left, and the
+	// The network listener was only up for nodes: with none left, and the
 	// web UI off, it goes.
 	s.wmu.Lock()
 	if !s.web.enabled && !s.nodesWant() {

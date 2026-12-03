@@ -21,7 +21,7 @@ import (
 )
 
 // nodeDaemon is a set-up daemon without tmux, serving on addr ("" picks a
-// port). Its tailnet is missing, so an invite names its own address.
+// port). It finds no network address, so an invite names its own address.
 func nodeDaemon(t *testing.T, dir, addr string, db *store.Store) *daemon.Server {
 	t.Helper()
 	if db == nil {
@@ -45,7 +45,7 @@ func nodeDaemon(t *testing.T, dir, addr string, db *store.Store) *daemon.Server 
 	}
 	srv := &daemon.Server{Token: "test-token", Store: db, StateDir: dir, Version: "v1.0.0",
 		Addr: ln.Addr().String(), ReconnectMin: 20 * time.Millisecond, ReconnectMax: 100 * time.Millisecond,
-		Tailnet: func() (daemon.Tailnet, error) { return daemon.Tailnet{}, errors.New("no tailscale here") },
+		NetworkIP: func() (string, error) { return "", errors.New("no network address here") }, WebBind: "127.0.0.1",
 		// Never this machine's real Claude and gh: gh's check reads the
 		// keychain.
 		LoginCheck: func() []string { return nil }}

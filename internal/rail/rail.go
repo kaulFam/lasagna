@@ -47,7 +47,7 @@ type model struct {
 	height  int
 	// latest is a newer release the daemon knows of, or "".
 	latest string
-	// web is whether the web UI is served on the tailnet.
+	// web is whether the web UI is served to other devices.
 	web bool
 	// nodes is "connected/total" for the machines joined to this one, or
 	// empty when none have.

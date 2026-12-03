@@ -440,7 +440,7 @@ func (c *Client) Guard(g api.Guard) (api.GuardDecision, error) {
 	return d, err
 }
 
-// WebStatus says whether the web UI is served on the tailnet, with the
+// WebStatus says whether the web UI is served to other devices, with the
 // links that sign a browser in.
 func (c *Client) WebStatus() (api.WebStatus, error) {
 	var st api.WebStatus
@@ -448,7 +448,7 @@ func (c *Client) WebStatus() (api.WebStatus, error) {
 	return st, err
 }
 
-// SetWeb turns the web UI on the tailnet on or off. Turning it on fails,
+// SetWeb turns the web UI for other devices on or off. Turning it on fails,
 // with the status, when the daemon couldn't serve it.
 func (c *Client) SetWeb(on bool) (api.WebStatus, error) {
 	var st api.WebStatus

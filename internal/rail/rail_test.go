@@ -215,7 +215,7 @@ func TestClickAndWheel(t *testing.T) {
 	}
 }
 
-// The header says when the web UI is on the tailnet, and w is in the help.
+// The header says when the web UI is on for other devices, and w is in the help.
 func TestRailShowsWeb(t *testing.T) {
 	var m tea.Model = model{width: 40, height: 30}
 	if v := m.View(); strings.Contains(v, "web ●") || !strings.Contains(v, "w web") {

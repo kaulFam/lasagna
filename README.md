@@ -28,7 +28,7 @@ You've got five things on the go: a bug, two PRs waiting on review, a ticket nob
 | **More machines, more agents** | Add your other Macs and send work to whichever has room. Settings > Machines shows each one's CPU, memory and room for more agents. [More](#more-machines) |
 | **Links itself** | Tickets, PRs, docs and screenshots attach to the right work as the agent goes. [More](#works) |
 | **You approve what leaves** | Tickets, PRs and pushes wait for your yes, whatever mode Claude runs in. [More](#works) |
-| **Anywhere** | A terminal UI on tmux, a Mac app, and a web UI for your phone over Tailscale, all showing the same works. [More](#web-and-phone) |
+| **Anywhere** | A terminal UI on tmux, a Mac app, and a web UI for your phone and other devices, all showing the same works. [More](#web-and-phone) |
 
 ## Install
 
@@ -173,7 +173,7 @@ lasagna setup
 lasagna node invite
 
 # back on the new Mac: paste the command it printed
-lasagna join mac.tail1234.ts.net:7433 3f9a1c2b7d04
+lasagna join 192.168.1.20:7433 3f9a1c2b7d04
 ```
 
 - The new Mac dials out to the main one, so the main never needs its address. Its works appear on the main tagged `on mini`, live, and you drive them as if they were local: chat, terminal, approvals, diffs, completing.
@@ -240,7 +240,7 @@ The rail has a card per work, the agent sits in the middle, and the work pane sh
 | Rail | `p` | Pin or unpin |
 | Rail | `x` | Complete the work |
 | Rail | `h` | History of completed works |
-| Rail | `w` | Web: the link, on or off for your tailnet, open, copy |
+| Rail | `w` | Web: the link, on or off for other devices, open, copy |
 | Rail | `f` | Fit the window to this terminal |
 | Rail | `U` | Update, when a new version is out |
 | Rail | `q` | Leave; everything keeps running, and `lasagna` brings you back |
@@ -254,9 +254,11 @@ The mouse works too: click a card or an item, scroll the agent's output, hold Op
 
 ## Web and phone
 
-Press `w` on the rail (or run `lasagna web on`) to serve Lasagna on your [Tailscale](https://tailscale.com) address, then open the link on any of your devices. It looks and works like the Mac app: the works, the chat with its cards, the `/` menu and pickers, diffs and Commit & PR. On a phone you get the works list, then a work's chat, with the terminal one tap away and the keys a phone keyboard lacks (Esc, Ctrl-C, arrows, Shift-Tab, 1/2/3, y/n).
+Press `w` on the rail (or run `lasagna web on`) to serve Lasagna to your other devices, then open the link it shows, such as `http://192.168.1.20:7433`, on any of them. It looks and works like the Mac app: the works, the chat with its cards, the `/` menu and pickers, diffs and Commit & PR. On a phone you get the works list, then a work's chat, with the terminal one tap away and the keys a phone keyboard lacks (Esc, Ctrl-C, arrows, Shift-Tab, 1/2/3, y/n).
 
-The link carries your daemon's token, so opening it signs you in. Treat it like a key and keep it to your own devices. Without Tailscale it still works on the machine itself, at `http://127.0.0.1:7433`.
+With the web UI on, the daemon listens on every network interface of this machine, on the daemon's port (`web.port` in `~/.lasagna/config.yaml` picks another). The link names this machine's main IP address; set `web.host` to use a name or a different address instead. Lasagna only gives you the link: making sure your other devices can reach this machine is up to you. Joined machines (below) connect through the same address.
+
+The link carries your daemon's token, so opening it signs you in. Treat it like a key and keep it to your own devices. With the web UI off it still works on the machine itself, at `http://127.0.0.1:7433`.
 
 ## What the agent can do
 

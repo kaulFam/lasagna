@@ -116,7 +116,7 @@ struct WebSettings: View {
     var body: some View {
         Form {
             if let web {
-                Toggle("Serve the web UI on the tailnet", isOn: Binding(get: { web.enabled }, set: set))
+                Toggle("Serve the web UI to other devices", isOn: Binding(get: { web.enabled }, set: set))
                     .disabled(busy)
                 LabeledContent("Link") {
                     HStack {
@@ -127,6 +127,10 @@ struct WebSettings: View {
                         }
                         Button("Open") { store.open(web.url) }
                     }
+                }
+                if let u = web.urlNetwork, !u.isEmpty {
+                    Text("Open from your other devices: \(u). Make sure they can reach this machine.")
+                        .font(Theme.meta).foregroundStyle(.secondary).textSelection(.enabled)
                 }
                 Text("The link holds the daemon's token: keep it to your own devices.")
                     .font(Theme.meta).foregroundStyle(.secondary)

@@ -459,11 +459,11 @@ struct WebStatus: Codable, Hashable {
     var enabled: Bool
     var listening: String?
     var urlLocal: String?
-    var urlTailnet: String?
+    var urlNetwork: String?
     var error: String?
 
-    /// The link to give a browser: the tailnet one when it is served.
-    var url: String { (urlTailnet?.isEmpty == false ? urlTailnet : urlLocal) ?? "" }
+    /// The link to give a browser: the network one when it is served.
+    var url: String { (urlNetwork?.isEmpty == false ? urlNetwork : urlLocal) ?? "" }
 }
 
 struct NodeInvite: Codable, Hashable {

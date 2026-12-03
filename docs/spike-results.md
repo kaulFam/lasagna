@@ -75,7 +75,7 @@ Five repetitions with a 150 ms quiet window. A rerun with a 1 s quiet window (th
 - **tmux runs pane commands through the user's shell.** In zsh a word starting with `=` is expanded as a command path, so `attach -t =name` failed until it was quoted. Pass argv where possible and quote everything else.
 - **One window, several clients.** A remote viewer attaching to a space resizes the window for everyone on it, because `window-size latest` is the default. Remote attach should use its own grouped session (`new-session -t <space>`), so local and remote clients can each keep their size.
 - **PTY sizing:** the stream starts at 80×24 until the client's `resize` message arrives. Clients have to send it first.
-- **Auth:** this is a single shared token, and nothing is encrypted. That's fine on localhost or Tailscale, not on a public interface.
+- **Auth:** this is a single shared token, and nothing is encrypted. That's fine on localhost or a private network you trust, not on a public interface.
 - **tmux versions:** this was tested on tmux 3.8. Popups need 3.2 or newer.
 
 ## Proposed design (one page)
@@ -93,14 +93,14 @@ Five repetitions with a 150 ms quiet window. A rerun with a 1 s quiet window (th
 - **Clients:** a UI keeps a list of nodes (name, URL, token) and opens `/events` on each, so the rail is the merged list labelled by node. Creating a space means choosing a node.
   - Local spaces attach straight to tmux, for the fastest path.
   - Remote spaces attach through `/attach`, rendered by a terminal widget in the TUI (or xterm.js / SwiftTerm in the Mac app).
-- **Auth:** each node has a token per client, created on the node and pasted into the UI. The daemon listens on localhost by default, and on a Tailscale address when told to. TLS comes later, if it ever leaves the tailnet.
+- **Auth:** each node has a token per client, created on the node and pasted into the UI. The daemon listens on localhost by default, and on the network when told to. TLS comes later, if it ever leaves a trusted network.
 - **Status:** Claude Code hooks call the node (a tiny `lasagna hook` command that posts to the daemon's socket). The daemon turns hook events into working, waiting, needs-input and done, and pushes them on `/events`. Nothing reads terminal output.
 - **Staged plan:**
   1. Node daemon: spaces as worktree + tmux session, a SQLite store, `/events`, `/attach`, hook-driven status.
   2. Rail TUI as the first client: one process per client, popups, never resizing the agent pane.
   3. Work dir: config, `setup` with Claude, readiness, the prefix map, the repo picker.
   4. Ticket spaces across repos.
-  5. Several nodes in one UI, and remote boxes over Tailscale.
+  5. Several nodes in one UI, and remote boxes over the network.
   6. Mac app on the same API.
 
 ## Trying it by hand
