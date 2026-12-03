@@ -121,3 +121,39 @@ func TestParseWithFakeClaude(t *testing.T) {
 		}
 	}
 }
+
+// A review by another agent ends the way the rule says: fix (the default),
+// report in the chat, or comment on the PR; anything else is refused.
+func TestReviewOutcome(t *testing.T) {
+	h := Have{Helpers: []string{"astra"}}
+	rule := func(outcome string) api.Workflow {
+		return Clean(api.Workflow{Name: "Review", Trigger: api.WorkflowTrigger{Kind: api.TriggerPROpened},
+			Actions: []api.WorkflowAction{{Kind: api.ActionReviewHelper, Helper: "astra", Outcome: outcome}}})
+	}
+	if got := rule("").Actions[0].Outcome; got != api.OutcomeFix {
+		t.Fatalf("default outcome %q", got)
+	}
+	for _, o := range []string{api.OutcomeFix, api.OutcomeReport, api.OutcomeComment} {
+		if p := Validate(rule(o), h); len(p) != 0 {
+			t.Errorf("%s refused: %v", o, p)
+		}
+	}
+	if p := Validate(rule("merge"), h); len(p) != 1 {
+		t.Errorf("unknown outcome: %v", p)
+	}
+	url := "https://github.com/acme/api/pull/815"
+	want := map[string]string{
+		api.OutcomeFix:     "fix what it found",
+		api.OutcomeReport:  "post its findings here in the chat",
+		api.OutcomeComment: "comment on the PR",
+	}
+	for o, phrase := range want {
+		msg := ReviewMessage("astra", url, o)
+		if !strings.Contains(msg, "astra") || !strings.Contains(msg, url) || !strings.Contains(msg, phrase) {
+			t.Errorf("%s: %s", o, msg)
+		}
+		if o != api.OutcomeFix && !strings.Contains(msg, "Change") {
+			t.Errorf("%s doesn't say to change nothing: %s", o, msg)
+		}
+	}
+}

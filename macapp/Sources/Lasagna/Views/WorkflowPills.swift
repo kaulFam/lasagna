@@ -57,20 +57,22 @@ struct RulePill<Popup: View>: View {
     var disabled = false
     @ViewBuilder let popup: (_ close: @escaping () -> Void) -> Popup
     @State private var open = false
+    @State private var hovering = false
 
     var body: some View {
         let r = Theme.r(8)
         Button { open = true } label: {
             HStack(spacing: 6) {
                 Text(text).lineLimit(1)
-                Text("▾").foregroundStyle(missing ? Palette.danger : Palette.muted)
+                Image(systemName: "chevron.down")
+                    .font(.ui(size: 9, weight: .semibold))
+                    .foregroundStyle(missing ? Palette.danger : Palette.muted)
             }
             .font(.ui(size: 13, weight: accent || missing ? .semibold : .regular))
             .foregroundStyle(missing ? Palette.danger : Palette.text)
             .padding(.horizontal, 10)
             .frame(height: 28)
-            .background(missing ? Palette.dangerSurface : accent ? Palette.primary.opacity(0.16) : Palette.raised,
-                        in: RoundedRectangle(cornerRadius: r, style: .continuous))
+            .background(fill, in: RoundedRectangle(cornerRadius: r, style: .continuous))
             .overlay {
                 if missing {
                     RoundedRectangle(cornerRadius: r, style: .continuous)
@@ -84,12 +86,20 @@ struct RulePill<Popup: View>: View {
         }
         .buttonStyle(.plain)
         .disabled(disabled)
+        .onHover { hovering = $0 }
+        .help("Change this")
         .popover(isPresented: $open, arrowEdge: .bottom) {
             popup { open = false }
                 .padding(6)
                 .frame(width: 300)
                 .background(Palette.card)
         }
+    }
+
+    private var fill: Color {
+        if missing { return Palette.dangerSurface }
+        if hovering || open { return Palette.hover }
+        return accent ? Palette.primary.opacity(0.16) : Palette.raised
     }
 }
 
@@ -312,7 +322,10 @@ struct ActionMenu: View {
                 MenuHeading(text: g.group, first: n == 0)
                 ForEach(g.items) { it in
                     MenuRow(text: it.label + (it.value != nil ? "…" : ""), checked: action.kind == it.id) {
-                        if action.kind != it.id { action = WorkflowAction(kind: it.id) }
+                        if action.kind != it.id {
+                            action = WorkflowAction(kind: it.id)
+                            if it.id == WorkflowActionKind.reviewHelper { action.outcome = ReviewOutcome.fix }
+                        }
                         if it.value == nil { (add ?? close)() }
                     }
                 }
@@ -352,6 +365,15 @@ struct ActionValue: View {
         case WorkflowActionKind.moveTicket:
             MenuField(label: "STATUS", prompt: "Done", text: text(\.status), onSubmit: done)
         case WorkflowActionKind.reviewHelper:
+            MenuHeading(text: "Then")
+            Picker("Then", selection: Binding(get: { action.outcome ?? ReviewOutcome.fix }, set: { action.outcome = $0 })) {
+                ForEach(catalog.reviewOutcomes) { o in Text(o.label).tag(o.id) }
+            }
+            .pickerStyle(.segmented)
+            .labelsHidden()
+            .font(.ui(size: 12))
+            .padding(.horizontal, 10)
+            .padding(.vertical, 4)
             MenuHeading(text: "Helpers")
             if catalog.helpers.isEmpty {
                 Text("No helpers are set up. Settings › Models shows how.")
@@ -382,12 +404,13 @@ struct ActionValue: View {
     }
 }
 
-/// The [+] at the end of a rule: choose an action, give it what it needs,
-/// and it joins the sentence.
+/// "+ Add step" at the end of a rule: choose an action, give it what it
+/// needs, and it joins the sentence.
 struct AddActionPill: View {
     let catalog: WorkflowCatalog
     let add: (WorkflowAction) -> Void
     @State private var open = false
+    @State private var hovering = false
     @State private var draft = WorkflowAction(kind: "")
 
     var body: some View {
@@ -395,15 +418,19 @@ struct AddActionPill: View {
             draft = WorkflowAction(kind: "")
             open = true
         } label: {
-            Text("+")
-                .font(.ui(size: 14, weight: .semibold))
-                .foregroundStyle(Palette.muted)
-                .frame(width: 28, height: 28)
+            Label("Add step", systemImage: "plus")
+                .font(.ui(size: 13, weight: .medium))
+                .foregroundStyle(Palette.text2)
+                .padding(.horizontal, 10)
+                .frame(height: 28)
+                .background(hovering || open ? Palette.hover : .clear,
+                            in: RoundedRectangle(cornerRadius: Theme.r(8), style: .continuous))
                 .overlay(RoundedRectangle(cornerRadius: Theme.r(8), style: .continuous)
                     .strokeBorder(Palette.border, style: StrokeStyle(lineWidth: 1, dash: [3, 3])))
                 .contentShape(Rectangle())
         }
         .buttonStyle(.plain)
+        .onHover { hovering = $0 }
         .help("Add a step")
         .popover(isPresented: $open, arrowEdge: .bottom) {
             ActionMenu(action: $draft, catalog: catalog, close: { open = false }, addLabel: "Add", add: {
@@ -414,28 +441,5 @@ struct AddActionPill: View {
             .frame(width: 300)
             .background(Palette.card)
         }
-    }
-}
-
-/// An on/off switch drawn in the theme's colours.
-struct OnSwitch: View {
-    let on: Bool
-    var help = ""
-    let toggle: () -> Void
-
-    var body: some View {
-        Button(action: toggle) {
-            ZStack(alignment: on ? .trailing : .leading) {
-                Pill().fill(on ? Palette.success : Palette.input).frame(width: 34, height: 20)
-                Circle().fill(Palette.card).frame(width: 16, height: 16).padding(2)
-                    .shadow(color: .black.opacity(0.2), radius: 1, y: 1)
-            }
-            .frame(width: 34, height: 20)
-            .contentShape(Rectangle())
-        }
-        .buttonStyle(.plain)
-        .help(help)
-        .accessibilityLabel(help)
-        .accessibilityValue(on ? "on" : "off")
     }
 }

@@ -102,7 +102,8 @@ func Schema(h Have) map[string]any {
 				"items": map[string]any{
 					"type": "object", "additionalProperties": false, "required": []string{"kind"},
 					"properties": map[string]any{"kind": enum(ids(Actions)), "text": str, "helper": helperProp,
-						"reviewer": str, "status": str, "box": str},
+						"reviewer": str, "status": str, "box": str,
+						"outcome": enum([]string{api.OutcomeFix, api.OutcomeReport, api.OutcomeComment})},
 				},
 			},
 			"ask_first":   map[string]any{"type": "boolean"},
@@ -157,6 +158,7 @@ Rules:
 - Split the sentence into parts and list each in parts with its role. A part Lasagna can do is mapped, with as set to the trigger, scope or action label it became.
 - A part Lasagna can't do (another app like Slack or email, a time of day, a person's mention, anything not listed) is mapped false, with a short reason ("Lasagna doesn't watch Slack.") and in closest one to three labels from the lists above that come nearest (for a trigger, the nearest triggers; for an action, the nearest actions). Always give closest for an unmapped part.
 - Leave out actions you couldn't map; use trigger kind "none" if the trigger couldn't be mapped.
+- review_helper's outcome: "fix" when the agent should apply the findings ("review and fix", or nothing said), "report" when it should only tell you what was found ("just review it", "tell me what it finds"), "comment" when the findings go on the PR as a comment ("leave a comment", "post the review on the PR").
 - "ask me first", "check with me" set ask_first. once_per_pr is true unless the sentence says every time.
 - name is a short title of two to four words.
 - Answer with the JSON object only.`

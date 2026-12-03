@@ -89,7 +89,17 @@ type WorkflowAction struct {
 	Reviewer string `json:"reviewer,omitempty" yaml:"reviewer,omitempty"`
 	Status   string `json:"status,omitempty" yaml:"status,omitempty"`
 	Box      string `json:"box,omitempty" yaml:"box,omitempty"`
+	// Outcome is what review_helper does with the findings: fix (the
+	// default, also when empty), report or comment.
+	Outcome string `json:"outcome,omitempty" yaml:"outcome,omitempty"`
 }
+
+// What a review by another agent ends with.
+const (
+	OutcomeFix     = "fix"     // apply the fixes and reply on the PR
+	OutcomeReport  = "report"  // post the findings in the chat, change nothing
+	OutcomeComment = "comment" // post the findings as a PR comment, change no code
+)
 
 // States of a firing.
 const (
@@ -143,6 +153,8 @@ type WorkflowCatalog struct {
 	Repos    []string      `json:"repos"`
 	Machines []string      `json:"machines"`
 	Boxes    []string      `json:"boxes"`
+	// Outcomes are what a review by another agent can end with.
+	Outcomes []CatalogItem `json:"outcomes"`
 }
 
 // CatalogItem is one trigger, scope or action: its id, how the UI names it,

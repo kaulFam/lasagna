@@ -16,18 +16,30 @@ struct WorkflowChatCard: View {
         }
     }
 
+    private var failed: Bool { run.state == RunState.failed }
+    private var skipped: Bool { run.state == RunState.skipped }
+
     private var ran: some View {
         HStack(alignment: .top, spacing: 10) {
-            Text("⚡").font(.ui(size: 13)).foregroundStyle(Palette.pasta).padding(.top, 1)
+            Image(systemName: "bolt.fill").font(.ui(size: 12))
+                .foregroundStyle(failed ? Palette.danger : skipped ? Palette.muted : Palette.pasta).padding(.top, 2)
             VStack(alignment: .leading, spacing: 4) {
                 HStack(alignment: .firstTextBaseline, spacing: 6) {
                     Text(run.ruleName).font(.ui(size: 13, weight: .semibold)).foregroundStyle(Palette.text)
-                    Text(headline).font(.ui(size: 12)).foregroundStyle(Palette.muted).lineLimit(1)
+                    if failed {
+                        Label("Failed", systemImage: "exclamationmark.circle.fill")
+                            .font(.ui(size: 12, weight: .semibold)).foregroundStyle(Palette.danger)
+                    } else if skipped {
+                        Text("Skipped").font(.ui(size: 12, weight: .semibold)).foregroundStyle(Palette.muted)
+                    }
                     Spacer(minLength: 8)
                     Text(RuleText.ago(run.date)).font(.ui(size: 11)).foregroundStyle(Palette.faint)
                 }
-                if let lines = body(for: run), !lines.isEmpty {
-                    Text(lines).font(.ui(size: 12)).foregroundStyle(Palette.text2).textSelection(.enabled)
+                Text(headline).font(.ui(size: 12)).foregroundStyle(Palette.muted)
+                    .fixedSize(horizontal: false, vertical: true)
+                ForEach(Array(lines.enumerated()), id: \.offset) { _, l in
+                    Text(l).font(.ui(size: 12)).foregroundStyle(skipped ? Palette.muted : Palette.text2)
+                        .textSelection(.enabled)
                         .fixedSize(horizontal: false, vertical: true)
                 }
                 if let e = run.error, !e.isEmpty {
@@ -36,55 +48,62 @@ struct WorkflowChatCard: View {
                 }
             }
         }
-        .padding(.horizontal, 12)
+        .padding(.horizontal, Theme.medium)
         .padding(.vertical, 10)
         .frame(maxWidth: .infinity, alignment: .leading)
-        .surface(Palette.card, radius: 12)
+        .surface(failed ? Palette.dangerSurface : Palette.card, radius: 12,
+                 stroke: failed ? Palette.danger.opacity(0.5) : Palette.border)
     }
 
     private var headline: String {
         switch run.state {
-        case RunState.running: return "running: " + run.why
-        case RunState.skipped: return "skipped: " + run.why
-        case RunState.failed: return "ran because " + run.why + ", and stopped"
-        default: return "ran because " + run.why
+        case RunState.running: return "Running because " + run.why
+        case RunState.skipped: return "You skipped it. It would have run because " + run.why
+        case RunState.failed: return "Ran because " + run.why + ", and stopped"
+        default: return "Ran because " + run.why
         }
     }
 
-    private func body(for r: WorkflowRun) -> String? {
-        if r.state == RunState.running || r.state == RunState.skipped { return (r.plan ?? []).joined(separator: " · ") }
-        return (r.did ?? []).joined(separator: " · ")
+    /// What it did, or for a run that didn't, what it would have done.
+    private var lines: [String] {
+        switch run.state {
+        case RunState.running: return (run.plan ?? []).map { "Doing: " + $0 }
+        case RunState.skipped: return (run.plan ?? []).map { "Would have: " + lowerFirst($0) }
+        default: return (run.did ?? []).map { "✓ " + $0 }
+        }
     }
 
     private var pending: some View {
         let busy = store.decidingRuns.contains(run.id)
-        return VStack(alignment: .leading, spacing: 8) {
+        return VStack(alignment: .leading, spacing: Theme.small) {
             HStack(alignment: .firstTextBaseline, spacing: 6) {
-                Text("⚡").font(.ui(size: 13)).foregroundStyle(Palette.warning)
+                Image(systemName: "bolt.fill").font(.ui(size: 12)).foregroundStyle(Palette.warning)
                 Text(run.ruleName).font(.ui(size: 13, weight: .semibold)).foregroundStyle(Palette.text)
-                Text("wants to run: " + run.why).font(.ui(size: 12)).foregroundStyle(Palette.warning).lineLimit(1)
                 Spacer(minLength: 8)
                 Text(RuleText.ago(run.date)).font(.ui(size: 11)).foregroundStyle(Palette.faint)
             }
+            Text("Wants to run: " + run.why).font(.ui(size: 12, weight: .medium)).foregroundStyle(Palette.warning)
+                .fixedSize(horizontal: false, vertical: true)
             ForEach(Array((run.plan ?? []).enumerated()), id: \.offset) { _, line in
                 Text("Will " + lowerFirst(line)).font(.ui(size: 12)).foregroundStyle(Palette.text2)
                     .fixedSize(horizontal: false, vertical: true)
             }
-            HStack(spacing: 8) {
-                Button("Run now") { store.decideRun(work.id, run, run: true) }
-                    .buttonStyle(LasagnaButton(kind: .primary))
-                Button("Skip") { store.decideRun(work.id, run, run: false) }
-                    .buttonStyle(LasagnaButton())
+            HStack(spacing: Theme.small) {
+                Group {
+                    Button("Run now") { store.decideRun(work.id, run, run: true) }
+                        .buttonStyle(LasagnaButton(kind: .primary))
+                    Button("Skip") { store.decideRun(work.id, run, run: false) }
+                        .buttonStyle(LasagnaButton(kind: .secondary))
+                }
+                .disabled(busy || work.isOffline)
                 if busy { ProgressView().controlSize(.small) }
                 Spacer()
-                Button("Edit workflow") { store.openWorkflows() }
-                    .buttonStyle(.plain)
-                    .font(.ui(size: 12))
-                    .foregroundStyle(Palette.muted)
+                Button("Edit workflow") { store.openWorkflows(rule: run.rule) }
+                    .buttonStyle(LasagnaButton(kind: .secondary))
+                    .help("Open this workflow on the Workflows page")
             }
-            .disabled(busy || work.isOffline)
         }
-        .padding(.horizontal, 12)
+        .padding(.horizontal, Theme.medium)
         .padding(.vertical, 10)
         .frame(maxWidth: .infinity, alignment: .leading)
         .surface(Palette.warning.opacity(0.08), radius: 12, stroke: Palette.warning.opacity(0.55))

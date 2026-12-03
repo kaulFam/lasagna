@@ -98,6 +98,18 @@ struct WorkflowAction: Codable, Hashable {
     var reviewer: String?
     var status: String?
     var box: String?
+    /// What a review does with what it found: fix (the default), report or
+    /// comment.
+    var outcome: String?
+}
+
+enum ReviewOutcome {
+    static let fix = "fix"
+    static let standard = [
+        CatalogItem(id: "fix", label: "fix findings"),
+        CatalogItem(id: "report", label: "report"),
+        CatalogItem(id: "comment", label: "comment on PR"),
+    ]
 }
 
 struct WorkflowRun: Codable, Hashable, Identifiable {
@@ -143,6 +155,10 @@ struct WorkflowCatalog: Codable, Hashable {
     var repos: [String]
     var machines: [String]
     var boxes: [String]
+    /// What a review can do with its findings; older daemons don't say.
+    var outcomes: [CatalogItem]?
+
+    var reviewOutcomes: [CatalogItem] { (outcomes?.isEmpty == false ? outcomes : nil) ?? ReviewOutcome.standard }
 
     /// The items of a list grouped as their menus show them, in order.
     static func grouped(_ items: [CatalogItem]) -> [(group: String, items: [CatalogItem])] {
@@ -258,7 +274,8 @@ enum RuleText {
         case WorkflowActionKind.notify:
             return v(a.text).map { "Notify me: “\(short($0, 28))”" } ?? "Notify me…"
         case WorkflowActionKind.reviewHelper:
-            return v(a.helper).map { "Review with \($0)" } ?? "Review with…"
+            let outcome = cat.reviewOutcomes.first { $0.id == (a.outcome ?? ReviewOutcome.fix) }?.label ?? "fix findings"
+            return v(a.helper).map { "Review with \($0) → \(outcome)" } ?? "Review with…"
         case WorkflowActionKind.requestReviewer:
             return v(a.reviewer).map { "Request review from \($0)" } ?? "Request a reviewer…"
         case WorkflowActionKind.moveTicket:
@@ -309,6 +326,37 @@ enum RuleText {
         case ..<172_800: return "yesterday"
         default: return "\(s / 86400) days ago"
         }
+    }
+
+    /// The rule in words: "When PR opened in any work → Review with codex".
+    static func summary(_ w: Workflow, _ cat: WorkflowCatalog) -> String {
+        var parts = ["When " + (trigger(w.trigger, cat) ?? "(no trigger)") + " in " + scope(w.scope)]
+        parts += w.actions.map { action($0, cat) }
+        return parts.joined(separator: " → ")
+    }
+
+    /// How a run ended, as a word.
+    static func outcome(_ state: String) -> String {
+        switch state {
+        case RunState.done: return "Done"
+        case RunState.failed: return "Failed"
+        case RunState.skipped: return "Skipped"
+        case RunState.pending: return "Waiting for you"
+        case RunState.running: return "Running"
+        default: return state
+        }
+    }
+
+    /// The work or PR a run was about.
+    static func on(_ r: WorkflowRun) -> String? {
+        if let ref = r.ref, !ref.isEmpty { return ref }
+        if let s = r.workSummary, !s.isEmpty { return s }
+        return nil
+    }
+
+    /// "12 min ago on api #815 · Done".
+    static func lastRanShort(_ r: WorkflowRun) -> String {
+        ago(r.date) + (on(r).map { " on " + $0 } ?? "") + " · " + outcome(r.state)
     }
 
     /// "last ran 12 min ago on api #815", or "never ran".

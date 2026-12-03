@@ -336,11 +336,14 @@ enum SampleData {
         }
         return [
             rule("wf-1", "Codex review", "pr_opened", [
-                WorkflowAction(kind: "review_helper", helper: "codex"),
+                WorkflowAction(kind: "review_helper", helper: "codex", outcome: "fix"),
                 WorkflowAction(kind: "tell_agent", text: "Fix what Codex found"),
                 WorkflowAction(kind: "notify", text: "Codex reviewed {pr}"),
             ], last: run("wr-1", rule: "wf-1", name: "Codex review", why: "a PR was opened (#815)", ref: "billing-service #815",
                          state: "done", ago: 720)),
+            rule("wf-5", "Second opinion on ready", "pr_ready", [
+                WorkflowAction(kind: "review_helper", helper: "sol", outcome: "comment"),
+            ]),
             rule("wf-2", "Fix CI", "checks_failed", [
                 WorkflowAction(kind: "tell_agent", text: "Read the failing checks ({ci_failures}) and fix them"),
             ], last: run("wr-2", rule: "wf-2", name: "Fix CI", why: "checks failed (#412)", ref: "web #412", state: "done", ago: 26 * 3600)),
@@ -393,6 +396,12 @@ enum SampleData {
                                           "Told the agent: \"Fix what Codex found and reply on the PR.\""], ago: 50)),
             ChatItem(id: "a2", kind: ChatKind.assistant, at: ago(30),
                      markdown: "Codex flagged 3 things on #815. Fixing the missing retry header first, then the two test gaps."),
+            item({
+                var r = run("wr-9", rule: "wf-3", name: "Ticket to Done on merge", why: "the PR was merged (#810)",
+                            ref: "billing-service #810", state: "failed", did: [], ago: 40)
+                r.error = "Move BIL-77 to Done: acli: no transition to Done from In Review"
+                return r
+            }()),
             item(run("wr-8", rule: "wf-4", name: "Address review comments", why: "3 new review comments (#815)",
                      ref: "billing-service #815", state: "pending",
                      plan: ["Tell the agent: \"Address each review comment and reply on the PR.\""], ago: 5)),

@@ -136,7 +136,7 @@ final class SnapshotTests: XCTestCase {
             }
             .padding(24)
             .background(Palette.canvas)
-            .environment(SampleData.store())), CGSize(width: 760, height: 420)),
+            .environment(SampleData.store())), CGSize(width: 760, height: 560)),
             ("box-running", AnyView(VStack(alignment: .leading, spacing: 14) {
                 ToolGroup(item: SampleData.runningOnBox)
                 WorkingLine(since: Date().addingTimeInterval(-568))
@@ -177,9 +177,17 @@ final class SnapshotTests: XCTestCase {
             ("workflows-page", AnyView(RootView().environment({
                 let s = SampleData.store()
                 s.showWorkflows = true
+                s.revealRule = "wf-2"
                 return s
             }())), CGSize(width: 1360, height: 820)),
-            ("workflows-draft-ok", AnyView(WorkflowsPage(previewDraft: SampleData.draftOK)
+            ("workflows-empty", AnyView(RootView().environment({
+                let s = SampleData.store()
+                s.showWorkflows = true
+                s.workflows = []
+                s.workflowsOn = 0
+                return s
+            }())), CGSize(width: 1360, height: 820)),
+            ("workflows-draft-ok", AnyView(WorkflowsPage(previewDraft: SampleData.draftOK, previewSentence: SampleData.draftOK.workflow.sentence ?? "")
                 .environment(SampleData.store())), CGSize(width: 1000, height: 640)),
             ("workflows-draft-invalid", AnyView(WorkflowsPage(previewDraft: SampleData.draftInvalid,
                                                               previewSentence: SampleData.draftInvalid.workflow.sentence ?? "")

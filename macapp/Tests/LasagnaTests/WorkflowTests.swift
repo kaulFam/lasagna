@@ -41,4 +41,37 @@ final class WorkflowTests: XCTestCase {
         w.actions[0].status = "Done"
         XCTAssertEqual(RuleText.problems(w), [])
     }
+
+    /// A part Lasagna can't do stays unresolved through unrelated edits,
+    /// and the status row and Save follow the same result.
+    func testDraftResolvesOnlyTheUnmappedPart() {
+        var w = Workflow()
+        w.name = "Summarize on mention"
+        w.actions = [WorkflowAction(kind: "tell_agent", text: "Summarize the PR thread")]
+        var d = NewRuleDraft(workflow: w, parts: [
+            WorkflowPart(text: "when someone mentions me in slack", role: "trigger", mapped: false,
+                         reason: "Lasagna doesn't watch Slack.", closest: ["New review comments"]),
+        ], problems: [NewRuleDraft.partProblem, "choose a trigger"])
+        XCTAssertFalse(d.canSave)
+
+        d.workflow.scope = WorkflowScope(kind: "repo", value: "api")
+        guard case let .problem(reason, closest) = d.status else { return XCTFail("\(d.status)") }
+        XCTAssertTrue(reason.hasPrefix("Lasagna doesn't watch Slack."))
+        XCTAssertEqual(closest, ["New review comments"])
+        XCTAssertFalse(d.canSave)
+
+        d.workflow.trigger = WorkflowTrigger(kind: "review_comments")
+        XCTAssertTrue(d.unresolved.isEmpty)
+        XCTAssertEqual(d.status, .checking, "an edited rule waits for the daemon's check")
+        XCTAssertFalse(d.canSave)
+
+        d.problems = ["there is no repo \"api\""]
+        d.checked = d.workflow.forSaving
+        XCTAssertEqual(d.status, .problem("There is no repo \"api\".", closest: []))
+        XCTAssertFalse(d.canSave)
+
+        d.problems = []
+        XCTAssertEqual(d.status, .ready)
+        XCTAssertTrue(d.canSave)
+    }
 }

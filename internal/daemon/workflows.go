@@ -397,7 +397,7 @@ func describe(a api.WorkflowAction, v workflows.Values) string {
 	case api.ActionTellAgent:
 		return fmt.Sprintf("Tell the agent: %q", workflows.Fill(a.Text, v))
 	case api.ActionReviewHelper:
-		return "Have " + a.Helper + " review the PR"
+		return "Have " + a.Helper + " review the PR → " + workflows.OutcomeLabel(a.Outcome)
 	case api.ActionRequestReviewer:
 		return "Request a review from " + a.Reviewer
 	case api.ActionNotify:
@@ -571,9 +571,8 @@ func (s *Server) act(w api.Work, a api.WorkflowAction, ev workflows.Event, r api
 		if v.PRURL != "" {
 			target = v.PRURL
 		}
-		msg := fmt.Sprintf("Have the %s helper review %s: hand it the review with the brigade `run` tool (model %s) and `wait` for its reply. "+
-			"Then fix what it found that holds up, and reply on the PR with what you changed.", a.Helper, target, a.Helper)
-		return s.tellFor(w, msg, "Asked the agent to have "+a.Helper+" review "+orThe(v.PR, "the PR")), nil
+		msg := workflows.ReviewMessage(a.Helper, target, a.Outcome)
+		return s.tellFor(w, msg, "Asked the agent to have "+a.Helper+" review "+orThe(v.PR, "the PR")+" → "+workflows.OutcomeLabel(a.Outcome)), nil
 	case api.ActionRequestReviewer:
 		if v.PRURL == "" {
 			return "", errors.New("the work has no open pull request")

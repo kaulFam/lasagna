@@ -110,7 +110,7 @@ func Catalog(h Have) api.WorkflowCatalog {
 		return l
 	}
 	return api.WorkflowCatalog{Triggers: Triggers, Scopes: Scopes, Actions: Actions,
-		Helpers: nz(h.Helpers), Repos: nz(h.Repos), Machines: nz(h.Machines), Boxes: append([]string{api.ThisMac}, h.Boxes...)}
+		Helpers: nz(h.Helpers), Repos: nz(h.Repos), Machines: nz(h.Machines), Boxes: append([]string{api.ThisMac}, h.Boxes...), Outcomes: Outcomes}
 }
 
 func has(list []string, v string) bool {
@@ -170,6 +170,11 @@ func Validate(w api.Workflow, h Have) []string {
 			if !has(h.Helpers, a.Helper) {
 				out = append(out, fmt.Sprintf("%s: there is no helper %q (helpers: %s)", n, a.Helper, orNone(h.Helpers)))
 			}
+			switch a.Outcome {
+			case "", api.OutcomeFix, api.OutcomeReport, api.OutcomeComment:
+			default:
+				out = append(out, fmt.Sprintf("%s: %q isn't an outcome (fix, report or comment)", n, a.Outcome))
+			}
 		case api.ActionRequestReviewer:
 			if strings.TrimSpace(a.Reviewer) == "" || strings.ContainsAny(a.Reviewer, " \t,") {
 				out = append(out, n+": name one GitHub user or team (org/team)")
@@ -216,6 +221,13 @@ func Clean(w api.Workflow) api.Workflow {
 		a.Text, a.Helper, a.Reviewer = strings.TrimSpace(a.Text), strings.TrimSpace(a.Helper), strings.TrimSpace(a.Reviewer)
 		a.Status, a.Box = strings.TrimSpace(a.Status), strings.TrimSpace(a.Box)
 		a.Reviewer = strings.TrimPrefix(a.Reviewer, "@")
+		a.Outcome = strings.ToLower(strings.TrimSpace(a.Outcome))
+		if a.Kind == api.ActionReviewHelper && a.Outcome == "" {
+			a.Outcome = api.OutcomeFix
+		}
+		if a.Kind != api.ActionReviewHelper {
+			a.Outcome = ""
+		}
 		w.Actions[i] = a
 	}
 	if w.Actions == nil {
@@ -298,4 +310,35 @@ func Find(rules []api.Workflow, idOrName string) (int, bool) {
 		}
 	}
 	return -1, false
+}
+
+// Outcomes are review_helper's outcomes, for the menus.
+var Outcomes = []api.CatalogItem{
+	{ID: api.OutcomeFix, Label: "fix findings"},
+	{ID: api.OutcomeReport, Label: "report"},
+	{ID: api.OutcomeComment, Label: "comment on PR"},
+}
+
+// OutcomeLabel names an outcome: "fix findings", "report", "comment on PR".
+func OutcomeLabel(id string) string {
+	if id == "" {
+		id = api.OutcomeFix
+	}
+	if it, ok := find(Outcomes, id); ok {
+		return it.Label
+	}
+	return id
+}
+
+// ReviewMessage is what the work's agent is told for review_helper: have
+// the helper review target, then what to do with its findings.
+func ReviewMessage(helper, target, outcome string) string {
+	ask := fmt.Sprintf("Have the %s helper review %s: hand it the review with the brigade `run` tool (model %s) and `wait` for its reply. ", helper, target, helper)
+	switch outcome {
+	case api.OutcomeReport:
+		return ask + "Then post its findings here in the chat, as a short list. Change nothing: no edits, commits or PR comments."
+	case api.OutcomeComment:
+		return ask + "Then post its findings as one comment on the PR (gh pr comment). Change no code and push nothing."
+	}
+	return ask + "Then fix what it found that holds up, and reply on the PR with what you changed."
 }

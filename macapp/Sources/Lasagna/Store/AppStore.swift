@@ -227,6 +227,8 @@ final class AppStore {
     var catalog = WorkflowCatalog.standard
     /// The Workflows page fills the main area instead of a work.
     var showWorkflows = false
+    /// A rule the Workflows page scrolls to and opens for editing.
+    var revealRule: String?
     /// Ask-first firings being run or skipped now.
     var decidingRuns: Set<String> = []
 
@@ -799,9 +801,15 @@ final class AppStore {
         if let c = try? await client.workflowCatalog() { catalog = c }
     }
 
-    func openWorkflows() {
+    func openWorkflows(rule: String? = nil) {
         showWorkflows = true
+        revealRule = rule
         Task { await loadWorkflows() }
+    }
+
+    /// What the daemon says keeps a rule from being saved.
+    func checkWorkflow(_ w: Workflow) async throws -> [String] {
+        try await client.checkWorkflow(w)
     }
 
     /// Turns a sentence into a draft rule; the daemon asks Claude Code.

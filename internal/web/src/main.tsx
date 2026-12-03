@@ -2030,6 +2030,12 @@ function Main({ onLogout }: { onLogout: () => void }) {
   }, []);
   useEffect(() => { if (live) refreshSide(); }, [live, nodesTick]);
   useEffect(() => { if (live) api('/workflows').then(setWfList).catch(() => {}); }, [live]);
+  // "Edit workflow" on a chat card opens the page on that rule.
+  useEffect(() => {
+    const open = (e: any) => { setDrawer(false); setSheet({ kind: 'workflows', focus: e.detail }); };
+    window.addEventListener('lasagna:edit-workflow', open);
+    return () => window.removeEventListener('lasagna:edit-workflow', open);
+  }, []);
   // Build boxes change state on their own (starting, stopping, installing).
   useEffect(() => { const t = setInterval(refreshMachines, sheet?.kind === 'settings' ? 4000 : 30000); return () => clearInterval(t); }, [sheet?.kind]);
   useEffect(() => { api('/web/claude-models').then(setModels).catch(() => {}); }, []);
@@ -2187,7 +2193,7 @@ function Main({ onLogout }: { onLogout: () => void }) {
       {sheet?.kind === 'complete' && <Complete w={sheet.w} onClose={() => setSheet(null)} />}
       {sheet?.kind === 'move' && <MoveSheet w={sheet.w} to={sheet.to} label={sheet.label} onClose={() => setSheet(null)} onMoved={(id: string) => { setSheet(null); pick(id); }} />}
       {sheet?.kind === 'history' && <History onClose={() => setSheet(null)} />}
-      {sheet?.kind === 'workflows' && <WorkflowsSheet list={wfList} onClose={() => setSheet(null)} />}
+      {sheet?.kind === 'workflows' && <WorkflowsSheet list={wfList} focus={sheet.focus} onClose={() => setSheet(null)} />}
       {sheet?.kind === 'diff' && <DiffSheet w={sheet.w} onClose={() => setSheet(null)} />}
       {sheet?.kind === 'ship' && <ShipSheet w={sheet.w} onClose={() => setSheet(null)} onShipping={(on: boolean) => setShipping((s) => ({ ...s, [sheet.w.id]: on }))} />}
       {sheet?.kind === 'settings' && <Settings tab={sheet.tab} machines={machines} nodes={nodes} works={works} host={host}

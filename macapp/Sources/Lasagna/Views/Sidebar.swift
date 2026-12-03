@@ -71,9 +71,6 @@ struct Sidebar: View {
                 UpdateBanner(version: v)
             }
             Rectangle().fill(Palette.border).frame(height: 1)
-            WorkflowsButton()
-                .padding(.horizontal, 8)
-                .padding(.top, 6)
             HStack(spacing: 4) {
                 Button { store.sheet = .history } label: {
                     HStack(spacing: 6) {
@@ -89,6 +86,11 @@ struct Sidebar: View {
                 .buttonStyle(.plain)
                 Spacer()
                 MachinesButton()
+                IconButton(symbol: "bolt", help: "Workflows · \(store.workflowsOn) on", active: store.showWorkflows) {
+                    store.openWorkflows()
+                }
+                .accessibilityLabel("Workflows")
+                .accessibilityValue(store.showWorkflows ? "Selected" : "\(store.workflowsOn) on")
                 SettingsLink {
                     Image(systemName: "gearshape")
                         .font(.ui(size: 13, weight: .medium))

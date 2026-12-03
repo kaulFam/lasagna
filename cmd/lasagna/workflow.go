@@ -176,7 +176,7 @@ func sentenceOf(w api.Workflow) string {
 		case a.Text != "":
 			label += fmt.Sprintf(": %q", a.Text)
 		case a.Helper != "":
-			label += ": " + a.Helper
+			label += ": " + a.Helper + " → " + workflows.OutcomeLabel(a.Outcome)
 		case a.Reviewer != "":
 			label += ": " + a.Reviewer
 		case a.Status != "":
