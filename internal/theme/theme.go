@@ -263,6 +263,18 @@ var cga = []string{
 	"#555555", "#ff5555", "#55ff55", "#ffff55", "#5555ff", "#ff55ff", "#55ffff", "#ffffff",
 }
 
+// posterANSI is Workers Unite's terminal: red, gold and cream on black.
+var posterANSI = []string{
+	"#0e0b0b", "#e0182d", "#7fbf5a", "#ffcc33", "#6d8fd1", "#d14a8b", "#5fb3b3", "#f2e6d0",
+	"#6b5a50", "#ff4d4d", "#a0e07a", "#ffd700", "#8fb0ff", "#ff7ab8", "#80d6d6", "#ffffff",
+}
+
+// redANSI is Comrade's terminal: every colour a shade of red or rose.
+var redANSI = []string{
+	"#000000", "#e10600", "#f5dada", "#ff3b30", "#c25b5b", "#ff4d4d", "#ff8080", "#f5dada",
+	"#5c0000", "#ff1a1a", "#ffffff", "#ff6b60", "#e08080", "#ff8080", "#ffb3b3", "#ffffff",
+}
+
 // light16 makes a light terminal palette whose bright colours are the
 // normal ones, so every colour a program picks reads on the light
 // background.
@@ -389,6 +401,27 @@ var specs = []spec{
 		dark: side{
 			base:  [13]string{"#000000", "#202020", "#101010", "#404040", "#808080", "#ffffff", "#c0c0c0", "#c0c0c0", "#55ff55", "#ffff55", "#ff5555", "#55ffff", "#000000"},
 			title: [3]string{"#404040", "", "#ffffff"}, selBG: "#808080", selFG: "#000000", termFG: "#c0c0c0", ansi: cga,
+		},
+	},
+	{id: "workers-unite", name: "Workers Unite", about: "Poster red, black and gold", square: true,
+		font: `Futura,"Avenir Next Condensed","Arial Narrow",sans-serif`,
+		light: side{
+			base:  [13]string{"#f4ecdc", "#e9dfca", "#fbf6ea", "#e3d6bb", "#2a2420", "#141414", "#5c5048", "#c8102e", "#3f6b2a", "#9a6f00", "#8b0000", "#a87c00", "#141414"},
+			title: [3]string{"#c8102e", "", "#ffd700"}, selBG: "#141414", selFG: "#ffd700", termFG: "#f4ecdc", ansi: posterANSI,
+		},
+		dark: side{
+			base:  [13]string{"#0e0b0b", "#170f0f", "#1c1414", "#2a1a1a", "#4a1f1f", "#f2e6d0", "#b3a089", "#e0182d", "#7fbf5a", "#ffcc33", "#ff4d4d", "#ffd700", "#0a0707"},
+			title: [3]string{"#b00d22", "", "#ffd700"}, selBG: "#c8102e", selFG: "#ffd700", termFG: "#f2e6d0", ansi: posterANSI,
+		},
+	},
+	{id: "comrade", name: "Comrade", about: "Red and black, nothing else", square: true,
+		light: side{
+			base:  [13]string{"#ffffff", "#ffe5e5", "#ffffff", "#ffd6d6", "#000000", "#000000", "#5c0000", "#c8102e", "#000000", "#c8102e", "#8b0000", "#c8102e", "#000000"},
+			title: [3]string{"#000000", "", "#e10600"}, selBG: "#000000", selFG: "#ff4d4d", termFG: "#ff4d4d", ansi: redANSI,
+		},
+		dark: side{
+			base:  [13]string{"#000000", "#0d0000", "#140000", "#2a0000", "#5c0000", "#f5dada", "#c25b5b", "#e10600", "#f5dada", "#ff3b30", "#ff1a1a", "#ff4d4d", "#000000"},
+			title: [3]string{"#c00000", "", "#000000"}, selBG: "#c00000", selFG: "#000000", termFG: "#ff4d4d", ansi: redANSI,
 		},
 	},
 	{id: "high-contrast", name: "High contrast", about: "Maximum legibility",

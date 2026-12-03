@@ -268,7 +268,7 @@ The link carries your daemon's token, so opening it signs you in. Treat it like 
 
 ## Themes
 
-Lasagna has eleven built-in themes: Lasagna (its own look, the default), Solarized, Dracula, Gruvbox, Monokai, Terminal, MS-DOS, C64, Windows 95, Windows 3.1 and High contrast. Each has a light and a dark side, and colours the terminals too. Pick one in the Mac app or web UI under Settings > Appearance, with `t` on the rail, or from the command line:
+Lasagna has thirteen built-in themes: Lasagna (its own look, the default), Solarized, Dracula, Gruvbox, Monokai, Terminal, MS-DOS, C64, Windows 95, Windows 3.1, Workers Unite, Comrade and High contrast. Each has a light and a dark side, and colours the terminals too. Pick one in the Mac app or web UI under Settings > Appearance, with `t` on the rail, or from the command line:
 
 ```sh
 lasagna theme list            # the themes, with the one in use marked

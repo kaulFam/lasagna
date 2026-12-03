@@ -22,7 +22,7 @@ final class ThemeTests: XCTestCase {
         let a = ThemeFixture.info
         XCTAssertEqual(a.mode, "system")
         XCTAssertEqual(a.themes?.map(\.name).first, "Lasagna")
-        XCTAssertEqual(a.themes?.count, 11)
+        XCTAssertEqual(a.themes?.count, 13)
         let win95 = try XCTUnwrap(a.themes?.first { $0.id == "win95" })
         XCTAssertEqual(win95.bevel, true)
         XCTAssertEqual(win95.light.colors["title_bg"], "#000080")
