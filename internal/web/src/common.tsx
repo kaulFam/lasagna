@@ -6,6 +6,7 @@ import { useState, useEffect } from 'preact/hooks';
 export const ls = {
   get(k: string) { try { return localStorage.getItem('lasagna.' + k) || ''; } catch { return ''; } },
   set(k: string, v: string) { try { localStorage.setItem('lasagna.' + k, v); } catch { /* private mode */ } },
+  del(k: string) { try { localStorage.removeItem('lasagna.' + k); } catch { /* private mode */ } },
 };
 
 let onSignedOut = () => {};
@@ -83,8 +84,26 @@ export function Toast() {
 
 export const fail = (e: any) => { if (!(e instanceof HttpError && e.status === 401)) showToast(e.message || String(e), true); };
 
-export async function copyText(s: string) {
-  try { await navigator.clipboard.writeText(s); showToast('Copied'); } catch { showToast("Couldn't copy: select it and copy by hand", true); }
+// Copies text, with a toast unless quiet (the button says so itself).
+// Over plain http on a phone there is no clipboard API: a hidden textarea
+// and execCommand do it instead.
+export async function copyText(s: string, quiet = false): Promise<boolean> {
+  try {
+    if (navigator.clipboard && window.isSecureContext) await navigator.clipboard.writeText(s);
+    else {
+      const t = document.createElement('textarea');
+      t.value = s; t.setAttribute('readonly', ''); t.style.position = 'fixed'; t.style.opacity = '0';
+      document.body.appendChild(t); t.select();
+      const ok = document.execCommand('copy');
+      t.remove();
+      if (!ok) throw new Error('copy refused');
+    }
+    if (!quiet) showToast('Copied');
+    return true;
+  } catch {
+    showToast("Couldn't copy: select it and copy by hand", true);
+    return false;
+  }
 }
 
 // ---- small pieces --------------------------------------------------------

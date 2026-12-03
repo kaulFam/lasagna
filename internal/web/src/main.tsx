@@ -7,7 +7,7 @@ import { useState, useEffect, useRef, useMemo, useCallback } from 'preact/hooks'
 import { Terminal } from '@xterm/xterm';
 import {
   ls, setSignedOut, HttpError, api, enc, wpath, wsURL, isPhone, isWide, when, ago, took, since, useNow,
-  showToast, Toast, fail, Mark, Badge, Sheet, Switch,
+  showToast, Toast, fail, Mark, Badge, Sheet, Switch, copyText,
 } from './common';
 import { Settings } from './settings';
 
@@ -33,12 +33,13 @@ function sidebarOrder(works: Work[]): Work[] {
   return [...works.filter((w) => w.pinned), ...works.filter((w) => !w.pinned)];
 }
 
-// Works whose summary, id, tickets or PRs match the search.
+// Works whose summary, id, tickets, repos or PRs match the search: the
+// sidebar's search and the quick switcher.
 function matchWorks(works: Work[], q: string): Work[] {
   const s = q.trim().toLowerCase();
   if (!s) return works;
   return works.filter((w) => {
-    const hay: string[] = [w.summary, w.id];
+    const hay: string[] = [w.summary, w.id, ...repoNames(w)];
     for (const t of w.tickets || []) hay.push(t.key, t.title || '');
     for (const p of allPRs(w)) hay.push('#' + p.number, p.title || '', p.url);
     return hay.some((x) => (x || '').toLowerCase().includes(s));
@@ -181,7 +182,7 @@ function markdown(src: string): string {
       i++;
       while (i < lines.length && !/^\s*```/.test(lines[i])) body.push(lines[i++]);
       i++;
-      out.push(`<pre><code>${esc(body.join('\n'))}</code></pre>`);
+      out.push(`<pre><button type="button" class="copy" data-copy aria-label="Copy code">Copy</button><code>${esc(body.join('\n'))}</code></pre>`);
       continue;
     }
     if (/^\s*$/.test(l)) { i++; continue; }
@@ -266,13 +267,26 @@ function useLive(enabled: boolean) {
   const [boxes, setBoxes] = useState<Record<string, any>>({});
   // Bumped on a "nodes" event: the machines changed.
   const [nodesTick, setNodesTick] = useState(0);
+  // Set once the stream has been live; reconnects counts the times it came
+  // back after that, so what was missed loads again.
+  const [everLive, setEverLive] = useState(false);
+  const [reconnects, setReconnects] = useState(0);
+  const retryNow = useRef<() => void>(() => {});
   useEffect(() => {
     if (!enabled) return;
-    let ws: WebSocket | null = null; let stop = false; let delay = 500; let timer: any;
+    let ws: WebSocket | null = null; let stop = false; let delay = 500; let timer: any; let opened = false;
     const touch = (id: string) => setActivity((a) => ({ ...a, [id]: Date.now() / 1000 }));
     const connect = () => {
       ws = new WebSocket(wsURL('/events?chat=1'));
-      ws.onopen = () => { setLive(true); delay = 500; };
+      ws.onopen = () => {
+        setLive(true); setEverLive(true); delay = 500;
+        if (opened) {
+          // Chats missed events while away: each loads again when opened.
+          setChats({});
+          setReconnects((n) => n + 1);
+        }
+        opened = true;
+      };
       ws.onmessage = (m) => {
         const ev = JSON.parse(m.data);
         if (ev.type === 'chat') {
@@ -329,6 +343,10 @@ function useLive(enabled: boolean) {
         delay = Math.min(delay * 2, 10000);
       };
     };
+    retryNow.current = () => {
+      if (ws && ws.readyState <= 1) return;
+      clearTimeout(timer); delay = 500; connect();
+    };
     connect();
     return () => { stop = true; clearTimeout(timer); ws?.close(); };
   }, [enabled]);
@@ -354,7 +372,8 @@ function useLive(enabled: boolean) {
   const loadPrompt = useCallback(async (id: string) => {
     try { const p = await api(wpath(id) + '/prompt'); setPrompts((x) => ({ ...x, [id]: p && p.kind ? p : null })); } catch { /* an older daemon */ }
   }, []);
-  return { works, live, chats, prompts, activity, boxes, nodesTick, loadChat, loadOlder, loadPrompt };
+  const retry = useCallback(() => retryNow.current(), []);
+  return { works, live, everLive, reconnects, retry, chats, prompts, activity, boxes, nodesTick, loadChat, loadOlder, loadPrompt };
 }
 
 // ---- the sidebar ---------------------------------------------------------
@@ -525,8 +544,56 @@ function CallLine({ c, now, bx }: { c: Call; now: number; bx: BoxCtx }) {
       {box ? <OnBoxBadge name={box} /> : c.local ? <OnThisMacBadge reason={c.local} /> : null}
       {(c.added || 0) + (c.removed || 0) > 0 && <LineCounts added={c.added || 0} removed={c.removed || 0} />}
       {c.running && c.at && <span class="faint">{took(since(c.at, now))}</span>}
+      {(inner ?? c.summary) && <CopyButton text={inner ?? c.summary} label={c.tool === 'Bash' ? 'Copy command' : 'Copy input'} />}
     </div>
   );
+}
+
+// A small copy button that says "Copied" for a moment after a click.
+function CopyButton({ text, label }: { text: string; label: string }) {
+  const [done, setDone] = useState(false);
+  return (
+    <button type="button" class={'copy' + (done ? ' done' : '')} title={label} aria-label={done ? 'Copied' : label}
+      onClick={async (e: any) => { e.stopPropagation(); if (await copyText(text, true)) setDone(true); setTimeout(() => setDone(false), 1400); }}>
+      {done ? '✓ Copied' : 'Copy'}
+    </button>
+  );
+}
+
+// What a group's calls did, in a few words: "Ran 3 shell commands, edited
+// 2 files", kinds in the order first used. The Mac app's ToolGroup.summary.
+function toolSummary(calls: Call[]): string {
+  const order: string[] = []; const counts: Record<string, number> = {}; const files: Record<string, Set<string>> = {};
+  for (const c of calls) {
+    let k: string;
+    if (c.helper) k = 'helper';
+    else if (c.agent) k = 'agent';
+    else {
+      const t = c.tool;
+      if (t === 'TodoWrite') continue;
+      k = t === 'Bash' || t === 'BashOutput' ? 'shell' : ['Edit', 'MultiEdit', 'Write', 'NotebookEdit'].includes(t) ? 'edit'
+        : t === 'Read' ? 'read' : t === 'Grep' || t === 'Glob' ? 'search' : t === 'WebFetch' || t === 'WebSearch' ? 'web' : 'other';
+    }
+    if (!(k in counts)) order.push(k);
+    counts[k] = (counts[k] || 0) + 1;
+    if (c.path) (files[k] = files[k] || new Set()).add(c.path);
+  }
+  const n = (x: number, one: string, many: string) => `${x} ${x === 1 ? one : many}`;
+  const parts = order.map((k) => {
+    const x = counts[k]; const f = files[k]?.size || x;
+    switch (k) {
+      case 'shell': return 'ran ' + n(x, 'shell command', 'shell commands');
+      case 'edit': return 'edited ' + n(f, 'file', 'files');
+      case 'read': return 'read ' + n(f, 'file', 'files');
+      case 'search': return n(x, 'search', 'searches');
+      case 'web': return n(x, 'web lookup', 'web lookups');
+      case 'agent': return 'ran ' + n(x, 'subagent', 'subagents');
+      case 'helper': return 'asked ' + n(x, 'helper', 'helpers');
+    }
+    return 'used ' + n(x, 'other tool', 'other tools');
+  });
+  const line = parts.join(', ');
+  return line.charAt(0).toUpperCase() + line.slice(1);
 }
 
 // A call still running: "Running Bash: gh pr checks · 6m 32s". On a build
@@ -607,13 +674,19 @@ function HelperRunGroup({ c, now }: { c: Call; now: number }) {
   );
 }
 
-// A group of tool calls: "Worked for 2m 14s ›" that opens to a line per
-// call. While a call runs, the line names it with a ticking timer, and
-// running subagents and helper runs show their own work even when closed.
+// A group of tool calls. A finished one is closed to "Worked for 12s · Ran
+// 3 shell commands", with where its commands ran, and opens to a line per
+// call. While a call runs the group stays open, its line naming the call
+// with a ticking timer; running subagents and helper runs show their own
+// work even when closed.
 function ToolGroup({ it, now, bx }: { it: Item; now: number; bx: BoxCtx }) {
-  const [open, setOpen] = useState(false);
+  // null until the user opens or closes it: open while a call runs.
+  const [picked, setOpen] = useState<boolean | null>(null);
   const calls: Call[] = it.calls || [];
   const live = [...calls].reverse().find((c) => c.running);
+  const open = picked ?? !!live;
+  const what = live ? '' : toolSummary(calls);
+  const local = calls.find((c) => c.local)?.local;
   const liveAgents = calls.filter((c) => c.agent && agentRunning(c));
   const helpers = calls.filter((c) => c.helper);
   const boxes = calls.map((c) => ranOn(c, bx.name)).filter(Boolean) as string[];
@@ -623,8 +696,10 @@ function ToolGroup({ it, now, bx }: { it: Item; now: number; bx: BoxCtx }) {
         {live ? (
           <Fragment><RunningCallRow c={live} now={now} bx={bx} />{calls.length > 1 && <span class="faint nowrap">· {calls.length} steps</span>}</Fragment>
         ) : (
-          <Fragment>Worked for {took(it.took_ms)}
-            {boxes.length > 0 && <Fragment><span class="faint">·</span><span class="c-box">▤ {boxes.length} on {boxes[0]}</span></Fragment>}</Fragment>
+          <Fragment><span class="nowrap">Worked for {took(it.took_ms)}</span>
+            {what && <Fragment><span class="faint">·</span><span class="ell">{what}</span></Fragment>}
+            {boxes.length > 0 && <OnBoxBadge name={(boxes.length > 1 ? boxes.length + ' on ' : '') + boxes[0]} />}
+            {local && <OnThisMacBadge reason={local} />}</Fragment>
         )}
         <span class={'chev' + (open ? ' open' : '')}>›</span>
       </button>
@@ -672,6 +747,16 @@ function ChangesCard({ files, folder, onDiff, ro }: { files: any[]; folder?: str
   );
 }
 
+// A click on a code block's Copy button copies the block.
+async function copyCode(e: any) {
+  const b = (e.target as HTMLElement).closest?.('button[data-copy]') as HTMLButtonElement | null;
+  if (!b) return;
+  const code = b.parentElement?.querySelector('code')?.textContent || '';
+  if (!(await copyText(code, true))) return;
+  b.textContent = '✓ Copied'; b.classList.add('done');
+  setTimeout(() => { b.textContent = 'Copy'; b.classList.remove('done'); }, 1400);
+}
+
 function ChatItem({ it, now, bx }: { it: Item; now: number; bx: BoxCtx }) {
   switch (it.kind) {
     case 'user':
@@ -683,7 +768,7 @@ function ChatItem({ it, now, bx }: { it: Item; now: number; bx: BoxCtx }) {
         </div></div>
       );
     case 'assistant':
-      return <div class="md" dangerouslySetInnerHTML={{ __html: markdown(it.markdown || '') + (it.truncated ? '<p class="faint small">Cut short here; the terminal has the rest.</p>' : '') }} />;
+      return <div class="md" onClick={copyCode} dangerouslySetInnerHTML={{ __html: markdown(it.markdown || '') + (it.truncated ? '<p class="faint small">Cut short here; the terminal has the rest.</p>' : '') }} />;
     case 'tools': return <ToolGroup it={it} now={now} bx={bx} />;
     case 'question':
       return (
@@ -900,8 +985,12 @@ function ChipMenu({ label, title, disabled, open, onToggle, children }: any) {
 // button does), Shift-Enter makes a new line. A pasted or dropped image is
 // uploaded to the work and its path put in the message. Esc interrupts the
 // agent, after asking the first time.
+// What's typed and not sent is kept per work in localStorage, across
+// switching works and reloads; sending clears it. An attached image's path
+// is in the text, so it comes back too.
 function Composer({ w, blocked, models, onTerminal }: any) {
-  const [text, setText] = useState('');
+  const [text, setText] = useState(() => ls.get('draft.' + w.id));
+  useEffect(() => { if (text.trim()) ls.set('draft.' + w.id, text); else ls.del('draft.' + w.id); }, [text]);
   const [focus, setFocus] = useState(false);
   const [busy, setBusy] = useState(false);
   const [uploading, setUploading] = useState(false);
@@ -935,13 +1024,14 @@ function Composer({ w, blocked, models, onTerminal }: any) {
   useEffect(() => setPick(0), [q]);
 
   const grow = () => { const el = ta.current; if (el) { el.style.height = 'auto'; el.style.height = Math.min(180, el.scrollHeight) + 'px'; } };
+  useEffect(() => { if (text) grow(); }, []);
   const send = async () => {
     const t = text.trim();
     if (!t || disabled) return;
     setBusy(true);
     try {
       await api(wpath(w.id) + '/send', { method: 'POST', body: { text: t, enter: true } });
-      setText(''); setTimeout(grow);
+      setText(''); ls.del('draft.' + w.id); setTimeout(grow);
       // A command that opens its own screen (/model, /mcp, ...) shows up in
       // the terminal, so go there.
       const name = /^\/([^\s]+)/.exec(t)?.[1];
@@ -1382,8 +1472,8 @@ function Details({ w, works, machines, host, diff, onPick, onLink, onDiff }: any
               <div class="line" key={p.url}><span class={c} style="width:12px">{g}</span>
                 <a href={p.url} target="_blank" rel="noopener" style="font-weight:500;color:var(--text)">#{p.number}</a>
                 <span class="t grow" style="color:var(--text2)">{p.title}</span>
-                {!done && (w.linked_prs || []).some((x: any) => x.url === p.url) && <button class="icon" style="width:20px;height:20px" title="Remove this linked PR" aria-label={'Remove #' + p.number}
-                  onClick={() => api(wpath(id) + '/linked-prs', { method: 'DELETE', body: { url: p.url } }).catch(fail)}>×</button>}</div>
+                {!ro && <button class="icon rm" style="width:20px;height:20px" title={`Remove #${p.number} from this work (the PR itself stays)`} aria-label={'Remove #' + p.number + ' from this work'}
+                  onClick={() => api(wpath(id) + '/linked-prs?url=' + enc(p.url), { method: 'DELETE' }).catch(fail)}>×</button>}</div>
             ); })}
           </div>
         ))}
@@ -1759,6 +1849,86 @@ function History({ onClose }: any) {
   );
 }
 
+// ---- moving around ---------------------------------------------------------
+
+// The quick switcher (⌘K, Ctrl+K elsewhere): every open work by summary,
+// ticket, repo or PR. Up and down move, Return opens, Esc closes.
+function Switcher({ works, onPick, onClose }: { works: Work[]; onPick: (id: string) => void; onClose: () => void }) {
+  const [q, setQ] = useState('');
+  const [i, setI] = useState(0);
+  const found = useMemo(() => matchWorks(sidebarOrder(works), q).slice(0, 50), [works, q]);
+  const at = Math.min(i, Math.max(0, found.length - 1));
+  const list = useRef<HTMLDivElement>(null);
+  useEffect(() => setI(0), [q]);
+  useEffect(() => { (list.current?.children[at] as HTMLElement | undefined)?.scrollIntoView({ block: 'nearest' }); }, [at]);
+  const detail = (w: Work) => {
+    const parts: string[] = [];
+    const r = repoLine(w); if (r) parts.push(r);
+    const t = (w.tickets || [])[0]; if (t) parts.push(t.key);
+    const prs = allPRs(w).slice(0, 3).map((p) => '#' + p.number); if (prs.length) parts.push(prs.join(' '));
+    if (w.node) parts.push('on ' + w.node);
+    return parts.join(' · ');
+  };
+  return (
+    <div class="backdrop switcher-bg" onClick={(e: any) => e.target === e.currentTarget && onClose()}>
+      <div class="switcher" role="dialog" aria-modal="true" aria-label="Go to a work">
+        <label class="sw-in"><span aria-hidden="true">⌕</span><span class="sr">Go to a work</span>
+          <input autoFocus value={q} placeholder="Go to a work: summary, ticket, repo or PR" role="combobox" aria-expanded="true"
+            aria-controls="sw-list" aria-activedescendant={found[at] ? 'sw-' + at : undefined}
+            onInput={(e: any) => setQ(e.target.value)}
+            onKeyDown={(e: any) => {
+              if (e.key === 'ArrowDown') { e.preventDefault(); if (found.length) setI((at + 1) % found.length); }
+              else if (e.key === 'ArrowUp') { e.preventDefault(); if (found.length) setI((at - 1 + found.length) % found.length); }
+              else if (e.key === 'Enter') { e.preventDefault(); if (found[at]) onPick(found[at].id); }
+              else if (e.key === 'Escape') { e.preventDefault(); e.stopPropagation(); onClose(); }
+            }} /></label>
+        <div class="sw-list" id="sw-list" role="listbox" ref={list}>
+          {found.length === 0 && <div class="empty">{works.length ? <Fragment>Nothing matches “{q}”.</Fragment> : 'No works yet'}</div>}
+          {found.map((x, n) => {
+            const first = repoNames(x)[0];
+            return (
+              <button key={x.id} id={'sw-' + n} role="option" aria-selected={n === at} class={n === at ? 'on' : ''}
+                onMouseMove={() => n !== at && setI(n)} onClick={() => onPick(x.id)}>
+                {first ? <Badge name={first} /> : <span class="faint" aria-hidden="true" style="width:16px;text-align:center">▭</span>}
+                <span class="sw-t"><span class="sw-s">{x.summary || x.id}</span><span class="sw-d">{detail(x)}</span></span>
+                {x.pinned && <span class="faint" aria-label="Pinned"><PinIcon /></span>}
+              </button>
+            );
+          })}
+        </div>
+      </div>
+    </div>
+  );
+}
+
+// The sidebar's and details panel's widths on a wide screen, as last
+// dragged: within limits, kept in localStorage, reset by a double-click.
+const PANES = { side: { key: 'sideWidth', def: 300, min: 220, max: 440 }, details: { key: 'detailsWidth', def: 280, min: 220, max: 480 } };
+type Pane = typeof PANES.side;
+const clampWidth = (p: Pane, v: number) => (Number.isFinite(v) && v > 0 ? Math.min(p.max, Math.max(p.min, Math.round(v))) : p.def);
+const loadWidth = (p: Pane) => clampWidth(p, parseFloat(ls.get(p.key)));
+
+// The grip on a pane's edge. dir is 1 when dragging right widens the pane
+// (the sidebar), -1 when it narrows it (the details panel).
+function Resizer({ pane, width, dir, style, onWidth }: { pane: Pane; width: number; dir: number; style: string; onWidth: (w: number) => void }) {
+  const [drag, setDrag] = useState(false);
+  const save = (w: number) => { if (w === pane.def) ls.del(pane.key); else ls.set(pane.key, String(w)); };
+  const down = (e: PointerEvent) => {
+    e.preventDefault();
+    const el = e.currentTarget as HTMLElement;
+    el.setPointerCapture(e.pointerId);
+    const x0 = e.clientX, w0 = width;
+    let w = w0;
+    setDrag(true);
+    const move = (m: PointerEvent) => { w = clampWidth(pane, w0 + dir * (m.clientX - x0)); onWidth(w); };
+    const up = () => { el.removeEventListener('pointermove', move); el.removeEventListener('pointerup', up); el.removeEventListener('pointercancel', up); setDrag(false); save(w); };
+    el.addEventListener('pointermove', move); el.addEventListener('pointerup', up); el.addEventListener('pointercancel', up);
+  };
+  return <div class={'resizer' + (drag ? ' drag' : '')} style={style} role="separator" aria-orientation="vertical"
+    aria-valuenow={width} aria-valuemin={pane.min} aria-valuemax={pane.max} title="Drag to resize. Double-click to reset."
+    onPointerDown={down as any} onDblClick={() => { onWidth(pane.def); save(pane.def); }} />;
+}
+
 // ---- the app ---------------------------------------------------------------
 
 function useViewport() {
@@ -1783,7 +1953,7 @@ function App() {
 }
 
 function Main({ onLogout }: { onLogout: () => void }) {
-  const { works, live, chats, prompts, activity, boxes, nodesTick, loadChat, loadOlder, loadPrompt } = useLive(true);
+  const { works, live, everLive, reconnects, retry, chats, prompts, activity, boxes, nodesTick, loadChat, loadOlder, loadPrompt } = useLive(true);
   const [sel, setSel] = useState(new URLSearchParams(location.hash.slice(1)).get('w') || '');
   const [screen, setScreen] = useState<'list' | 'work'>(sel ? 'work' : 'list');
   const [term, setTerm] = useState(false);
@@ -1799,6 +1969,9 @@ function Main({ onLogout }: { onLogout: () => void }) {
   const [models, setModels] = useState<any>(null);
   const [shipping, setShipping] = useState<Record<string, boolean>>({});
   const [diff, setDiff] = useState<any>(null);
+  const [switcher, setSwitcher] = useState(false);
+  const [sideW, setSideW] = useState(() => loadWidth(PANES.side));
+  const [detailsW, setDetailsW] = useState(() => loadWidth(PANES.details));
   useViewport();
 
   const refreshMachines = useCallback(() => api('/machines').then((m: any) => setMachines(Array.isArray(m) ? m : [])).catch(() => {}), []);
@@ -1831,11 +2004,13 @@ function Main({ onLogout }: { onLogout: () => void }) {
 
   // A work's chat, dialog and changes load when it is opened; events keep
   // them live after that.
+  // After a lost connection comes back, the open work's chat and dialog
+  // load again (the other chats were dropped and load when opened).
   useEffect(() => {
     if (!w || w.offline) return;
     if (!chats[w.id]) loadChat(w.id);
     loadPrompt(w.id);
-  }, [w?.id, w?.offline]);
+  }, [w?.id, w?.offline, reconnects]);
   useEffect(() => {
     if (!w || w.offline || !(w.repos || []).length) { setDiff(null); return; }
     api(wpath(w.id) + '/diff').then(setDiff).catch(() => setDiff(null));
@@ -1861,12 +2036,49 @@ function Main({ onLogout }: { onLogout: () => void }) {
   // Mac app's does; the gear opens the tab last shown.
   const openSettings = (tab: string) => { if (tab === 'machines') ls.set('machinesSelection', 'this'); setDrawer(false); setSheet({ kind: 'settings', tab }); };
 
+  // Keys for moving between works. ⌘K (Ctrl+K off a Mac) opens the
+  // switcher; ⌥↑ and ⌥↓ pick the previous and next work and ⌥1 to ⌥9 the
+  // nth, except while typing in a field that has text. ⌘1 to ⌘9 and ⌘↑/⌘↓
+  // are the browser's own, so they are left alone.
+  const nav = useRef({ works, sel, sheet });
+  nav.current = { works, sel, sheet };
+  useEffect(() => {
+    const mac = /Mac|iPhone|iPad/.test(navigator.platform || navigator.userAgent);
+    const k = (e: KeyboardEvent) => {
+      const mod = mac ? e.metaKey && !e.ctrlKey : e.ctrlKey && !e.metaKey;
+      if (mod && !e.altKey && !e.shiftKey && e.key.toLowerCase() === 'k') { e.preventDefault(); setSwitcher((on) => !on); return; }
+      if (!e.altKey || e.metaKey || e.ctrlKey || e.shiftKey || nav.current.sheet) return;
+      const t = e.target as HTMLInputElement;
+      if (t && (t.tagName === 'TEXTAREA' || t.tagName === 'INPUT' || t.isContentEditable) && t.value) return;
+      const list = sidebarOrder(nav.current.works);
+      if (!list.length) return;
+      const at = list.findIndex((x) => x.id === nav.current.sel);
+      let to: Work | undefined;
+      if (e.key === 'ArrowUp') to = list[at < 0 ? list.length - 1 : (at - 1 + list.length) % list.length];
+      else if (e.key === 'ArrowDown') to = list[at < 0 ? 0 : (at + 1) % list.length];
+      else { const m = /^Digit([1-9])$/.exec(e.code); if (m) to = list[+m[1] - 1]; }
+      if (!to) return;
+      e.preventDefault();
+      pick(to.id);
+    };
+    window.addEventListener('keydown', k);
+    return () => window.removeEventListener('keydown', k);
+  }, []);
+
   const ro = !!w?.offline;
   const prompt = w ? prompts[w.id] : null;
   const boxAct = w && w.build_box ? boxes[w.id] : undefined;
 
   return (
-    <div class={`app screen-${screen}` + (drawer ? ' drawer' : '') + (details && w ? '' : ' no-details')}>
+    <div class={`app screen-${screen}` + (drawer ? ' drawer' : '') + (details && w ? '' : ' no-details')} style={`--side-w:${sideW}px;--details-w:${detailsW}px`}>
+      {everLive && !live && (
+        <div class="conn-banner" role="status">
+          <span class="spin" />Lost connection to Lasagna, reconnecting…
+          <button class="btn" onClick={retry}>Retry</button>
+        </div>
+      )}
+      <Resizer pane={PANES.side} width={sideW} dir={1} style="left:var(--side-w)" onWidth={setSideW} />
+      {w && details && <Resizer pane={PANES.details} width={detailsW} dir={-1} style="left:calc(100% - var(--details-w))" onWidth={setDetailsW} />}
       <Sidebar works={works} sel={sel} live={live} activity={activity} nodes={nodes} machines={machines} completed={completed}
         onPick={pick} onMenu={workMenu} onNew={() => setSheet({ kind: 'new' })} onHistory={() => setSheet({ kind: 'history' })}
         onMachines={() => openSettings('machines')} onSettings={() => openSettings('')} />
@@ -1894,7 +2106,7 @@ function Main({ onLogout }: { onLogout: () => void }) {
                   {(w.approvals || []).map((a: any) => <ApprovalCard key={a.id} a={a} ro={ro} />)}
                   {w.status === 'queued' && <button class="btn primary" style="align-self:center" onClick={() => api(wpath(w.id) + '/start', { method: 'POST' }).catch(fail)}>Start this work</button>}
                   {w.status === 'ended' && <button class="btn" style="align-self:center" onClick={resume}>Resume the agent</button>}
-                  <Composer w={w} blocked={!!prompt} models={models} onTerminal={() => setTerm(true)} />
+                  <Composer key={w.id} w={w} blocked={!!prompt} models={models} onTerminal={() => setTerm(true)} />
                 </div>
               </Fragment>
             )}
@@ -1919,6 +2131,7 @@ function Main({ onLogout }: { onLogout: () => void }) {
       {sheet?.kind === 'ship' && <ShipSheet w={sheet.w} onClose={() => setSheet(null)} onShipping={(on: boolean) => setShipping((s) => ({ ...s, [sheet.w.id]: on }))} />}
       {sheet?.kind === 'settings' && <Settings tab={sheet.tab} machines={machines} nodes={nodes} works={works} host={host}
         onRefresh={refreshSide} onPick={(id: string) => { setSheet(null); pick(id); }} onLogout={onLogout} onClose={() => setSheet(null)} />}
+      {switcher && <Switcher works={works} onPick={(id: string) => { setSwitcher(false); pick(id); }} onClose={() => setSwitcher(false)} />}
       <Toast />
     </div>
   );
