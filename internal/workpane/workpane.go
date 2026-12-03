@@ -50,8 +50,8 @@ type Model struct {
 	err    string
 	exe    string
 	// confirm is the number of the doc waiting for y/n before it is
-	// removed; 0 means none. confirmPR is the linked PR waiting to be
-	// unlinked, or "".
+	// removed; 0 means none. confirmPR is the PR waiting to be removed
+	// from the work, or "".
 	confirm   int
 	confirmPR string
 	// confirmStart is the queued related work waiting for y/n before it is
@@ -59,7 +59,7 @@ type Model struct {
 	confirmStart string
 	// remove forgets a doc; nil means the daemon's API.
 	remove func(id string, n int) error
-	// unlink forgets a linked PR; nil means the daemon's API.
+	// unlink removes a PR from the work; nil means the daemon's API.
 	unlink func(id, url string) error
 	// switchTo shows a related work (starting it first when start); nil
 	// means the daemon's API and tmux.
@@ -269,7 +269,9 @@ type link struct {
 	url      string
 	doc      int
 	approval string
-	linkedPR bool
+	// pr marks a pull request row: d removes it from the work, whether it
+	// was linked by address or found from one of the work's branches.
+	pr bool
 	// work is a related work's id: Enter or o shows it.
 	work   string
 	queued bool
@@ -427,7 +429,7 @@ func links(w api.Work) []link {
 		out = append(out, link{label: t.Key, url: t.URL})
 	}
 	for _, r := range prRows(w) {
-		out = append(out, link{label: fmt.Sprintf("%s#%d", r.name, r.pr.Number), url: r.pr.URL, linkedPR: r.linked})
+		out = append(out, link{label: fmt.Sprintf("%s#%d", r.name, r.pr.Number), url: r.pr.URL, pr: true})
 	}
 	for _, l := range w.Links {
 		out = append(out, link{label: l.Title, url: l.URL, doc: l.N})
@@ -604,7 +606,7 @@ func (m Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 			if m.cursor < len(ls) && ls[m.cursor].doc != 0 {
 				m.confirm = ls[m.cursor].doc
 			}
-			if m.cursor < len(ls) && ls[m.cursor].linkedPR {
+			if m.cursor < len(ls) && ls[m.cursor].pr {
 				m.confirmPR = ls[m.cursor].url
 			}
 		}
@@ -910,8 +912,8 @@ func (m Model) render() rendered {
 			b.WriteString("  " + repoStyle.Render(rail.Truncate(r.name, width-2)) + "\n")
 		}
 		b.WriteString(item("    "+prGlyph(r.pr)+" ", prText("", r.pr)))
-		if r.linked && r.pr.URL == m.confirmPR {
-			b.WriteString(waitStyle.Render("    unlink this PR? y/n (the PR itself stays)") + "\n")
+		if r.pr.URL == m.confirmPR {
+			b.WriteString(waitStyle.Render("    remove this PR from the work? y/n (the PR itself stays)") + "\n")
 		}
 	}
 	if len(rows) == 0 {

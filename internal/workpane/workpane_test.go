@@ -200,7 +200,7 @@ func TestPRsShowTheirState(t *testing.T) {
 		t.Fatalf("a merged PR still shows its review:\n%s", view)
 	}
 	ls := links(w)
-	if ls[0].url != "https://github.com/o/appian/pull/3" || !ls[0].linkedPR || ls[2].url != "https://github.com/o/terraform/pull/1" {
+	if ls[0].url != "https://github.com/o/appian/pull/3" || !ls[0].pr || ls[2].url != "https://github.com/o/terraform/pull/1" {
 		t.Fatalf("links not in drawn order: %+v", ls)
 	}
 }

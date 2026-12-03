@@ -89,6 +89,11 @@ CREATE TABLE IF NOT EXISTS work_prs (
 	seq     INTEGER NOT NULL,
 	PRIMARY KEY (work_id, url)
 );
+CREATE TABLE IF NOT EXISTS work_hidden_prs (
+	work_id TEXT NOT NULL REFERENCES works(id) ON DELETE CASCADE,
+	url     TEXT NOT NULL,
+	PRIMARY KEY (work_id, url)
+);
 CREATE TABLE IF NOT EXISTS nodes (
 	id         TEXT PRIMARY KEY,
 	name       TEXT NOT NULL UNIQUE,
@@ -210,9 +215,30 @@ func (s *Store) LinkPR(id string, p api.PR) (bool, error) {
 	return n > 0, nil
 }
 
-// UnlinkPR removes a linked pull request from a work.
+// UnlinkPR removes a pull request from a work: a linked one is forgotten,
+// and any PR, linked or found from the work's branches, is hidden from it
+// so a refresh or the agent touching it again doesn't bring it back.
 func (s *Store) UnlinkPR(id, url string) error {
-	return s.exec(`DELETE FROM work_prs WHERE work_id = ? AND url = ?`, id, url)
+	if _, err := s.db.Exec(`DELETE FROM work_prs WHERE work_id = ? AND url = ?`, id, url); err != nil {
+		return err
+	}
+	if _, err := s.db.Exec(`INSERT OR IGNORE INTO work_hidden_prs (work_id, url) SELECT id, ? FROM works WHERE id = ?`, url, id); err != nil {
+		return err
+	}
+	var one int
+	if err := s.db.QueryRow(`SELECT 1 FROM works WHERE id = ?`, id).Scan(&one); errors.Is(err, sql.ErrNoRows) {
+		return ErrNotFound
+	} else if err != nil {
+		return err
+	}
+	return nil
+}
+
+// UnhidePR shows a pull request the user removed from a work again, as
+// when they link it by hand.
+func (s *Store) UnhidePR(id, url string) error {
+	_, err := s.db.Exec(`DELETE FROM work_hidden_prs WHERE work_id = ? AND url = ?`, id, url)
+	return err
 }
 
 // UpdateLinkedPR records what GitHub says about a linked pull request, in
@@ -239,6 +265,34 @@ func (s *Store) UpdateLinkedPR(p api.PR) ([]string, error) {
 	_, err = s.db.Exec(`UPDATE work_prs SET title = ?, state = ?, draft = ?, ci = ?, review = ? WHERE url = ?`,
 		p.Title, p.State, p.Draft, p.CI, p.Review, p.URL)
 	return ids, err
+}
+
+// hiddenPRs are the pull requests the user removed from a work, by their
+// canonical address.
+func (s *Store) hiddenPRs(id string) (map[string]bool, error) {
+	rows, err := s.db.Query(`SELECT url FROM work_hidden_prs WHERE work_id = ?`, id)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	out := map[string]bool{}
+	for rows.Next() {
+		var u string
+		if err := rows.Scan(&u); err != nil {
+			return nil, err
+		}
+		out[canonicalPR(u)] = true
+	}
+	return out, rows.Err()
+}
+
+// canonicalPR is a pull request's address as doclinks writes it, so one
+// gh gives and one the user pasted compare equal.
+func canonicalPR(u string) string {
+	if _, _, c, ok := doclinks.PullRequest(u); ok {
+		return c
+	}
+	return u
 }
 
 // addColumn adds a column a database made by an earlier build lacks.
@@ -299,6 +353,10 @@ func (s *Store) Get(id string) (api.Work, error) {
 
 func (s *Store) fill(w *api.Work) error {
 	w.Tickets, w.Repos, w.Attachments, w.Links, w.LinkedPRs = []api.Ticket{}, []api.WorkRepo{}, []api.Attachment{}, []api.Link{}, []api.PR{}
+	hidden, err := s.hiddenPRs(w.ID)
+	if err != nil {
+		return err
+	}
 	prs, err := s.db.Query(`SELECT url, repo, number, title, state, draft, ci, review FROM work_prs WHERE work_id = ? ORDER BY seq`, w.ID)
 	if err != nil {
 		return err
@@ -309,7 +367,9 @@ func (s *Store) fill(w *api.Work) error {
 			prs.Close()
 			return err
 		}
-		w.LinkedPRs = append(w.LinkedPRs, p)
+		if !hidden[canonicalPR(p.URL)] {
+			w.LinkedPRs = append(w.LinkedPRs, p)
+		}
 	}
 	prs.Close()
 	rows, err := s.db.Query(`SELECT key, how, title, status, url, checked_at FROM work_tickets WHERE work_id = ? ORDER BY seq`, w.ID)
@@ -337,6 +397,15 @@ func (s *Store) fill(w *api.Work) error {
 			return err
 		}
 		_ = json.Unmarshal([]byte(prs), &r.PRs)
+		if len(hidden) > 0 {
+			shown := r.PRs[:0]
+			for _, p := range r.PRs {
+				if !hidden[canonicalPR(p.URL)] {
+					shown = append(shown, p)
+				}
+			}
+			r.PRs = shown
+		}
 		w.Repos = append(w.Repos, r)
 	}
 	rows.Close()
@@ -663,6 +732,9 @@ func (s *Store) Delete(id string) error {
 		return err
 	}
 	if _, err := s.db.Exec(`DELETE FROM work_prs WHERE work_id = ?`, id); err != nil {
+		return err
+	}
+	if _, err := s.db.Exec(`DELETE FROM work_hidden_prs WHERE work_id = ?`, id); err != nil {
 		return err
 	}
 	return s.exec(`DELETE FROM works WHERE id = ?`, id)
