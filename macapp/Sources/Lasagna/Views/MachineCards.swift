@@ -8,22 +8,22 @@ struct MachineCard: View {
         VStack(alignment: .leading, spacing: 12) {
             HStack(spacing: 8) {
                 Image(systemName: machine.isThis ? "laptopcomputer" : "desktopcomputer")
-                    .font(.system(size: 13))
+                    .font(.ui(size: 13))
                     .foregroundStyle(machine.isThis ? Palette.muted : Palette.node)
-                Text(machine.name).font(.system(size: 14, weight: .semibold)).foregroundStyle(Palette.text)
+                Text(machine.name).font(.ui(size: 14, weight: .semibold)).foregroundStyle(Palette.text)
                 if machine.isThis {
                     Text("this Mac")
-                        .font(.system(size: 11, weight: .medium))
+                        .font(.ui(size: 11, weight: .medium))
                         .foregroundStyle(Palette.muted)
                         .padding(.horizontal, 7).frame(height: 18)
-                        .background(Palette.raised, in: Capsule())
+                        .background(Palette.raised, in: Pill())
                 }
                 Spacer()
                 HStack(spacing: 5) {
                     Circle().fill(machine.online ? Palette.success : Palette.faint).frame(width: 6, height: 6)
                     Text(machine.online ? "Online" : MachineFormat.seen(machine.lastSeen))
                 }
-                .font(.system(size: 12))
+                .font(.ui(size: 12))
                 .foregroundStyle(Palette.muted)
                 if let v = machine.version {
                     Text(v).font(Theme.mono).foregroundStyle(mismatch ? Palette.warning : Palette.faint)
@@ -48,19 +48,19 @@ struct MachineCard: View {
                     }
                     Spacer()
                 }
-                .font(.system(size: 12))
+                .font(.ui(size: 12))
                 .foregroundStyle(Palette.muted)
                 HStack(spacing: 8) {
                     Circle().fill(RoomHint(st).color).frame(width: 8, height: 8)
-                    Text(MachineFormat.room(st)).font(.system(size: 13, weight: .medium)).foregroundStyle(Palette.text)
+                    Text(MachineFormat.room(st)).font(.ui(size: 13, weight: .medium)).foregroundStyle(Palette.text)
                     if let r = st.roomReason, !r.isEmpty {
-                        Text(r).font(.system(size: 12)).foregroundStyle(Palette.muted)
+                        Text(r).font(.ui(size: 12)).foregroundStyle(Palette.muted)
                     }
                 }
             } else {
                 Text(machine.online ? "This machine runs an older Lasagna that can't say how busy it is."
                                     : "Offline: its stats come back when it reconnects.")
-                    .font(.system(size: 12))
+                    .font(.ui(size: 12))
                     .foregroundStyle(Palette.muted)
             }
         }
@@ -84,15 +84,15 @@ struct Meter: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: 5) {
-            Text(label).font(.system(size: 11, weight: .medium)).foregroundStyle(Palette.muted)
+            Text(label).font(.ui(size: 11, weight: .medium)).foregroundStyle(Palette.muted)
             GeometryReader { g in
                 ZStack(alignment: .leading) {
-                    Capsule().fill(Palette.raised)
-                    Capsule().fill(color).frame(width: max(4, g.size.width * min(max(value, 0), 1)))
+                    Pill().fill(Palette.raised)
+                    Pill().fill(color).frame(width: max(4, g.size.width * min(max(value, 0), 1)))
                 }
             }
             .frame(height: 6)
-            Text(detail).font(.system(size: 11)).foregroundStyle(Palette.faint).lineLimit(1)
+            Text(detail).font(.ui(size: 11)).foregroundStyle(Palette.faint).lineLimit(1)
         }
         .frame(maxWidth: .infinity, alignment: .leading)
     }

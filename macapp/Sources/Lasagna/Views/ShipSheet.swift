@@ -31,7 +31,7 @@ struct ShipSheet: View {
         let rd = store.diffs[workID]?.repos.first { $0.repo == repo }
         let openPR = repos.first { $0.name == repo }?.prs?.first { ($0.state ?? "") == "OPEN" }
         VStack(alignment: .leading, spacing: 14) {
-            Text("Commit & open a PR").font(.system(size: 15, weight: .semibold)).foregroundStyle(Palette.text)
+            Text("Commit & open a PR").font(.ui(size: 15, weight: .semibold)).foregroundStyle(Palette.text)
             if repos.count > 1 {
                 Picker("Repo", selection: $repo) {
                     ForEach(repos, id: \.name) { r in Text(r.name).tag(r.name) }
@@ -48,12 +48,12 @@ struct ShipSheet: View {
                         Text(DiffSheet.pending(rd)).foregroundStyle(Palette.warning)
                     }
                 }
-                .font(.system(size: 12))
+                .font(.ui(size: 12))
             }
             if let p = openPR {
                 Label("#\(p.number) is already open for this branch. Ask the agent to push to it.",
                       systemImage: "exclamationmark.triangle")
-                    .font(.system(size: 12))
+                    .font(.ui(size: 12))
                     .foregroundStyle(Palette.warning)
             }
             field("Title") {
@@ -66,7 +66,7 @@ struct ShipSheet: View {
             }
             field("Description (optional)") {
                 TextEditor(text: $prBody)
-                    .font(.system(size: 13))
+                    .font(.ui(size: 13))
                     .scrollContentBackground(.hidden)
                     .padding(6)
                     .frame(height: 90)
@@ -74,7 +74,7 @@ struct ShipSheet: View {
             }
             Toggle("Open as a draft", isOn: $draft)
             Text("Lasagna asks for your OK on the work's approval card before it commits, pushes or opens anything.")
-                .font(.system(size: 12))
+                .font(.ui(size: 12))
                 .foregroundStyle(Palette.muted)
                 .fixedSize(horizontal: false, vertical: true)
             HStack {
@@ -95,7 +95,7 @@ struct ShipSheet: View {
                     || ((rd?.uncommitted ?? 0) > 0 && commit.trimmingCharacters(in: .whitespaces).isEmpty))
             }
         }
-        .font(.system(size: 13))
+        .font(.ui(size: 13))
         .padding(20)
         .frame(width: 520)
         .background(Palette.canvas)
@@ -110,7 +110,7 @@ struct ShipSheet: View {
 
     private func field(_ label: String, @ViewBuilder _ content: () -> some View) -> some View {
         VStack(alignment: .leading, spacing: 5) {
-            Text(label).font(.system(size: 12, weight: .medium)).foregroundStyle(Palette.muted)
+            Text(label).font(.ui(size: 12, weight: .medium)).foregroundStyle(Palette.muted)
             content()
         }
     }

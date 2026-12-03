@@ -200,8 +200,8 @@ struct UpdateBanner: View {
         HStack(spacing: 8) {
             Image(systemName: "arrow.down.circle.fill").foregroundStyle(Palette.primary)
             VStack(alignment: .leading, spacing: 1) {
-                Text("Update available").font(.system(size: 12, weight: .semibold)).foregroundStyle(Palette.text)
-                Text("Lasagna \(version)").font(.system(size: 11)).foregroundStyle(Palette.muted)
+                Text("Update available").font(.ui(size: 12, weight: .semibold)).foregroundStyle(Palette.text)
+                Text("Lasagna \(version)").font(.ui(size: 11)).foregroundStyle(Palette.muted)
             }
             Spacer()
             if store.updating {
@@ -226,10 +226,10 @@ struct OfflineView: View {
         VStack(spacing: 14) {
             LasagnaMark().scaleEffect(2.2).padding(.bottom, 10)
             Text("Lasagna isn't running")
-                .font(.system(size: 20, weight: .semibold))
+                .font(.ui(size: 20, weight: .semibold))
                 .foregroundStyle(Palette.text)
             Text("The app talks to the Lasagna daemon on this Mac. Start it, or run `lasagna` in a terminal.")
-                .font(.system(size: 13))
+                .font(.ui(size: 13))
                 .foregroundStyle(Palette.muted)
                 .multilineTextAlignment(.center)
                 .frame(maxWidth: 380)
@@ -247,7 +247,7 @@ struct OfflineView: View {
                 Text("Trying again…").font(.caption).foregroundStyle(.secondary)
             }
             if let e = store.error {
-                Text(e).font(.caption).foregroundStyle(.red)
+                Text(e).font(.caption).foregroundStyle(Palette.danger)
             }
         }
         .padding(40)

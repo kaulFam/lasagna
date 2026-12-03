@@ -28,7 +28,7 @@ struct PromptCard: View {
         .frame(maxWidth: .infinity, alignment: .leading)
         .surface(Palette.card, radius: 16)
         .overlay(alignment: .leading) {
-            RoundedRectangle(cornerRadius: 2).fill(Palette.warning).frame(width: 3).padding(.vertical, 16)
+            RoundedRectangle(cornerRadius: Theme.r(2)).fill(Palette.warning).frame(width: 3).padding(.vertical, 16)
         }
         .disabled(work.isOffline)
         // Focused, so its number keys answer it; the composer is off.
@@ -51,7 +51,7 @@ struct PromptCard: View {
     @ViewBuilder private var header: some View {
         HStack(alignment: .firstTextBaseline, spacing: 8) {
             Text(prompt.kind == PromptKind.permission ? "APPROVAL NEEDED" : "QUESTION")
-                .font(.system(size: 11, weight: .semibold))
+                .font(.ui(size: 11, weight: .semibold))
                 .kerning(0.6)
                 .foregroundStyle(Palette.warning)
             if let s = prompt.subagent, !s.isEmpty {
@@ -60,16 +60,16 @@ struct PromptCard: View {
             Spacer()
             Button("Answer in terminal") { store.showTerminal = true }
                 .buttonStyle(.plain)
-                .font(.system(size: 12))
+                .font(.ui(size: 12))
                 .foregroundStyle(Palette.muted)
         }
         if prompt.kind == PromptKind.permission {
             Text(prompt.tool.map { $0.isEmpty ? "Permission" : $0 } ?? "Permission")
-                .font(.system(size: 15, weight: .semibold))
+                .font(.ui(size: 15, weight: .semibold))
                 .foregroundStyle(Palette.text)
         } else if let q = prompt.prompt {
             Text(q)
-                .font(.system(size: 15, weight: .semibold))
+                .font(.ui(size: 15, weight: .semibold))
                 .foregroundStyle(Palette.text)
                 .textSelection(.enabled)
         }
@@ -79,7 +79,7 @@ struct PromptCard: View {
         if let input = prompt.input, !input.isEmpty {
             ScrollView {
                 Text(input)
-                    .font(.system(size: 12.5, design: .monospaced))
+                    .font(.ui(size: 12.5, design: .monospaced))
                     .foregroundStyle(Palette.text2)
                     .textSelection(.enabled)
                     .frame(maxWidth: .infinity, alignment: .leading)
@@ -88,16 +88,16 @@ struct PromptCard: View {
             .fixedSize(horizontal: false, vertical: true)
             .padding(.horizontal, 12)
             .padding(.vertical, 10)
-            .background(Palette.raised, in: RoundedRectangle(cornerRadius: 10, style: .continuous))
+            .background(Palette.raised, in: RoundedRectangle(cornerRadius: Theme.r(10), style: .continuous))
         }
-        if let q = prompt.prompt { Text(q).font(.system(size: 13)).foregroundStyle(Palette.muted) }
+        if let q = prompt.prompt { Text(q).font(.ui(size: 13)).foregroundStyle(Palette.muted) }
         FlowButtons(options: options) { o in
             store.answer(work.id, choose: o.key)
         }
         HStack(spacing: 8) {
             TextField("", text: $reply, prompt: Text("Or tell Claude what to do instead…").foregroundStyle(Palette.faint))
                 .textFieldStyle(.plain)
-                .font(.system(size: 13))
+                .font(.ui(size: 13))
                 .padding(.horizontal, 10)
                 .frame(height: 32)
                 .surface(Palette.canvas, radius: 9, stroke: Palette.border)
@@ -140,7 +140,7 @@ struct PromptCard: View {
                 HStack(spacing: 8) {
                     TextField("", text: $other, prompt: Text("Something else…").foregroundStyle(Palette.faint))
                         .textFieldStyle(.plain)
-                        .font(.system(size: 13))
+                        .font(.ui(size: 13))
                         .padding(.horizontal, 10)
                         .frame(height: 32)
                         .surface(Palette.canvas, radius: 9, stroke: Palette.border)
@@ -187,27 +187,27 @@ struct OptionRow: View {
         HStack(alignment: .top, spacing: 10) {
             if let mark {
                 Image(systemName: mark)
-                    .font(.system(size: 14))
+                    .font(.ui(size: 14))
                     .foregroundStyle(mark.hasSuffix("fill") ? Palette.primary : Palette.muted)
             } else {
                 Text(option.key)
-                    .font(.system(size: 11, weight: .semibold, design: .rounded))
+                    .font(.ui(size: 11, weight: .semibold, design: .rounded))
                     .foregroundStyle(Palette.muted)
                     .frame(width: 20, height: 20)
-                    .background(Palette.raised, in: RoundedRectangle(cornerRadius: 5))
+                    .background(Palette.raised, in: RoundedRectangle(cornerRadius: Theme.r(5)))
             }
             VStack(alignment: .leading, spacing: 2) {
-                Text(option.label).font(.system(size: 13, weight: .medium)).foregroundStyle(Palette.text)
+                Text(option.label).font(.ui(size: 13, weight: .medium)).foregroundStyle(Palette.text)
                 if let d = option.description, !d.isEmpty {
-                    Text(d).font(.system(size: 12)).foregroundStyle(Palette.muted).lineLimit(2)
+                    Text(d).font(.ui(size: 12)).foregroundStyle(Palette.muted).lineLimit(2)
                 }
             }
             Spacer()
         }
         .padding(.horizontal, 10)
         .padding(.vertical, 8)
-        .background(hovering ? Palette.hover : .clear, in: RoundedRectangle(cornerRadius: 9, style: .continuous))
-        .overlay(RoundedRectangle(cornerRadius: 9, style: .continuous).strokeBorder(Palette.border))
+        .background(hovering ? Palette.hover : .clear, in: RoundedRectangle(cornerRadius: Theme.r(9), style: .continuous))
+        .overlay(RoundedRectangle(cornerRadius: Theme.r(9), style: .continuous).strokeBorder(Palette.border))
         .contentShape(Rectangle())
         .onHover { hovering = $0 }
     }
@@ -247,7 +247,7 @@ struct FlowButtons: View {
                 HStack(spacing: 6) {
                     Text(Self.short(o.label))
                     Text(o.key)
-                        .font(.system(size: 10, weight: .semibold, design: .rounded))
+                        .font(.ui(size: 10, weight: .semibold, design: .rounded))
                         .opacity(0.6)
                 }
             }

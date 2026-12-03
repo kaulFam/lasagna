@@ -13,14 +13,14 @@ struct ChipStyle: ViewModifier {
             .padding(.trailing, 21)
             .overlay(alignment: .trailing) {
                 Image(systemName: "chevron.down")
-                    .font(.system(size: 8, weight: .semibold))
+                    .font(.ui(size: 8, weight: .semibold))
                     .foregroundStyle(Palette.faint)
                     .padding(.trailing, 9)
                     .allowsHitTesting(false)
             }
             .frame(height: 24)
-            .background(Palette.raised, in: Capsule())
-            .overlay(Capsule().strokeBorder(Palette.border))
+            .background(Palette.raised, in: Pill())
+            .overlay(Pill().strokeBorder(Palette.border))
             .fixedSize()
     }
 }
@@ -34,7 +34,7 @@ struct ChipLabel: View {
             Image(systemName: symbol)
             Text(text)
         }
-        .font(.system(size: 12, weight: .medium))
+        .font(.ui(size: 12, weight: .medium))
         .foregroundStyle(Palette.text2)
     }
 }

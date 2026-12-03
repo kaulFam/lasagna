@@ -57,14 +57,14 @@ struct OnBoxBadge: View {
 
     var body: some View {
         HStack(spacing: 4) {
-            Image(systemName: "server.rack").font(.system(size: 9, weight: .semibold))
+            Image(systemName: "server.rack").font(.ui(size: 9, weight: .semibold))
             Text((count > 1 ? "\(count) on " : "") + ((name ?? "").isEmpty ? "build box" : name!))
         }
-        .font(.system(size: 11, weight: .semibold))
+        .font(.ui(size: 11, weight: .semibold))
         .foregroundStyle(Palette.box)
         .padding(.horizontal, 7)
         .frame(height: 18)
-        .background(Palette.box.opacity(0.16), in: Capsule())
+        .background(Palette.box.opacity(0.16), in: Pill())
         .fixedSize()
         .help("Ran on build box \((name ?? "").isEmpty ? "" : name!)")
     }
@@ -77,14 +77,14 @@ struct OnThisMacBadge: View {
 
     var body: some View {
         HStack(spacing: 4) {
-            Image(systemName: "laptopcomputer").font(.system(size: 9, weight: .semibold))
+            Image(systemName: "laptopcomputer").font(.ui(size: 9, weight: .semibold))
             Text("on this Mac")
         }
-        .font(.system(size: 11, weight: .medium))
+        .font(.ui(size: 11, weight: .medium))
         .foregroundStyle(Palette.muted)
         .padding(.horizontal, 7)
         .frame(height: 18)
-        .background(Palette.raised, in: Capsule())
+        .background(Palette.raised, in: Pill())
         .fixedSize()
         .help("Ran on this Mac, not the build box: " + reason)
     }
@@ -140,18 +140,18 @@ struct BuildsChip: View {
         } label: {
             HStack(spacing: 4) {
                 Image(systemName: work.buildBox == nil ? "laptopcomputer" : "server.rack")
-                    .font(.system(size: 10, weight: .medium))
+                    .font(.ui(size: 10, weight: .medium))
                 Text(work.buildBox.map { "Builds: " + $0.title } ?? "Builds: This Mac")
 
                 if !ports.isEmpty {
                     Text("· \(ports.count) port\(ports.count == 1 ? "" : "s")").foregroundStyle(Palette.muted)
                 }
             }
-            .font(.system(size: 12, weight: .medium))
+            .font(.ui(size: 12, weight: .medium))
             .foregroundStyle(work.buildBox == nil ? Palette.muted : Palette.box)
             .padding(.horizontal, 7)
             .frame(height: 20)
-            .background((work.buildBox == nil ? Palette.raised : Palette.box.opacity(0.12)), in: Capsule())
+            .background((work.buildBox == nil ? Palette.raised : Palette.box.opacity(0.12)), in: Pill())
         }
         .menuStyle(.borderlessButton)
         .menuIndicator(.hidden)
@@ -180,7 +180,7 @@ struct BuildsRunOnPicker: View {
             }
             Text(chosen.isEmpty ? "Claude runs everything here."
                  : "Claude stays here; builds and tests run on the box, which wakes when needed.")
-                .font(.system(size: 11)).foregroundStyle(Palette.faint)
+                .font(.ui(size: 11)).foregroundStyle(Palette.faint)
         }
     }
 }
@@ -208,7 +208,7 @@ struct BoxSyncSection: View {
                             .contentShape(Rectangle())
                         }
                         .buttonStyle(.plain)
-                        .font(.system(size: 12)).foregroundStyle(Palette.text2)
+                        .font(.ui(size: 12)).foregroundStyle(Palette.text2)
                     }
                 }
             }
@@ -221,7 +221,7 @@ struct BoxSyncSection: View {
                             Text(Self.repo(h.name)).foregroundStyle(Palette.text2)
                             Text(Self.state(h)).foregroundStyle(Palette.muted).lineLimit(1)
                         }
-                        .font(.system(size: 12))
+                        .font(.ui(size: 12))
                     }
                 }
             }
@@ -232,10 +232,10 @@ struct BoxSyncSection: View {
                         ForEach(ports, id: \.remote) { p in
                             Button(String("localhost:\(p.local)")) { store.open("http://localhost:\(p.local)") }
                                 .buttonStyle(.plain)
-                                .font(.system(size: 12, design: .monospaced))
+                                .font(.ui(size: 12, design: .monospaced))
                                 .foregroundStyle(Palette.primary)
                                 .padding(.horizontal, 7).frame(height: 20)
-                                .background(Palette.raised, in: Capsule())
+                                .background(Palette.raised, in: Pill())
                                 .help("Port \(String(p.remote)) on the box")
                         }
                     }
@@ -245,7 +245,7 @@ struct BoxSyncSection: View {
     }
 
     private func heading(_ s: String) -> some View {
-        Text(s).font(.system(size: 11, weight: .semibold)).foregroundStyle(Palette.muted)
+        Text(s).font(.ui(size: 11, weight: .semibold)).foregroundStyle(Palette.muted)
     }
 
     /// "web" from "lasagna-w-cac8-web".
@@ -279,11 +279,11 @@ struct BoxActivityPill: View {
             PulsingDot()
             Text(activity.isWaking ? "waking" : activity.running > 1 ? "building · \(activity.running)" : "building")
         }
-        .font(.system(size: 11, weight: .semibold))
+        .font(.ui(size: 11, weight: .semibold))
         .foregroundStyle(Palette.box)
         .padding(.horizontal, 7)
         .frame(height: 20)
-        .background(Palette.box.opacity(0.14), in: Capsule())
+        .background(Palette.box.opacity(0.14), in: Pill())
         .fixedSize()
         .help(activity.isWaking ? "Waking \(activity.box) for a command" : "Running on \(activity.box)")
     }

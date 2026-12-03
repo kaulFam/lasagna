@@ -8,6 +8,7 @@ struct SettingsView: View {
     var body: some View {
         TabView(selection: $tab) {
             GeneralSettings().tabItem { Label("General", systemImage: "gearshape") }.tag(SettingsTab.general)
+            AppearanceSettings().tabItem { Label("Appearance", systemImage: "paintpalette") }.tag(SettingsTab.appearance)
             WebSettings().tabItem { Label("Web", systemImage: "globe") }.tag(SettingsTab.web)
             MachinesSettings().tabItem { Label("Machines", systemImage: "desktopcomputer") }.tag(SettingsTab.machines)
             ModelsSettings().tabItem { Label("Models", systemImage: "cpu") }.tag(SettingsTab.models)
@@ -21,6 +22,7 @@ struct SettingsView: View {
 enum SettingsTab {
     static let key = "settingsTab"
     static let general = "general"
+    static let appearance = "appearance"
     static let web = "web"
     static let machines = "machines"
     static let models = "models"
@@ -49,7 +51,7 @@ struct GeneralSettings: View {
                 if LoginItem.needsApproval {
                     Text("Allow it in System Settings → General → Login Items.").font(Theme.meta).foregroundStyle(.secondary)
                 }
-                if let loginError { Text(loginError).font(Theme.meta).foregroundStyle(.red) }
+                if let loginError { Text(loginError).font(Theme.meta).foregroundStyle(Palette.danger) }
                 Toggle("Start Lasagna's daemon when the app opens", isOn: $settings.startDaemon)
             }
             Section {
@@ -58,7 +60,7 @@ struct GeneralSettings: View {
                         .onChange(of: settings.hotKey) { hotKeyTaken = !store.registerHotKey() }
                 }
                 if hotKeyTaken {
-                    Text("Another app holds that shortcut; pick another.").font(Theme.meta).foregroundStyle(.red)
+                    Text("Another app holds that shortcut; pick another.").font(Theme.meta).foregroundStyle(Palette.danger)
                 }
             }
             Section("Notify me when") {
@@ -107,6 +109,101 @@ struct HotKeyRecorder: View {
     }
 }
 
+/// The machine's look: light, dark or the system's, and a theme. It is
+/// kept by the daemon, so the web UI and the TUI on this machine change too.
+struct AppearanceSettings: View {
+    @Environment(AppStore.self) private var store
+    @Environment(\.colorScheme) private var scheme
+    @State private var error: String?
+    /// Themes to show without a daemon (snapshot tests).
+    var preview: [ThemeSpec]?
+
+    private let modes: [(String, String)] = [("system", "System"), ("light", "Light"), ("dark", "Dark")]
+
+    var body: some View {
+        let themes = ThemeStore.shared
+        Form {
+            Section {
+                Picker("Appearance", selection: Binding(get: { themes.mode }, set: { set(mode: $0) })) {
+                    ForEach(modes, id: \.0) { Text($0.1).tag($0.0) }
+                }
+                .pickerStyle(.segmented)
+            }
+            Section("Theme") {
+                let list = preview ?? themes.themes
+                if list.isEmpty {
+                    Text("This version of the daemon has no themes; update Lasagna to pick one.")
+                        .font(Theme.meta).foregroundStyle(.secondary)
+                } else {
+                    LazyVGrid(columns: [GridItem(.adaptive(minimum: 170), spacing: 10)], spacing: 10) {
+                        ForEach(list) { t in
+                            ThemeSwatch(theme: t, dark: scheme == .dark, chosen: t.id == themes.themeID) { set(theme: t.id) }
+                        }
+                    }
+                    .padding(.vertical, 4)
+                }
+            }
+            Text("Every Lasagna window on this machine uses it: this app, the web UI and the terminal UI.")
+                .font(Theme.meta).foregroundStyle(.secondary)
+            if let error { Text(error).font(Theme.meta).foregroundStyle(Palette.danger) }
+        }
+        .formStyle(.grouped)
+        .task { if preview == nil { await store.loadAppearance() } }
+    }
+
+    private func set(mode: String? = nil, theme: String? = nil) {
+        Task {
+            do {
+                try await store.setAppearance(mode: mode, theme: theme)
+                error = nil
+            } catch {
+                self.error = error.localizedDescription
+            }
+        }
+    }
+}
+
+/// One theme in the picker: a strip of its colours, and its name.
+struct ThemeSwatch: View {
+    let theme: ThemeSpec
+    let dark: Bool
+    let chosen: Bool
+    let action: () -> Void
+
+    var body: some View {
+        let c = (dark ? theme.dark : theme.light).colors
+        let keys = ["canvas", "card", "text", "primary", "success", "warning", "danger", "box"]
+        Button(action: action) {
+            VStack(alignment: .leading, spacing: 6) {
+                HStack(spacing: 0) {
+                    ForEach(keys, id: \.self) { k in
+                        Rectangle().fill(Color(nsColor: c[k].flatMap(NSColor.init(hexString:)) ?? .clear))
+                    }
+                }
+                .frame(height: 26)
+                .clipShape(RoundedRectangle(cornerRadius: Theme.r(6), style: .continuous))
+                .overlay(RoundedRectangle(cornerRadius: Theme.r(6), style: .continuous).strokeBorder(Color.primary.opacity(0.15)))
+                HStack(spacing: 4) {
+                    Text(theme.name).font(.ui(size: 12, weight: .semibold))
+                    Spacer(minLength: 0)
+                    if chosen { Image(systemName: "checkmark.circle.fill").foregroundStyle(Color.accentColor) }
+                }
+                if let about = theme.about {
+                    Text(about).font(.ui(size: 11)).foregroundStyle(.secondary).lineLimit(1)
+                }
+            }
+            .padding(8)
+            .background(RoundedRectangle(cornerRadius: Theme.r(10), style: .continuous).fill(Color.primary.opacity(chosen ? 0.08 : 0.03)))
+            .overlay(RoundedRectangle(cornerRadius: Theme.r(10), style: .continuous)
+                .strokeBorder(chosen ? Color.accentColor : Color.primary.opacity(0.1), lineWidth: chosen ? 2 : 1))
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .accessibilityLabel(theme.name)
+        .accessibilityAddTraits(chosen ? .isSelected : [])
+    }
+}
+
 struct WebSettings: View {
     @Environment(AppStore.self) private var store
     @State private var web: WebStatus?
@@ -134,11 +231,11 @@ struct WebSettings: View {
                 }
                 Text("The link holds the daemon's token: keep it to your own devices.")
                     .font(Theme.meta).foregroundStyle(.secondary)
-                if let e = web.error, !e.isEmpty { Text(e).font(Theme.meta).foregroundStyle(.red) }
+                if let e = web.error, !e.isEmpty { Text(e).font(Theme.meta).foregroundStyle(Palette.danger) }
             } else if error == nil {
                 ProgressView()
             }
-            if let error { Text(error).foregroundStyle(.red) }
+            if let error { Text(error).foregroundStyle(Palette.danger) }
         }
         .formStyle(.grouped)
         .task { await load() }

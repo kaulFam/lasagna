@@ -55,8 +55,8 @@ struct MoveSheet: View {
     var body: some View {
         let w = store.work(workID)
         VStack(alignment: .leading, spacing: 14) {
-            Text("Move this work to \(machine)?").font(.system(size: 17, weight: .semibold)).foregroundStyle(Palette.text)
-            Text(w?.summary ?? workID).font(.system(size: 14)).foregroundStyle(Palette.text2).lineLimit(3)
+            Text("Move this work to \(machine)?").font(.ui(size: 17, weight: .semibold)).foregroundStyle(Palette.text)
+            Text(w?.summary ?? workID).font(.ui(size: 14)).foregroundStyle(Palette.text2).lineLimit(3)
             VStack(alignment: .leading, spacing: 8) {
                 step("arrow.up.circle", "Its branches are pushed from \(w?.node ?? "this Mac").")
                 ForEach(w?.repos ?? [], id: \.name) { r in
@@ -70,21 +70,21 @@ struct MoveSheet: View {
                 step("desktopcomputer", "It's made again on \(machine) with the same summary, tickets, docs, pin and build box, on worktrees of those branches, and a fresh agent picks it up.")
                 step("checkmark.circle", "This copy is completed. Its folder and worktrees stay where they are.")
             }
-            .font(.system(size: 13))
+            .font(.ui(size: 13))
             .padding(12)
             .frame(maxWidth: .infinity, alignment: .leading)
             .surface(Palette.canvas, radius: 12)
             Text("Uncommitted changes stop the move: commit them first. The agent's conversation stays here.")
-                .font(.system(size: 12)).foregroundStyle(Palette.muted)
+                .font(.ui(size: 12)).foregroundStyle(Palette.muted)
                 .fixedSize(horizontal: false, vertical: true)
             if let error {
-                Text(error).foregroundStyle(Palette.danger).font(.system(size: 12)).textSelection(.enabled)
+                Text(error).foregroundStyle(Palette.danger).font(.ui(size: 12)).textSelection(.enabled)
                     .fixedSize(horizontal: false, vertical: true)
             }
             HStack(spacing: 8) {
                 if busy {
                     ProgressView().controlSize(.small)
-                    Text("Moving…").font(.system(size: 12)).foregroundStyle(Palette.muted)
+                    Text("Moving…").font(.ui(size: 12)).foregroundStyle(Palette.muted)
                 }
                 Spacer()
                 Button("Cancel") { dismiss() }
@@ -104,7 +104,7 @@ struct MoveSheet: View {
 
     private func step(_ symbol: String, _ text: String) -> some View {
         HStack(alignment: .top, spacing: 8) {
-            Image(systemName: symbol).font(.system(size: 11)).foregroundStyle(Palette.muted).frame(width: 16)
+            Image(systemName: symbol).font(.ui(size: 11)).foregroundStyle(Palette.muted).frame(width: 16)
             Text(text).foregroundStyle(Palette.text).fixedSize(horizontal: false, vertical: true)
         }
     }

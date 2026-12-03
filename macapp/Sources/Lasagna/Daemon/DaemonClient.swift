@@ -274,6 +274,17 @@ final class DaemonClient: @unchecked Sendable {
         struct Set: Encodable { var enabled: Bool; var allowed: [String] }
         return try await call("POST", "/helpers", Set(enabled: enabled, allowed: allowed))
     }
+    /// The machine's look: its appearance mode and theme, and every theme.
+    func appearance() async throws -> AppearanceInfo {
+        try AppearanceInfo.decode(try await send(request("GET", "/appearance")))
+    }
+    /// Changes the machine's appearance mode, theme or both.
+    func setAppearance(mode: String? = nil, theme: String? = nil) async throws -> AppearanceInfo {
+        var body: [String: String] = [:]
+        body["mode"] = mode
+        body["theme"] = theme
+        return try AppearanceInfo.decode(try await send(request("PUT", "/appearance", body: try JSONEncoder().encode(body))))
+    }
     func setWeb(_ on: Bool) async throws -> WebStatus { try await call("POST", "/web", ["enabled": on]) }
     func invite() async throws -> NodeInvite { try await call("POST", "/nodes/invite", [String: String]()) }
     func removeNode(_ idOrName: String) async throws {

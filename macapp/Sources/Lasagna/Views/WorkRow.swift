@@ -8,6 +8,10 @@ struct WorkRow: View {
     var selected = false
     @State private var hovering = false
 
+    /// The selected row's text, when the theme gives it a colour of its
+    /// own (a navy highlight with white text); nil keeps each line's.
+    private var selectedText: Color? { selected && Palette.customSelection ? Palette.selFG : nil }
+
     var body: some View {
         VStack(alignment: .leading, spacing: 4) {
             HStack(spacing: 6) {
@@ -15,47 +19,49 @@ struct WorkRow: View {
                     RepoBadge(name: first)
                     Text(Self.repoLine(work))
                         .lineLimit(1)
-                        .foregroundStyle(Palette.muted)
+                        .foregroundStyle(selectedText ?? Palette.muted)
                 } else {
                     Text(work.isRemote ? (work.node ?? "") : "No repo yet")
-                        .foregroundStyle(Palette.faint)
+                        .foregroundStyle(selectedText ?? Palette.faint)
                 }
                 Spacer(minLength: 6)
                 if work.isPinned {
                     Image(systemName: "pin.fill")
-                        .font(.system(size: 9, weight: .semibold))
-                        .foregroundStyle(Palette.faint)
+                        .font(.ui(size: 9, weight: .semibold))
+                        .foregroundStyle(selectedText ?? Palette.faint)
                         .rotationEffect(.degrees(45))
                         .help("Pinned")
                 }
                 StatusPill(work: work, age: Self.age(work, last: lastActive))
             }
-            .font(.system(size: 12))
+            .font(.ui(size: 12))
 
             Text(work.summary)
-                .font(.system(size: 14, weight: selected ? .medium : .regular))
-                .foregroundStyle(work.isOffline ? Palette.muted : Palette.text)
+                .font(.ui(size: 14, weight: selected ? .medium : .regular))
+                .foregroundStyle(selectedText ?? (work.isOffline ? Palette.muted : Palette.text))
                 .lineLimit(1)
                 .truncationMode(.tail)
 
             HStack(spacing: 5) {
                 Image(systemName: Self.secondIcon(work))
-                    .font(.system(size: 10, weight: .medium))
+                    .font(.ui(size: 10, weight: .medium))
                 Text(Self.secondLine(work))
                     .lineLimit(1)
                     .truncationMode(.tail)
             }
-            .font(.system(size: 12))
-            .foregroundStyle(work.isRemote ? Palette.node : Palette.faint)
+            .font(.ui(size: 12))
+            .foregroundStyle(selectedText ?? (work.isRemote ? Palette.node : Palette.faint))
         }
         .padding(.horizontal, 10)
         .padding(.vertical, 9)
         .frame(maxWidth: .infinity, alignment: .leading)
         .background {
-            RoundedRectangle(cornerRadius: 10, style: .continuous)
-                .fill(selected ? Palette.selected : hovering ? Palette.hover : .clear)
-            if selected {
-                RoundedRectangle(cornerRadius: 10, style: .continuous).strokeBorder(Palette.border)
+            RoundedRectangle(cornerRadius: Theme.r(10), style: .continuous)
+                .fill(selected ? Palette.selBG : hovering ? Palette.hover : .clear)
+            if selected, Theme.bevel {
+                Bevel()
+            } else if selected {
+                RoundedRectangle(cornerRadius: Theme.r(10), style: .continuous).strokeBorder(Palette.border)
             }
         }
         .opacity(work.isOffline ? 0.6 : 1)
@@ -157,8 +163,8 @@ struct StatusPill: View {
 
     private func label(_ text: String, symbol: String, _ color: Color) -> some View {
         HStack(spacing: 4) {
-            Image(systemName: symbol).font(.system(size: 11, weight: .semibold))
-            Text(text).font(.system(size: 12, weight: .medium))
+            Image(systemName: symbol).font(.ui(size: 11, weight: .semibold))
+            Text(text).font(.ui(size: 12, weight: .medium))
         }
         .foregroundStyle(color)
     }

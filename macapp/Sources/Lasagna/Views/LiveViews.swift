@@ -35,12 +35,12 @@ struct WorkingLine: View {
                 }
                 if let box, box.isBusy {
                     Text("·").foregroundStyle(Palette.faint)
-                    Image(systemName: "server.rack").font(.system(size: 10, weight: .semibold)).foregroundStyle(Palette.box)
+                    Image(systemName: "server.rack").font(.ui(size: 10, weight: .semibold)).foregroundStyle(Palette.box)
                     Text(box.isWaking ? "waking \(box.box)" : "building on \(box.box)").foregroundStyle(Palette.box)
                 }
             }
         }
-        .font(.system(size: 13))
+        .font(.ui(size: 13))
         .foregroundStyle(Palette.muted)
         .padding(.vertical, 2)
         .accessibilityElement(children: .combine)
@@ -69,7 +69,7 @@ struct RunningCallRow: View {
                     Text("in \(cli)").foregroundStyle(Palette.muted)
                 }
             } else if let box, activity?.isWaking == true {
-                Image(systemName: "server.rack").font(.system(size: 10, weight: .semibold)).foregroundStyle(Palette.box)
+                Image(systemName: "server.rack").font(.ui(size: 10, weight: .semibold)).foregroundStyle(Palette.box)
                 Text("Waking \(box)…")
                     .fontWeight(.medium)
                     .foregroundStyle(Palette.box)
@@ -109,7 +109,7 @@ struct RunningCallRow: View {
                     .layoutPriority(1)
             }
         }
-        .font(.system(size: 13))
+        .font(.ui(size: 13))
     }
 }
 
@@ -124,11 +124,11 @@ struct CallRow: View {
         let onBox = call.tool == "Bash" ? BoxCommand.inner(call.summary) : nil
         HStack(alignment: .firstTextBaseline, spacing: 8) {
             Image(systemName: call.isRunning ? "circle.dotted" : call.ok ? "checkmark" : "xmark")
-                .font(.system(size: 10, weight: .bold))
+                .font(.ui(size: 10, weight: .bold))
                 .foregroundStyle(call.isRunning ? Palette.muted : call.ok ? Palette.success : Palette.danger)
                 .frame(width: 12)
             Text(ToolName.pretty(call.tool))
-                .font(.system(size: 12, weight: .medium))
+                .font(.ui(size: 12, weight: .medium))
                 .foregroundStyle(Palette.text2)
             Text(onBox ?? call.summary)
                 .font(Theme.mono)
@@ -141,7 +141,7 @@ struct CallRow: View {
                 LineCounts(added: a, removed: r)
             }
             if call.isRunning, let at = call.date {
-                Elapsed(since: at).font(.system(size: 12)).foregroundStyle(Palette.faint)
+                Elapsed(since: at).font(.ui(size: 12)).foregroundStyle(Palette.faint)
             }
             Spacer(minLength: 0)
             let input = onBox ?? call.summary
@@ -165,7 +165,7 @@ struct LineCounts: View {
             Text("+\(added)").foregroundStyle(Palette.success)
             Text("−\(removed)").foregroundStyle(Palette.danger)
         }
-        .font(.system(size: 12, weight: .medium).monospacedDigit())
+        .font(.ui(size: 12, weight: .medium).monospacedDigit())
     }
 }
 
@@ -198,14 +198,14 @@ struct SubagentGroup: View {
                         ProgressView().controlSize(.mini).scaleEffect(0.7)
                     } else {
                         Image(systemName: "person.2")
-                            .font(.system(size: 10, weight: .semibold))
+                            .font(.ui(size: 10, weight: .semibold))
                             .foregroundStyle(Palette.node)
                     }
                     Text(agent.type ?? call.tool)
-                        .font(.system(size: 12, weight: .semibold))
+                        .font(.ui(size: 12, weight: .semibold))
                         .foregroundStyle(Palette.text2)
                     Text(agent.description ?? call.summary)
-                        .font(.system(size: 12))
+                        .font(.ui(size: 12))
                         .foregroundStyle(Palette.muted)
                         .lineLimit(1)
                         .truncationMode(.tail)
@@ -217,13 +217,13 @@ struct SubagentGroup: View {
                             Text(ToolGroup.took(agent.tookMs))
                         }
                     }
-                    .font(.system(size: 12))
+                    .font(.ui(size: 12))
                     .foregroundStyle(Palette.faint)
                     Text("\(agent.calls.count + (agent.more ?? 0)) \(agent.calls.count + (agent.more ?? 0) == 1 ? "call" : "calls")")
-                        .font(.system(size: 12))
+                        .font(.ui(size: 12))
                         .foregroundStyle(Palette.faint)
                     Image(systemName: "chevron.right")
-                        .font(.system(size: 8, weight: .semibold))
+                        .font(.ui(size: 8, weight: .semibold))
                         .foregroundStyle(Palette.faint)
                         .rotationEffect(.degrees(open ? 90 : 0))
                 }
@@ -234,7 +234,7 @@ struct SubagentGroup: View {
                 VStack(alignment: .leading, spacing: 5) {
                     if let more = agent.more, more > 0 {
                         Text("\(more) earlier \(more == 1 ? "call" : "calls")")
-                            .font(.system(size: 11))
+                            .font(.ui(size: 11))
                             .foregroundStyle(Palette.faint)
                     }
                     ForEach(Array(agent.calls.enumerated()), id: \.offset) { _, c in
@@ -242,7 +242,7 @@ struct SubagentGroup: View {
                     }
                     if agent.calls.isEmpty {
                         Text(running ? "Starting…" : "No tool calls")
-                            .font(.system(size: 12))
+                            .font(.ui(size: 12))
                             .foregroundStyle(Palette.faint)
                     }
                 }
@@ -294,22 +294,22 @@ struct HelperRunGroup: View {
                         ProgressView().controlSize(.mini).scaleEffect(0.7)
                     } else {
                         Image(systemName: helper.status == "done" ? "sparkles" : "exclamationmark.triangle")
-                            .font(.system(size: 10, weight: .semibold))
+                            .font(.ui(size: 10, weight: .semibold))
                             .foregroundStyle(helper.status == "done" ? Palette.primary : Palette.warning)
                     }
                     Text(helper.name)
-                        .font(.system(size: 12, weight: .semibold))
+                        .font(.ui(size: 12, weight: .semibold))
                         .foregroundStyle(Palette.text2)
                     if let h = Self.harness(helper.harness) {
                         Text(h)
-                            .font(.system(size: 10, weight: .semibold))
+                            .font(.ui(size: 10, weight: .semibold))
                             .foregroundStyle(Palette.primary)
                             .padding(.horizontal, 6)
                             .frame(height: 16)
-                            .background(Palette.primary.opacity(0.12), in: Capsule())
+                            .background(Palette.primary.opacity(0.12), in: Pill())
                     }
                     Text(helper.task ?? call.summary)
-                        .font(.system(size: 12))
+                        .font(.ui(size: 12))
                         .foregroundStyle(Palette.muted)
                         .lineLimit(1)
                         .truncationMode(.tail)
@@ -323,10 +323,10 @@ struct HelperRunGroup: View {
                             Text(ToolGroup.took(helper.tookMs))
                         }
                     }
-                    .font(.system(size: 12))
+                    .font(.ui(size: 12))
                     .foregroundStyle(Palette.faint)
                     Image(systemName: "chevron.right")
-                        .font(.system(size: 8, weight: .semibold))
+                        .font(.ui(size: 8, weight: .semibold))
                         .foregroundStyle(Palette.faint)
                         .rotationEffect(.degrees(open ? 90 : 0))
                 }
@@ -337,13 +337,13 @@ struct HelperRunGroup: View {
                 Group {
                     if let reply = helper.reply, !reply.isEmpty {
                         Text(reply)
-                            .font(.system(size: 13))
+                            .font(.ui(size: 13))
                             .foregroundStyle(Palette.text2)
                             .textSelection(.enabled)
                             .lineSpacing(2)
                     } else {
                         Text(helper.isRunning ? "Working on it in \(Self.harness(helper.harness) ?? "its CLI")…" : "No reply")
-                            .font(.system(size: 12))
+                            .font(.ui(size: 12))
                             .foregroundStyle(Palette.faint)
                     }
                 }
@@ -390,14 +390,14 @@ struct ChangesCard: View {
                 } label: {
                     HStack(spacing: 8) {
                         Image(systemName: "doc.on.doc")
-                            .font(.system(size: 11, weight: .medium))
+                            .font(.ui(size: 11, weight: .medium))
                             .foregroundStyle(Palette.muted)
                         Text("\(changes.count) changed \(changes.count == 1 ? "file" : "files")")
-                            .font(.system(size: 13, weight: .medium))
+                            .font(.ui(size: 13, weight: .medium))
                             .foregroundStyle(Palette.text)
                         LineCounts(added: added, removed: removed)
                         Image(systemName: "chevron.right")
-                            .font(.system(size: 9, weight: .semibold))
+                            .font(.ui(size: 9, weight: .semibold))
                             .foregroundStyle(Palette.faint)
                             .rotationEffect(.degrees(open ? 90 : 0))
                         Spacer(minLength: 8)
@@ -420,10 +420,10 @@ struct ChangesCard: View {
                         let p = Self.shortPath(c.path, folder: work.folder)
                         HStack(spacing: 6) {
                             Text((p as NSString).lastPathComponent)
-                                .font(.system(size: 12, weight: .medium))
+                                .font(.ui(size: 12, weight: .medium))
                                 .foregroundStyle(Palette.text2)
                             Text((p as NSString).deletingLastPathComponent)
-                                .font(.system(size: 12))
+                                .font(.ui(size: 12))
                                 .foregroundStyle(Palette.faint)
                                 .lineLimit(1)
                                 .truncationMode(.head)
@@ -453,7 +453,7 @@ struct NoticeBar: View {
             Spacer()
             Button("Dismiss", action: dismiss).buttonStyle(LasagnaButton(kind: .quiet))
         }
-        .font(.system(size: 13))
+        .font(.ui(size: 13))
         .padding(.horizontal, 16)
         .padding(.vertical, 8)
         .background(Palette.success.opacity(0.1))

@@ -111,7 +111,7 @@ struct ModelsSettings: View {
                         .padding(10)
                     }
                     .frame(width: 230)
-                    .background(Color(nsColor: .underPageBackgroundColor).opacity(0.5))
+                    .background(Palette.pane)
                     Divider()
                     ScrollView {
                         Group {
@@ -132,7 +132,7 @@ struct ModelsSettings: View {
             } else if error == nil {
                 ProgressView().frame(maxWidth: .infinity, maxHeight: .infinity)
             }
-            if let error { Text(error).foregroundStyle(.red).padding(12) }
+            if let error { Text(error).foregroundStyle(Palette.danger).padding(12) }
         }
         .background(Color(nsColor: .windowBackgroundColor))
         .task { if preview == nil { await load() } }
@@ -243,7 +243,7 @@ struct RosterTable: View {
         Grid(alignment: .leading, horizontalSpacing: 14, verticalSpacing: 10) {
             GridRow {
                 ForEach(["Use", "Model", "Good for", "Status", "Cost"], id: \.self) {
-                    Text($0).font(.system(size: 11, weight: .semibold)).foregroundStyle(.secondary)
+                    Text($0).font(.ui(size: 11, weight: .semibold)).foregroundStyle(.secondary)
                 }
             }
             ForEach(roster) { a in
@@ -256,7 +256,7 @@ struct RosterTable: View {
                     VStack(alignment: .leading, spacing: 1) {
                         Text(a.name).fontWeight(.medium)
                         Text((showProduct ? [a.product ?? HelperRunGroup.harness(a.harness), a.model] : [a.model]).compactMap { $0 }.joined(separator: " · "))
-                            .font(.system(size: 11)).foregroundStyle(.secondary).lineLimit(1)
+                            .font(.ui(size: 11)).foregroundStyle(.secondary).lineLimit(1)
                     }
                     Text(a.bestFor ?? a.description ?? "").foregroundStyle(.secondary).lineLimit(2)
                     HStack(spacing: 5) {
@@ -267,7 +267,7 @@ struct RosterTable: View {
                     .help(a.detail ?? "")
                     Text(HelperStatus.cost(a)).font(Theme.mono).foregroundStyle(.secondary)
                 }
-                .font(.system(size: 12))
+                .font(.ui(size: 12))
             }
         }
     }
@@ -427,14 +427,14 @@ struct ProviderSidebarRow: View {
         Button(action: choose) {
             HStack(spacing: 8) {
                 Circle().fill(dot.color).frame(width: 7, height: 7)
-                Text(title).lineLimit(1).foregroundStyle(Color.primary)
+                Text(title).lineLimit(1).foregroundStyle(Palette.label)
                 Spacer(minLength: 4)
                 if let count { Text(count).font(Theme.meta).foregroundStyle(.secondary) }
             }
             .padding(.horizontal, 10)
             .frame(height: 30)
-            .background(selected ? Color.accentColor.opacity(0.18) : hovering ? Color.primary.opacity(0.05) : .clear,
-                        in: RoundedRectangle(cornerRadius: 7, style: .continuous))
+            .background(selected ? Palette.accent.opacity(0.18) : hovering ? Palette.listHover : .clear,
+                        in: RoundedRectangle(cornerRadius: Theme.r(7), style: .continuous))
             .contentShape(Rectangle())
         }
         .buttonStyle(.plain)
@@ -447,7 +447,7 @@ struct SidebarHeading: View {
     let text: String
 
     var body: some View {
-        Text(text).font(.system(size: 11, weight: .semibold)).foregroundStyle(.secondary)
+        Text(text).font(.ui(size: 11, weight: .semibold)).foregroundStyle(.secondary)
             .padding(.horizontal, 10).padding(.bottom, 2)
     }
 }
@@ -506,7 +506,7 @@ struct ProviderDetail: View {
         VStack(alignment: .leading, spacing: 16) {
             VStack(alignment: .leading, spacing: 4) {
                 HStack(spacing: 8) {
-                    Text(group.title).font(.system(size: 17, weight: .semibold))
+                    Text(group.title).font(.ui(size: 17, weight: .semibold))
                     Spacer()
                     Circle().fill(Providers.dot(group, helpers).color).frame(width: 7, height: 7)
                     Text(status(tool)).font(Theme.meta).foregroundStyle(.secondary)
@@ -549,7 +549,7 @@ struct BrigadeDetail: View {
         VStack(alignment: .leading, spacing: 16) {
             VStack(alignment: .leading, spacing: 4) {
                 HStack(spacing: 8) {
-                    Text("brigade").font(.system(size: 17, weight: .semibold))
+                    Text("brigade").font(.ui(size: 17, weight: .semibold))
                     Spacer()
                     if let tool {
                         Circle().fill(HelperSetup.ok(tool) ? Palette.success : Palette.warning).frame(width: 7, height: 7)

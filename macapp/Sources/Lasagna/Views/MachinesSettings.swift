@@ -55,7 +55,7 @@ struct MachinesSettings: View {
                 .padding(10)
             }
             .frame(width: 270)
-            .background(Color(nsColor: .underPageBackgroundColor).opacity(0.5))
+            .background(Palette.pane)
             Divider()
             ScrollView {
                 detail(chosen)
@@ -97,7 +97,7 @@ struct MachinesSettings: View {
         } else if let name = MachinesSelection.providerName(chosen), let p = store.providers.first(where: { $0.name == name }) {
             VStack(alignment: .leading, spacing: 12) {
                 Text("Build boxes run your builds: commands only, no Claude or Lasagna on them. Lasagna makes them at \(p.title) with your own account.")
-                    .font(.system(size: 13)).foregroundStyle(Palette.muted)
+                    .font(.ui(size: 13)).foregroundStyle(Palette.muted)
                     .fixedSize(horizontal: false, vertical: true)
                 ProviderSetupPanel(provider: p)
             }
@@ -114,9 +114,9 @@ struct MachinesSettings: View {
                     }
                 }
                 Text("Room is an estimate from free memory, CPU load and disk.")
-                    .font(.system(size: 11)).foregroundStyle(Palette.faint)
+                    .font(.ui(size: 11)).foregroundStyle(Palette.faint)
                 if let error {
-                    Text(error).font(.system(size: 12)).foregroundStyle(Palette.danger).textSelection(.enabled)
+                    Text(error).font(.ui(size: 12)).foregroundStyle(Palette.danger).textSelection(.enabled)
                 }
             }
         } else {
@@ -129,9 +129,9 @@ struct MachinesSettings: View {
     /// For this Mac: how to join another machine to it.
     private var inviteSection: some View {
         VStack(alignment: .leading, spacing: 8) {
-            Text("Invite a machine").font(.system(size: 13, weight: .semibold)).foregroundStyle(Palette.text)
+            Text("Invite a machine").font(.ui(size: 13, weight: .semibold)).foregroundStyle(Palette.text)
             Text("Install Lasagna on another Mac and run setup there, then run the command this gives you on it. It works once, for 10 minutes.")
-                .font(.system(size: 12)).foregroundStyle(Palette.muted)
+                .font(.ui(size: 12)).foregroundStyle(Palette.muted)
                 .fixedSize(horizontal: false, vertical: true)
             if let invite {
                 HStack(spacing: 8) {
@@ -144,7 +144,7 @@ struct MachinesSettings: View {
                     .buttonStyle(LasagnaButton())
                 }
                 if let w = invite.warning, !w.isEmpty {
-                    Text(w).font(.system(size: 12)).foregroundStyle(Palette.warning)
+                    Text(w).font(.ui(size: 12)).foregroundStyle(Palette.warning)
                 }
             } else {
                 Button("Invite a machine") { makeInvite() }
@@ -163,12 +163,12 @@ struct MachinesSettings: View {
         VStack(alignment: .leading, spacing: 8) {
             if let logins = node?.logins, !logins.isEmpty {
                 Label(logins.joined(separator: ", "), systemImage: "exclamationmark.triangle.fill")
-                    .font(.system(size: 12)).foregroundStyle(Palette.warning)
+                    .font(.ui(size: 12)).foregroundStyle(Palette.warning)
                 Text("Its agents use its own logins. Type /login in one of its works, or sign in on that Mac.")
-                    .font(.system(size: 12)).foregroundStyle(Palette.muted)
+                    .font(.ui(size: 12)).foregroundStyle(Palette.muted)
             }
             if let w = node?.warning, !w.isEmpty {
-                Text(w).font(.system(size: 12)).foregroundStyle(Palette.warning)
+                Text(w).font(.ui(size: 12)).foregroundStyle(Palette.warning)
             }
             if let node {
                 NodeUpdateRow(node: node, live: live) { self.error = $0 }
@@ -223,14 +223,14 @@ struct SidebarActionRow: View {
     var body: some View {
         Button(action: action) {
             HStack(spacing: 8) {
-                Image(systemName: symbol).font(.system(size: 11, weight: .semibold)).frame(width: 12)
+                Image(systemName: symbol).font(.ui(size: 11, weight: .semibold)).frame(width: 12)
                 Text(title).lineLimit(1)
                 Spacer()
             }
-            .foregroundStyle(Color.accentColor)
+            .foregroundStyle(Palette.accent)
             .padding(.horizontal, 10)
             .frame(height: 30)
-            .background(hovering ? Color.primary.opacity(0.05) : .clear, in: RoundedRectangle(cornerRadius: 7, style: .continuous))
+            .background(hovering ? Palette.listHover : .clear, in: RoundedRectangle(cornerRadius: Theme.r(7), style: .continuous))
             .contentShape(Rectangle())
         }
         .buttonStyle(.plain)
@@ -254,20 +254,20 @@ struct NodeUpdateRow: View {
             if let u = node.update {
                 HStack(spacing: 8) {
                     if u.isRunning { ProgressView().controlSize(.small) }
-                    Text(u.label).font(.system(size: 12))
+                    Text(u.label).font(.ui(size: 12))
                         .foregroundStyle(["failed", "unsupported"].contains(u.state) ? Palette.danger : Palette.text2)
                         .textSelection(.enabled)
                         .fixedSize(horizontal: false, vertical: true)
                 }
                 if u.state == "updated", let note = u.note, !note.isEmpty {
-                    Text(note).font(.system(size: 11, design: .monospaced)).foregroundStyle(Palette.muted)
+                    Text(note).font(.ui(size: 11, design: .monospaced)).foregroundStyle(Palette.muted)
                         .textSelection(.enabled).lineLimit(6)
                         .fixedSize(horizontal: false, vertical: true)
                 }
             }
             if node.isBehind && node.connected && !node.has("update") {
                 Text("It runs an older Lasagna: run lasagna update on that machine to update it.")
-                    .font(.system(size: 12)).foregroundStyle(Palette.muted)
+                    .font(.ui(size: 12)).foregroundStyle(Palette.muted)
                     .fixedSize(horizontal: false, vertical: true)
             } else if node.canUpdate {
                 HStack(spacing: 8) {
@@ -304,14 +304,14 @@ struct NewMachineRow: View {
     var body: some View {
         Button(action: action) {
             HStack(spacing: 8) {
-                Image(systemName: "plus").font(.system(size: 11, weight: .semibold)).frame(width: 7)
+                Image(systemName: "plus").font(.ui(size: 11, weight: .semibold)).frame(width: 7)
                 Text("New build box…")
                 Spacer()
             }
-            .foregroundStyle(Color.accentColor)
+            .foregroundStyle(Palette.accent)
             .padding(.horizontal, 10)
             .frame(height: 30)
-            .background(hovering ? Color.primary.opacity(0.05) : .clear, in: RoundedRectangle(cornerRadius: 7, style: .continuous))
+            .background(hovering ? Palette.listHover : .clear, in: RoundedRectangle(cornerRadius: Theme.r(7), style: .continuous))
             .contentShape(Rectangle())
         }
         .buttonStyle(.plain)
@@ -425,15 +425,15 @@ struct MachineSidebarRow: View {
                     }
                 }
                 .frame(width: 12)
-                Image(systemName: row.symbol).font(.system(size: 11)).foregroundStyle(.secondary).frame(width: 14)
-                Text(row.title).lineLimit(1).foregroundStyle(Color.primary)
+                Image(systemName: row.symbol).font(.ui(size: 11)).foregroundStyle(.secondary).frame(width: 14)
+                Text(row.title).lineLimit(1).foregroundStyle(Palette.label)
                 Spacer(minLength: 4)
                 if let hint = row.hint { Text(hint).font(Theme.meta).foregroundStyle(.secondary).lineLimit(1) }
             }
             .padding(.horizontal, 10)
             .frame(height: 30)
-            .background(selected ? Color.accentColor.opacity(0.18) : hovering ? Color.primary.opacity(0.05) : .clear,
-                        in: RoundedRectangle(cornerRadius: 7, style: .continuous))
+            .background(selected ? Palette.accent.opacity(0.18) : hovering ? Palette.listHover : .clear,
+                        in: RoundedRectangle(cornerRadius: Theme.r(7), style: .continuous))
             .contentShape(Rectangle())
         }
         .buttonStyle(.plain)

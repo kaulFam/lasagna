@@ -36,6 +36,7 @@ struct TerminalPane: View {
     @Environment(AppStore.self) private var store
     let work: Work
     @State private var ended: String?
+    @Environment(\.colorScheme) private var scheme
 
     var body: some View {
         ZStack(alignment: .top) {
@@ -44,13 +45,14 @@ struct TerminalPane: View {
                           detail: "Its terminal comes back when it reconnects.")
                     .frame(maxWidth: .infinity, maxHeight: .infinity)
             } else {
-                TerminalRepresentable(client: store.client, workID: work.id, ended: $ended)
+                TerminalRepresentable(client: store.client, workID: work.id, ended: $ended,
+                                      look: Palette.terminal, dark: scheme == .dark)
                     .id(work.id)
                     .padding(10)
             }
             if let ended {
                 Text(ended)
-                    .font(.system(size: 12))
+                    .font(.ui(size: 12))
                     .foregroundStyle(Palette.text2)
                     .padding(.horizontal, 10)
                     .frame(height: 26)
@@ -62,18 +64,30 @@ struct TerminalPane: View {
     }
 }
 
-struct TerminalRepresentable: NSViewRepresentable {
-    /// The terminal sits on the same card as the rest of the app.
-    static let background = NSColor(name: nil) { a in
-        a.bestMatch(from: [.darkAqua, .aqua]) == .darkAqua ? NSColor(hex: 0x111113) : NSColor(hex: 0xffffff)
+extension TerminalLook {
+    /// SwiftTerm's palette for light or dark: the theme's, or SwiftTerm's
+    /// own default when the theme keeps the terminal's.
+    func ansi(dark: Bool) -> [SwiftTerm.Color] {
+        guard let hex = dark ? ansiDark : ansiLight,
+              case let colors = hex.compactMap(NSColor.init(hexString:)), colors.count == 16 else {
+            return SwiftTerm.Color.terminalAppColors
+        }
+        return colors.map { c in
+            let s = c.usingColorSpace(.sRGB) ?? c
+            return SwiftTerm.Color(red8: UInt16((s.redComponent * 255).rounded()), green8: UInt16((s.greenComponent * 255).rounded()),
+                                   blue8: UInt16((s.blueComponent * 255).rounded()))
+        }
     }
-    static let foreground = NSColor(name: nil) { a in
-        a.bestMatch(from: [.darkAqua, .aqua]) == .darkAqua ? NSColor(hex: 0xe4e4e7) : NSColor(hex: 0x18181b)
-    }
+}
 
+struct TerminalRepresentable: NSViewRepresentable {
     let client: DaemonClient
     let workID: String
     @Binding var ended: String?
+    /// The theme's terminal colours, and whether they're drawn dark: the
+    /// 16 ANSI colours are fixed values, picked again when either changes.
+    var look: TerminalLook = .lasagna
+    var dark = false
 
     func makeCoordinator() -> ScreenStream {
         ScreenStream(client: client, workID: workID) { why in
@@ -85,14 +99,40 @@ struct TerminalRepresentable: NSViewRepresentable {
         let view = SwiftTerm.TerminalView(frame: NSRect(x: 0, y: 0, width: 640, height: 400))
         view.terminalDelegate = context.coordinator
         view.font = NSFont.monospacedSystemFont(ofSize: 12, weight: .regular)
-        // The window's own colours, so it reads in light and dark mode.
-        view.nativeBackgroundColor = Self.background
-        view.nativeForegroundColor = Self.foreground
+        // The theme's colours, so it reads in light and dark mode.
+        apply(to: view, coordinator: context.coordinator)
         context.coordinator.attach(view)
         return view
     }
 
-    func updateNSView(_ nsView: SwiftTerm.TerminalView, context: Context) {}
+    func updateNSView(_ nsView: SwiftTerm.TerminalView, context: Context) {
+        apply(to: nsView, coordinator: context.coordinator)
+    }
+
+    /// Colours the terminal for the theme, once per theme and mode. A theme
+    /// without its own palette (Lasagna) keeps SwiftTerm's defaults.
+    private func apply(to view: SwiftTerm.TerminalView, coordinator: ScreenStream) {
+        let key = look.id + (dark ? "/dark" : "/light")
+        guard coordinator.lookKey != key else { return }
+        let first = coordinator.lookKey == nil
+        coordinator.lookKey = key
+        view.nativeBackgroundColor = look.background
+        view.nativeForegroundColor = look.foreground
+        if let caret = look.caret {
+            view.caretColor = caret
+        } else if !first {
+            view.caretColor = .selectedControlColor
+        }
+        if let sel = look.selection {
+            view.selectedTextBackgroundColor = sel
+        } else if !first {
+            view.selectedTextBackgroundColor = NSColor(srgbRed: 0, green: 166.0 / 255.0, blue: 178.0 / 255.0, alpha: 1)
+        }
+        if look.ansiLight != nil || look.ansiDark != nil || !first {
+            view.installColors(look.ansi(dark: dark))
+        }
+        view.needsDisplay = true
+    }
 
     static func dismantleNSView(_ nsView: SwiftTerm.TerminalView, coordinator: ScreenStream) {
         coordinator.close()
@@ -108,6 +148,8 @@ final class ScreenStream: NSObject, TerminalViewDelegate, @unchecked Sendable {
     private weak var view: SwiftTerm.TerminalView?
     private var size: (cols: Int, rows: Int) = (0, 0)
     private var closed = false
+    /// The theme and mode the view was last coloured for.
+    var lookKey: String?
 
     init(client: DaemonClient, workID: String, onEnd: @escaping (String?) -> Void) {
         self.client = client

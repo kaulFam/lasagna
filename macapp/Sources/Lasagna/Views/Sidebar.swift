@@ -14,25 +14,29 @@ struct Sidebar: View {
                 Spacer().frame(width: 72)
                 LasagnaMark()
                 Text("Lasagna")
-                    .font(.system(size: 14, weight: .semibold))
-                    .foregroundStyle(Palette.text)
+                    .font(.ui(size: 14, weight: .semibold))
+                    .foregroundStyle(Palette.titleFG ?? Palette.text)
                 Spacer()
             }
             .frame(height: Theme.topBar)
+            // A theme with a title bar (Windows) colours the header the
+            // window's buttons sit in.
+            .titleBar()
+            .padding(.bottom, Palette.titleBG == nil ? 0 : 8)
 
             HStack(spacing: 2) {
                 HStack(spacing: 7) {
                     Image(systemName: "magnifyingglass")
-                        .font(.system(size: 12, weight: .medium))
+                        .font(.ui(size: 12, weight: .medium))
                         .foregroundStyle(Palette.muted)
                     TextField("", text: $store.search, prompt: Text("Search").foregroundStyle(Palette.muted))
                         .textFieldStyle(.plain)
-                        .font(.system(size: 13))
+                        .font(.ui(size: 13))
                         .focused($searching)
                 }
                 .padding(.horizontal, 9)
                 .frame(height: 30)
-                .background(searching ? Palette.hover : .clear, in: RoundedRectangle(cornerRadius: 8))
+                .background(searching ? Palette.hover : .clear, in: RoundedRectangle(cornerRadius: Theme.r(8)))
                 IconButton(symbol: "square.and.pencil", help: "New work (⌘N)") { store.sheet = .newWork }
             }
             .padding(.horizontal, 10)
@@ -72,9 +76,9 @@ struct Sidebar: View {
                     HStack(spacing: 6) {
                         Text("Completed").foregroundStyle(Palette.muted)
                         Text("\(store.completedCount)").foregroundStyle(Palette.faint)
-                        Image(systemName: "chevron.right").font(.system(size: 9, weight: .semibold)).foregroundStyle(Palette.faint)
+                        Image(systemName: "chevron.right").font(.ui(size: 9, weight: .semibold)).foregroundStyle(Palette.faint)
                     }
-                    .font(.system(size: 13))
+                    .font(.ui(size: 13))
                     .padding(.horizontal, 8)
                     .frame(height: 28)
                     .contentShape(Rectangle())
@@ -84,7 +88,7 @@ struct Sidebar: View {
                 MachinesButton()
                 SettingsLink {
                     Image(systemName: "gearshape")
-                        .font(.system(size: 13, weight: .medium))
+                        .font(.ui(size: 13, weight: .medium))
                         .foregroundStyle(Palette.muted)
                         .frame(width: 28, height: 28)
                 }
@@ -137,9 +141,9 @@ struct WorkMenu: View {
 struct LasagnaMark: View {
     var body: some View {
         VStack(spacing: 1.5) {
-            Capsule().fill(Palette.brand).frame(width: 14, height: 3)
-            Capsule().fill(Color(hex: 0xf2b632)).frame(width: 14, height: 3)
-            Capsule().fill(Palette.brand).frame(width: 14, height: 3)
+            Pill().fill(Palette.brand).frame(width: 14, height: 3)
+            Pill().fill(Palette.pasta).frame(width: 14, height: 3)
+            Pill().fill(Palette.brand).frame(width: 14, height: 3)
         }
         .frame(width: 16, height: 16)
     }
@@ -154,12 +158,12 @@ struct EmptyNote: View {
     var body: some View {
         VStack(spacing: 6) {
             Image(systemName: symbol)
-                .font(.system(size: 20, weight: .light))
+                .font(.ui(size: 20, weight: .light))
                 .foregroundStyle(Palette.faint)
                 .padding(.bottom, 4)
-            Text(title).font(.system(size: 13, weight: .medium)).foregroundStyle(Palette.text2)
+            Text(title).font(.ui(size: 13, weight: .medium)).foregroundStyle(Palette.text2)
             if !detail.isEmpty {
-                Text(detail).font(.system(size: 12)).foregroundStyle(Palette.muted).multilineTextAlignment(.center)
+                Text(detail).font(.ui(size: 12)).foregroundStyle(Palette.muted).multilineTextAlignment(.center)
             }
         }
         .padding(24)
@@ -183,7 +187,7 @@ struct MachinesButton: View {
                     .frame(width: 6, height: 6)
                 Text(count == 1 ? "1 machine" : "\(count) machines")
             }
-            .font(.system(size: 12))
+            .font(.ui(size: 12))
             .foregroundStyle(Palette.muted)
             .padding(.horizontal, 6)
             .frame(height: 28)

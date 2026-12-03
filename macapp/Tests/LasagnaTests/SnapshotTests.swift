@@ -15,6 +15,7 @@ final class SnapshotTests: XCTestCase {
 
     func testRenderMainWindow() throws {
         _ = NSApplication.shared
+        ThemeFixture.use("lasagna")
         let cases: [(String, AppStore)] = [
             ("chat", SampleData.store()),
             ("permission", SampleData.store(prompt: SampleData.permission)),
@@ -195,6 +196,57 @@ final class SnapshotTests: XCTestCase {
                 }
             }
         }
+    }
+
+    /// The main window in a few themes, and the theme picker.
+    func testRenderThemes() throws {
+        _ = NSApplication.shared
+        defer { ThemeFixture.use("lasagna") }
+        for (id, dark) in [("lasagna", true), ("win95", false), ("msdos", true), ("terminal", true),
+                           ("win95", true), ("c64", true), ("solarized", false)] {
+            ThemeFixture.use(id)
+            let png = try render(RootView().environment(SampleData.store(selected: "w-1a2b")),
+                                 size: CGSize(width: 1440, height: 900), dark: dark)
+            XCTAssertGreaterThan(png.count, 10_000, id)
+            try keep(png, "theme-\(id)-\(dark ? "dark" : "light")")
+        }
+        ThemeFixture.use("win95")
+        let picker = try render(AppearanceSettings(preview: ThemeFixture.info.themes).environment(SampleData.store()),
+                                size: CGSize(width: 820, height: 600), dark: false)
+        try keep(picker, "theme-picker-light")
+    }
+
+    /// A theme from the daemon restyles an open window in place: the same
+    /// hosting view draws the new canvas without being rebuilt.
+    func testThemeSwitchesLive() throws {
+        _ = NSApplication.shared
+        defer { ThemeFixture.use("lasagna") }
+        ThemeFixture.use("lasagna")
+        let size = CGSize(width: 900, height: 600)
+        let host = NSHostingView(rootView: RootView().environment(SampleData.store()).frame(width: size.width, height: size.height))
+        host.appearance = NSAppearance(named: .darkAqua)
+        let window = NSWindow(contentRect: CGRect(origin: .zero, size: size), styleMask: [.titled], backing: .buffered, defer: false)
+        window.contentView = host
+        func canvas() throws -> String {
+            for _ in 0..<5 { RunLoop.main.run(until: Date().addingTimeInterval(0.1)) }
+            host.layoutSubtreeIfNeeded()
+            let rep = try XCTUnwrap(host.bitmapImageRepForCachingDisplay(in: host.bounds))
+            host.cacheDisplay(in: host.bounds, to: rep)
+            // A spot of empty canvas in the middle of the chat.
+            return try XCTUnwrap(rep.colorAt(x: rep.pixelsWide * 2 / 3, y: rep.pixelsHigh / 2)?.usingColorSpace(.sRGB)).hexString
+        }
+        XCTAssertEqual(try canvas(), "000000")
+        ThemeFixture.use("msdos")
+        // MS-DOS blue (#0000aa, give or take the display's colour space).
+        let rgb = try XCTUnwrap(UInt32(try canvas(), radix: 16))
+        XCTAssertLessThan(rgb >> 16, 0x20)
+        XCTAssertGreaterThan(rgb & 0xff, 0x90)
+    }
+
+    private func keep(_ png: Data, _ name: String) throws {
+        guard let folder else { return }
+        try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+        try png.write(to: folder.appendingPathComponent(name + ".png"))
     }
 
     private func render(_ view: some View, size: CGSize, dark: Bool) throws -> Data {

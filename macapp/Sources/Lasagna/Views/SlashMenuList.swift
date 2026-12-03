@@ -40,37 +40,37 @@ struct SlashMenuRow: View {
     var body: some View {
         HStack(spacing: 10) {
             Text("/" + command.name)
-                .font(.system(size: 13, weight: .semibold, design: .monospaced))
+                .font(.ui(size: 13, weight: .semibold, design: .monospaced))
                 .foregroundStyle(Palette.text)
                 .lineLimit(1)
                 .layoutPriority(1)
             Text(command.description ?? "")
-                .font(.system(size: 12))
+                .font(.ui(size: 12))
                 .foregroundStyle(Palette.muted)
                 .lineLimit(1)
                 .truncationMode(.tail)
             Spacer(minLength: 8)
             if command.opensTerminal {
                 Label("terminal", systemImage: "terminal")
-                    .font(.system(size: 11))
+                    .font(.ui(size: 11))
                     .foregroundStyle(Palette.faint)
                     .help("Opens its own screen: the app shows the terminal after sending it")
             }
             Text(command.source ?? "")
-                .font(.system(size: 11, weight: .medium))
+                .font(.ui(size: 11, weight: .medium))
                 .foregroundStyle(Palette.muted)
                 .padding(.horizontal, 7)
                 .frame(height: 18)
-                .background(Palette.raised, in: Capsule())
+                .background(Palette.raised, in: Pill())
                 .lineLimit(1)
         }
         .padding(.horizontal, 10)
         .frame(height: SlashMenuList.rowHeight)
         .background(on ? Palette.selected : hovering ? Palette.hover : .clear,
-                    in: RoundedRectangle(cornerRadius: 9, style: .continuous))
+                    in: RoundedRectangle(cornerRadius: Theme.r(9), style: .continuous))
         .overlay {
             if on {
-                RoundedRectangle(cornerRadius: 9, style: .continuous).strokeBorder(Palette.border)
+                RoundedRectangle(cornerRadius: Theme.r(9), style: .continuous).strokeBorder(Palette.border)
             }
         }
         .contentShape(Rectangle())

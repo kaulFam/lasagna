@@ -17,7 +17,7 @@ struct DiffSheet: View {
         let diff = store.diffs[workID]
         VStack(spacing: 0) {
             HStack(spacing: 10) {
-                Text("Changes").font(.system(size: 15, weight: .semibold)).foregroundStyle(Palette.text)
+                Text("Changes").font(.ui(size: 15, weight: .semibold)).foregroundStyle(Palette.text)
                 if let d = diff {
                     let files = d.repos.reduce(0) { $0 + $1.files.count }
                     Text("\(files) \(files == 1 ? "file" : "files")").foregroundStyle(Palette.muted)
@@ -30,7 +30,7 @@ struct DiffSheet: View {
                     .buttonStyle(LasagnaButton(kind: .secondary))
                     .keyboardShortcut(.cancelAction)
             }
-            .font(.system(size: 13))
+            .font(.ui(size: 13))
             .padding(.horizontal, 16)
             .frame(height: 52)
             Rectangle().fill(Palette.border).frame(height: 1)
@@ -76,20 +76,20 @@ struct DiffSheet: View {
                     VStack(alignment: .leading, spacing: 3) {
                         HStack(spacing: 6) {
                             RepoBadge(name: r.repo)
-                            Text(r.repo).font(.system(size: 13, weight: .semibold)).foregroundStyle(Palette.text)
+                            Text(r.repo).font(.ui(size: 13, weight: .semibold)).foregroundStyle(Palette.text)
                             Spacer()
                             LineCounts(added: r.added, removed: r.removed)
                         }
                         Text("\(r.branch ?? "") → \(r.base ?? "?")")
-                            .font(.system(size: 11))
+                            .font(.ui(size: 11))
                             .foregroundStyle(Palette.faint)
                             .lineLimit(1)
                             .truncationMode(.middle)
                         if r.uncommitted > 0 || r.unpushed > 0 {
-                            Text(Self.pending(r)).font(.system(size: 11)).foregroundStyle(Palette.warning)
+                            Text(Self.pending(r)).font(.ui(size: 11)).foregroundStyle(Palette.warning)
                         }
                         if let e = r.error {
-                            Text(e).font(.system(size: 11)).foregroundStyle(Palette.danger)
+                            Text(e).font(.ui(size: 11)).foregroundStyle(Palette.danger)
                         }
                     }
                     .padding(.horizontal, 10)
@@ -100,16 +100,16 @@ struct DiffSheet: View {
                         Button { selected = key } label: {
                             HStack(spacing: 6) {
                                 Text(Self.mark(f.status))
-                                    .font(.system(size: 10, weight: .bold, design: .monospaced))
+                                    .font(.ui(size: 10, weight: .bold, design: .monospaced))
                                     .foregroundStyle(Self.markColor(f.status))
                                     .frame(width: 12)
                                 VStack(alignment: .leading, spacing: 1) {
                                     Text((f.path as NSString).lastPathComponent)
-                                        .font(.system(size: 12, weight: .medium))
+                                        .font(.ui(size: 12, weight: .medium))
                                         .foregroundStyle(Palette.text2)
                                     let dir = (f.path as NSString).deletingLastPathComponent
                                     if !dir.isEmpty {
-                                        Text(dir).font(.system(size: 11)).foregroundStyle(Palette.faint)
+                                        Text(dir).font(.ui(size: 11)).foregroundStyle(Palette.faint)
                                             .lineLimit(1).truncationMode(.head)
                                     }
                                 }
@@ -119,14 +119,14 @@ struct DiffSheet: View {
                             .padding(.horizontal, 8)
                             .padding(.vertical, 5)
                             .background(current(d) == key ? Palette.selected : .clear,
-                                        in: RoundedRectangle(cornerRadius: 7, style: .continuous))
+                                        in: RoundedRectangle(cornerRadius: Theme.r(7), style: .continuous))
                             .contentShape(Rectangle())
                         }
                         .buttonStyle(.plain)
                     }
                     if r.truncated == true {
                         Text("Some files or lines were left out: the repo has more than fits here.")
-                            .font(.system(size: 11)).foregroundStyle(Palette.faint).padding(.horizontal, 10)
+                            .font(.ui(size: 11)).foregroundStyle(Palette.faint).padding(.horizontal, 10)
                     }
                 }
             }
@@ -218,7 +218,7 @@ struct FileDiffView: View {
         VStack(spacing: 0) {
             HStack(spacing: 8) {
                 Text(file.from.map { "\($0) → \(file.path)" } ?? file.path)
-                    .font(.system(size: 12, weight: .medium, design: .monospaced))
+                    .font(.ui(size: 12, weight: .medium, design: .monospaced))
                     .foregroundStyle(Palette.text)
                     .lineLimit(1)
                     .truncationMode(.middle)
@@ -241,7 +241,7 @@ struct FileDiffView: View {
                     LazyVStack(alignment: .leading, spacing: 0) {
                         ForEach(Array(file.hunks.enumerated()), id: \.offset) { n, h in
                             Text(h.header)
-                                .font(.system(size: 11, design: .monospaced))
+                                .font(.ui(size: 11, design: .monospaced))
                                 .foregroundStyle(Palette.muted)
                                 .padding(.horizontal, 12)
                                 .padding(.vertical, 5)
@@ -253,7 +253,7 @@ struct FileDiffView: View {
                         }
                         if file.truncated == true {
                             Text("The rest of this file's diff is left out.")
-                                .font(.system(size: 11)).foregroundStyle(Palette.faint).padding(12)
+                                .font(.ui(size: 11)).foregroundStyle(Palette.faint).padding(12)
                         }
                     }
                     // Rows span the pane, however short their lines.
@@ -277,10 +277,10 @@ struct FileDiffView: View {
                 .fixedSize(horizontal: true, vertical: false)
                 .padding(.trailing, 16)
         }
-        .font(.system(size: 12, design: .monospaced))
+        .font(.ui(size: 12, design: .monospaced))
         .foregroundStyle(Palette.faint)
         .frame(minHeight: 19)
         .frame(maxWidth: .infinity, alignment: .leading)
-        .background(l.kind == "+" ? Palette.success.opacity(0.12) : l.kind == "-" ? Palette.danger.opacity(0.12) : .clear)
+        .background(l.kind == "+" ? Palette.addBG : l.kind == "-" ? Palette.delBG : .clear)
     }
 }

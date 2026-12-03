@@ -39,7 +39,7 @@ struct NewWorkSheet: View {
         VStack(alignment: .leading, spacing: 16) {
             HStack(spacing: 8) {
                 LasagnaMark()
-                Text("New work").font(.system(size: 17, weight: .semibold)).foregroundStyle(Palette.text)
+                Text("New work").font(.ui(size: 17, weight: .semibold)).foregroundStyle(Palette.text)
             }
             VStack(alignment: .leading, spacing: 8) {
                 TextField("", text: $summary, prompt: Text("What's the work? Ticket keys like B2B-123 are linked.").foregroundStyle(Palette.faint), axis: .vertical)
@@ -53,13 +53,13 @@ struct NewWorkSheet: View {
                     }
                 if !keys.isEmpty {
                     HStack(spacing: 6) {
-                        Text("Links").font(.system(size: 12)).foregroundStyle(Palette.muted)
+                        Text("Links").font(.ui(size: 12)).foregroundStyle(Palette.muted)
                         ForEach(keys, id: \.self) { k in
                             Label(k, systemImage: "ticket")
-                                .font(.system(size: 12, weight: .medium))
+                                .font(.ui(size: 12, weight: .medium))
                                 .foregroundStyle(Palette.text2)
                                 .padding(.horizontal, 8).frame(height: 22)
-                                .background(Palette.raised, in: Capsule())
+                                .background(Palette.raised, in: Pill())
                         }
                     }
                 } else {
@@ -98,9 +98,9 @@ struct NewWorkSheet: View {
                     Button("Clear") { images = [] }.buttonStyle(.plain).foregroundStyle(Palette.primary)
                 }
             }
-            .font(.system(size: 13))
+            .font(.ui(size: 13))
             .frame(maxWidth: .infinity, minHeight: 52)
-            .background(RoundedRectangle(cornerRadius: 12, style: .continuous)
+            .background(RoundedRectangle(cornerRadius: Theme.r(12), style: .continuous)
                 .strokeBorder(style: StrokeStyle(lineWidth: 1, dash: [4, 3])).foregroundStyle(Palette.input))
             .dropDestination(for: URL.self) { urls, _ in
                 for u in urls {
@@ -108,7 +108,7 @@ struct NewWorkSheet: View {
                 }
                 return true
             }
-            if let error { Text(error).foregroundStyle(Palette.danger).font(.system(size: 12)) }
+            if let error { Text(error).foregroundStyle(Palette.danger).font(.ui(size: 12)) }
             HStack(spacing: 8) {
                 Spacer()
                 Button("Cancel") { dismiss() }
@@ -173,7 +173,7 @@ struct AddLinkSheet: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: 14) {
-            Text("Add a link").font(.system(size: 17, weight: .semibold)).foregroundStyle(Palette.text)
+            Text("Add a link").font(.ui(size: 17, weight: .semibold)).foregroundStyle(Palette.text)
             TextField("", text: $url, prompt: Text("https://…").foregroundStyle(Palette.faint)).lasagnaField()
             TextField("", text: $title, prompt: Text("Title (optional)").foregroundStyle(Palette.faint)).lasagnaField()
             HStack(spacing: 8) {
@@ -206,15 +206,15 @@ struct Chip: View {
     var body: some View {
         Button(action: action) {
             HStack(spacing: 6) {
-                if let symbol { Image(systemName: symbol).font(.system(size: 11)) }
+                if let symbol { Image(systemName: symbol).font(.ui(size: 11)) }
                 Text(title)
             }
-            .font(.system(size: 13, weight: .medium))
+            .font(.ui(size: 13, weight: .medium))
             .foregroundStyle(on ? Palette.text : Palette.muted)
             .padding(.horizontal, 12)
             .frame(height: 30)
-            .background(on ? Palette.raised : .clear, in: RoundedRectangle(cornerRadius: 9, style: .continuous))
-            .overlay(RoundedRectangle(cornerRadius: 9, style: .continuous).strokeBorder(on ? Palette.input : Palette.border))
+            .background(on ? Palette.raised : .clear, in: RoundedRectangle(cornerRadius: Theme.r(9), style: .continuous))
+            .overlay(RoundedRectangle(cornerRadius: Theme.r(9), style: .continuous).strokeBorder(on ? Palette.input : Palette.border))
         }
         .buttonStyle(.plain)
     }
@@ -224,7 +224,7 @@ extension View {
     /// A text field in the app's style: plain, padded, on a hairline card.
     func lasagnaField() -> some View {
         textFieldStyle(.plain)
-            .font(.system(size: 14))
+            .font(.ui(size: 14))
             .foregroundStyle(Palette.text)
             .padding(.horizontal, 12)
             .padding(.vertical, 9)
@@ -246,7 +246,7 @@ struct RoomChip<Content: View>: View {
                     Circle().fill(hint.color).frame(width: 5, height: 5)
                     Text(hint.text)
                 }
-                .font(.system(size: 11))
+                .font(.ui(size: 11))
                 .foregroundStyle(Palette.muted)
             }
         }
@@ -264,9 +264,9 @@ struct HelpersToggle: View {
         HStack(alignment: .top, spacing: 10) {
             Image(systemName: "sparkles").foregroundStyle(Palette.primary).padding(.top, 2)
             VStack(alignment: .leading, spacing: 2) {
-                Text("Helpers").font(.system(size: 13, weight: .medium)).foregroundStyle(Palette.text)
+                Text("Helpers").font(.ui(size: 13, weight: .medium)).foregroundStyle(Palette.text)
                 Text(names.isEmpty ? "Other models through brigade" : "Claude can hand tasks to " + names.joined(separator: ", "))
-                    .font(.system(size: 12)).foregroundStyle(Palette.muted).lineLimit(2)
+                    .font(.ui(size: 12)).foregroundStyle(Palette.muted).lineLimit(2)
             }
             Spacer()
             Toggle("", isOn: $on).toggleStyle(.switch).labelsHidden().controlSize(.small)

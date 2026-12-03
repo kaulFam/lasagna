@@ -53,7 +53,7 @@ struct ConnectionBanner: View {
         HStack(spacing: 10) {
             ProgressView().controlSize(.small)
             Text("Lost connection to Lasagna, reconnecting…")
-                .font(.system(size: 13, weight: .semibold))
+                .font(.ui(size: 13, weight: .semibold))
                 .foregroundStyle(Palette.text)
             Button("Retry") { store.retry() }
                 .buttonStyle(LasagnaButton(kind: .secondary))
@@ -92,7 +92,7 @@ struct QuickSwitcher: View {
                     Image(systemName: "magnifyingglass").foregroundStyle(Palette.muted)
                     TextField("", text: $query, prompt: Text("Go to a work: summary, ticket, repo or PR").foregroundStyle(Palette.faint))
                         .textFieldStyle(.plain)
-                        .font(.system(size: 15))
+                        .font(.ui(size: 15))
                         .foregroundStyle(Palette.text)
                         .focused($focused)
                         .onSubmit { open(found, at) }
@@ -115,7 +115,7 @@ struct QuickSwitcher: View {
                 Rectangle().fill(Palette.border).frame(height: 1)
                 if found.isEmpty {
                     Text(store.works.isEmpty ? "No works yet" : "Nothing matches “\(query)”")
-                        .font(.system(size: 13))
+                        .font(.ui(size: 13))
                         .foregroundStyle(Palette.muted)
                         .frame(maxWidth: .infinity)
                         .padding(.vertical, 22)
@@ -164,20 +164,20 @@ struct SwitcherRow: View {
             if let r = work.repoNames.first {
                 RepoBadge(name: r, size: 18)
             } else {
-                Image(systemName: "square.stack.3d.up").font(.system(size: 11)).foregroundStyle(Palette.faint).frame(width: 18)
+                Image(systemName: "square.stack.3d.up").font(.ui(size: 11)).foregroundStyle(Palette.faint).frame(width: 18)
             }
             VStack(alignment: .leading, spacing: 1) {
-                Text(work.summary).font(.system(size: 13, weight: .medium)).foregroundStyle(Palette.text).lineLimit(1)
-                Text(Self.detail(work)).font(.system(size: 12)).foregroundStyle(Palette.muted).lineLimit(1)
+                Text(work.summary).font(.ui(size: 13, weight: .medium)).foregroundStyle(Palette.text).lineLimit(1)
+                Text(Self.detail(work)).font(.ui(size: 12)).foregroundStyle(Palette.muted).lineLimit(1)
             }
             Spacer(minLength: 0)
             if work.isPinned {
-                Image(systemName: "pin.fill").font(.system(size: 9)).foregroundStyle(Palette.faint)
+                Image(systemName: "pin.fill").font(.ui(size: 9)).foregroundStyle(Palette.faint)
             }
         }
         .padding(.horizontal, 10)
         .frame(height: 44)
-        .background(on ? Palette.hover : .clear, in: RoundedRectangle(cornerRadius: 8))
+        .background(on ? Palette.hover : .clear, in: RoundedRectangle(cornerRadius: Theme.r(8)))
     }
 
     /// "web +1 · WEB-142 · #812 #815".
@@ -210,14 +210,14 @@ struct CopyButton: View {
             }
         } label: {
             HStack(spacing: 4) {
-                Image(systemName: copied ? "checkmark" : "doc.on.doc").font(.system(size: 10, weight: .semibold))
+                Image(systemName: copied ? "checkmark" : "doc.on.doc").font(.ui(size: 10, weight: .semibold))
                 if copied { Text("Copied") }
             }
-            .font(.system(size: 11, weight: .medium))
+            .font(.ui(size: 11, weight: .medium))
             .foregroundStyle(copied ? Palette.success : Palette.muted)
             .padding(.horizontal, 6)
             .frame(height: 20)
-            .background(Palette.raised, in: RoundedRectangle(cornerRadius: 5, style: .continuous))
+            .background(Palette.raised, in: RoundedRectangle(cornerRadius: Theme.r(5), style: .continuous))
             .contentShape(Rectangle())
         }
         .buttonStyle(.plain)

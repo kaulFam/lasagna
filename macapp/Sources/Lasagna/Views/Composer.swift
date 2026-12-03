@@ -123,11 +123,11 @@ struct Composer: View {
                     Circle().fill(agentColor).frame(width: 6, height: 6)
                     Text(agentLine)
                 }
-                .font(.system(size: 12))
+                .font(.ui(size: 12))
                 .foregroundStyle(Palette.muted)
                 Button(action: submit) {
                     Image(systemName: "arrow.up")
-                        .font(.system(size: 13, weight: .bold))
+                        .font(.ui(size: 13, weight: .bold))
                         .foregroundStyle(canSend ? Palette.canvas : Palette.faint)
                         .frame(width: 30, height: 30)
                         .background(canSend ? Palette.text : Palette.raised, in: Circle())

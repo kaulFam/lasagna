@@ -85,14 +85,14 @@ struct WorkHeader: View {
             }
             if work.isRemote {
                 HStack(spacing: 4) {
-                    Image(systemName: "desktopcomputer").font(.system(size: 10, weight: .medium))
+                    Image(systemName: "desktopcomputer").font(.ui(size: 10, weight: .medium))
                     Text(work.node ?? "")
                 }
-                .font(.system(size: 12, weight: .medium))
+                .font(.ui(size: 12, weight: .medium))
                 .foregroundStyle(Palette.node)
                 .padding(.horizontal, 7)
                 .frame(height: 20)
-                .background(Palette.node.opacity(0.12), in: Capsule())
+                .background(Palette.node.opacity(0.12), in: Pill())
             }
             Spacer(minLength: 12)
             if !work.isRemote && (work.buildBox != nil || !store.buildBoxes.isEmpty) {
@@ -127,7 +127,7 @@ struct WorkHeader: View {
                     .disabled(work.isOffline)
             } label: {
                 Image(systemName: "ellipsis")
-                    .font(.system(size: 13, weight: .medium))
+                    .font(.ui(size: 13, weight: .medium))
                     .foregroundStyle(Palette.muted)
                     .frame(width: 28, height: 28)
             }
@@ -135,7 +135,7 @@ struct WorkHeader: View {
             .menuIndicator(.hidden)
             .fixedSize()
         }
-        .font(.system(size: 13))
+        .font(.ui(size: 13))
         .padding(.leading, 20)
         .padding(.trailing, 12)
         .frame(height: Theme.topBar)
@@ -250,16 +250,16 @@ struct ShipButton: View {
                     ProgressView().controlSize(.mini).scaleEffect(0.7)
                     Text("Waiting for OK")
                 } else {
-                    Image(systemName: "arrow.triangle.pull").font(.system(size: 11, weight: .semibold))
+                    Image(systemName: "arrow.triangle.pull").font(.ui(size: 11, weight: .semibold))
                     Text("Commit & PR")
                 }
             }
-            .font(.system(size: 12, weight: .semibold))
+            .font(.ui(size: 12, weight: .semibold))
             .foregroundStyle(Palette.text)
             .padding(.horizontal, 10)
             .frame(height: 26)
-            .background(Palette.card, in: RoundedRectangle(cornerRadius: 8, style: .continuous))
-            .overlay(RoundedRectangle(cornerRadius: 8, style: .continuous).strokeBorder(Palette.input))
+            .background(Palette.card, in: RoundedRectangle(cornerRadius: Theme.r(8), style: .continuous))
+            .overlay(RoundedRectangle(cornerRadius: Theme.r(8), style: .continuous).strokeBorder(Palette.input))
         }
         .buttonStyle(.plain)
         .disabled(waiting || !Self.canShip(work))
@@ -281,7 +281,7 @@ struct ErrorBar: View {
             Spacer()
             Button("Dismiss", action: dismiss).buttonStyle(LasagnaButton(kind: .quiet))
         }
-        .font(.system(size: 13))
+        .font(.ui(size: 13))
         .padding(.horizontal, 16)
         .padding(.vertical, 8)
         .background(Palette.warning.opacity(0.1))

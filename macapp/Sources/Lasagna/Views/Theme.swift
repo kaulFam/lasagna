@@ -21,11 +21,85 @@ enum Theme {
     static let topBar: CGFloat = 52
 
     // Type.
-    static let sectionTitle = Font.system(size: 11, weight: .semibold)
-    static let meta = Font.system(size: 12)
-    static let mono = Font.system(size: 12, design: .monospaced)
-    static let body = Font.system(size: 14)
-    static let title = Font.system(size: 14, weight: .medium)
+    static var sectionTitle: Font { Font.ui(size: 11, weight: .semibold) }
+    static var meta: Font { Font.ui(size: 12) }
+    static var mono: Font { Font.ui(size: 12, design: .monospaced) }
+    static var body: Font { Font.ui(size: 14) }
+    static var title: Font { Font.ui(size: 14, weight: .medium) }
+
+    /// A corner radius under the theme: none for square themes.
+    static func r(_ radius: CGFloat) -> CGFloat { ThemeStore.shared.traits.square ? 0 : radius }
+
+    /// Whether the theme gives cards, buttons and the selected row raised
+    /// 3D edges.
+    static var bevel: Bool { ThemeStore.shared.traits.bevel }
+}
+
+extension Font {
+    /// The app's UI font at a size: the system font, or the theme's own
+    /// family, or monospaced throughout for a monospaced theme. A design
+    /// asked for (monospaced code, the rounded badge) is kept.
+    static func ui(size: CGFloat, weight: Font.Weight = .regular, design: Font.Design? = nil) -> Font {
+        let t = ThemeStore.shared.traits
+        if let family = t.family, design != .monospaced {
+            return .custom(family, size: size).weight(weight)
+        }
+        if t.mono, design == nil {
+            return .system(size: size, weight: weight, design: .monospaced)
+        }
+        return .system(size: size, weight: weight, design: design)
+    }
+}
+
+/// A capsule, or a plain rectangle in a square theme.
+struct Pill: InsettableShape {
+    var square = ThemeStore.shared.traits.square
+    var inset: CGFloat = 0
+
+    func path(in rect: CGRect) -> Path {
+        let r = rect.insetBy(dx: inset, dy: inset)
+        return square ? Path(r) : Capsule().path(in: r)
+    }
+
+    func inset(by amount: CGFloat) -> Pill { Pill(square: square, inset: inset + amount) }
+}
+
+/// Windows 95's raised edge: a light line along the top and left, a dark
+/// one along the bottom and right.
+struct Bevel: View {
+    var pressed = false
+    @Environment(\.colorScheme) private var scheme
+
+    var body: some View {
+        let light = scheme == .dark ? Color.white.opacity(0.35) : Color.white
+        let dark = scheme == .dark ? Color.black.opacity(0.8) : Color(hex: 0x404040)
+        let mid = scheme == .dark ? Color.black.opacity(0.4) : Color(hex: 0x808080)
+        let (tl, br) = pressed ? (dark, light) : (light, dark)
+        GeometryReader { g in
+            let w = g.size.width, h = g.size.height
+            Path { p in
+                p.move(to: CGPoint(x: 0.5, y: h)); p.addLine(to: CGPoint(x: 0.5, y: 0.5)); p.addLine(to: CGPoint(x: w, y: 0.5))
+            }.stroke(tl, lineWidth: 1)
+            Path { p in
+                p.move(to: CGPoint(x: 0, y: h - 0.5)); p.addLine(to: CGPoint(x: w - 0.5, y: h - 0.5)); p.addLine(to: CGPoint(x: w - 0.5, y: 0))
+            }.stroke(br, lineWidth: 1)
+            Path { p in
+                p.move(to: CGPoint(x: 1, y: h - 1.5)); p.addLine(to: CGPoint(x: w - 1.5, y: h - 1.5)); p.addLine(to: CGPoint(x: w - 1.5, y: 1))
+            }.stroke(pressed ? Color.clear : mid, lineWidth: 1)
+        }
+        .allowsHitTesting(false)
+    }
+}
+
+extension View {
+    /// The theme's title bar behind a header, when it has one.
+    @ViewBuilder func titleBar() -> some View {
+        if let bg = Palette.titleBG {
+            background(LinearGradient(colors: [bg, Palette.titleBG2 ?? bg], startPoint: .leading, endPoint: .trailing))
+        } else {
+            self
+        }
+    }
 }
 
 extension Color {
@@ -48,31 +122,57 @@ extension NSColor {
     }
 }
 
-/// The palette. Dark values follow T3 Code's tokens (black canvas, a card a
-/// step above it, white hairlines at 8%); light values are zinc.
+/// The palette: the current theme's colours (ThemeStore), each resolving
+/// light or dark when drawn. Lasagna's dark values follow T3 Code's tokens
+/// (black canvas, a card a step above it, white hairlines at 8%); its light
+/// values are zinc. Reading a token in a view's body makes the view redraw
+/// when the theme changes.
 enum Palette {
-    static let canvas = Color(light: NSColor(hex: 0xfcfcfc), dark: NSColor(hex: 0x000000))
-    static let sidebar = Color(light: NSColor(hex: 0xf7f7f8), dark: NSColor(hex: 0x0e0e10))
-    static let card = Color(light: NSColor(hex: 0xffffff), dark: NSColor(hex: 0x111113))
-    static let raised = Color(light: NSColor(hex: 0xf1f1f3), dark: NSColor(hex: 0x1a1a1d))
-    static let hover = Color(light: NSColor(hex: 0x000000, alpha: 0.035), dark: NSColor(hex: 0xffffff, alpha: 0.04))
-    static let selected = Color(light: NSColor(hex: 0xffffff), dark: NSColor(hex: 0xffffff, alpha: 0.07))
-    static let border = Color(light: NSColor(hex: 0xe4e4e7), dark: NSColor(hex: 0xffffff, alpha: 0.08))
-    static let input = Color(light: NSColor(hex: 0xd4d4d8), dark: NSColor(hex: 0xffffff, alpha: 0.12))
-    static let text = Color(light: NSColor(hex: 0x18181b), dark: NSColor(hex: 0xf4f4f5))
-    static let text2 = Color(light: NSColor(hex: 0x3f3f46), dark: NSColor(hex: 0xd4d4d8))
-    static let muted = Color(light: NSColor(hex: 0x71717a), dark: NSColor(hex: 0x9f9fa7))
-    static let faint = Color(light: NSColor(hex: 0xa1a1aa), dark: NSColor(hex: 0x63636b))
-    static let primary = Color(light: NSColor(hex: 0x2f5bd8), dark: NSColor(hex: 0x3b6cf6))
-    static let warning = Color(light: NSColor(hex: 0xb45309), dark: NSColor(hex: 0xfbbf24))
-    static let success = Color(light: NSColor(hex: 0x047857), dark: NSColor(hex: 0x34d399))
-    static let danger = Color(light: NSColor(hex: 0xb91c1c), dark: NSColor(hex: 0xf87171))
-    static let dangerSurface = Color(light: NSColor(hex: 0xfef2f2), dark: NSColor(hex: 0x3b1214))
-    static let merged = Color(light: NSColor(hex: 0x7c3aed), dark: NSColor(hex: 0xa78bfa))
+    private static var p: ResolvedPalette { ThemeStore.shared.palette }
+    static var canvas: Color { p.canvas }
+    static var sidebar: Color { p.sidebar }
+    static var card: Color { p.card }
+    static var raised: Color { p.raised }
+    static var hover: Color { p.hover }
+    static var selected: Color { p.selected }
+    static var border: Color { p.border }
+    static var input: Color { p.input }
+    static var text: Color { p.text }
+    static var text2: Color { p.text2 }
+    static var muted: Color { p.muted }
+    static var faint: Color { p.faint }
+    static var primary: Color { p.primary }
+    /// Text on a primary fill.
+    static var onPrimary: Color { p.onPrimary }
+    static var warning: Color { p.warning }
+    static var success: Color { p.success }
+    static var danger: Color { p.danger }
+    static var dangerSurface: Color { p.dangerSurface }
+    static var merged: Color { p.merged }
     /// Build boxes: commands that ran on one, and a work building there.
-    static let box = Color(light: NSColor(hex: 0x0f766e), dark: NSColor(hex: 0x2dd4bf))
-    static let node = Color(light: NSColor(hex: 0x7c3aed), dark: NSColor(hex: 0xc4b5fd))
+    static var box: Color { p.box }
+    static var node: Color { p.node }
+    /// A diff's added and removed lines.
+    static var addBG: Color { p.addBG }
+    static var delBG: Color { p.delBG }
+    /// The selected row, and its text when the theme gives it its own.
+    static var selBG: Color { p.selBG }
+    static var selFG: Color { p.selFG }
+    static var customSelection: Bool { p.customSelection }
+    /// The theme's title bar, if it has one.
+    static var titleBG: Color? { p.titleBG }
+    static var titleBG2: Color? { p.titleBG2 }
+    static var titleFG: Color? { p.titleFG }
+    static var terminal: TerminalLook { p.terminal }
+    /// The settings panes' list column, its selection and hover, and its
+    /// text: the system's colours in Lasagna, the theme's in the others.
+    static var pane: Color { p.id == "lasagna" ? Color(nsColor: .underPageBackgroundColor).opacity(0.5) : p.sidebar }
+    static var accent: Color { p.id == "lasagna" ? .accentColor : p.primary }
+    static var listHover: Color { p.id == "lasagna" ? Color.primary.opacity(0.05) : p.hover }
+    static var label: Color { p.id == "lasagna" ? .primary : p.text }
     static let brand = Color(hex: 0xe2412b)
+    /// The middle layer of the Lasagna mark.
+    static let pasta = Color(hex: 0xf2b632)
 
     /// A repo badge's colour, steady for each repo name.
     static func repo(_ name: String) -> Color {
@@ -89,9 +189,16 @@ struct Surface: ViewModifier {
     var stroke: Color = Palette.border
 
     func body(content: Content) -> some View {
+        let r = Theme.r(radius)
         content
-            .background(fill, in: RoundedRectangle(cornerRadius: radius, style: .continuous))
-            .overlay(RoundedRectangle(cornerRadius: radius, style: .continuous).strokeBorder(stroke))
+            .background(fill, in: RoundedRectangle(cornerRadius: r, style: .continuous))
+            .overlay {
+                if Theme.bevel {
+                    Bevel()
+                } else {
+                    RoundedRectangle(cornerRadius: r, style: .continuous).strokeBorder(stroke)
+                }
+            }
     }
 }
 
@@ -113,10 +220,10 @@ struct RepoBadge: View {
 
     var body: some View {
         Text(WorkRow.initials(name))
-            .font(.system(size: size * 0.5, weight: .bold, design: .rounded))
+            .font(.ui(size: size * 0.5, weight: .bold, design: .rounded))
             .foregroundStyle(Palette.repo(name))
             .frame(width: size, height: size)
-            .background(Palette.repo(name).opacity(0.16), in: RoundedRectangle(cornerRadius: 4, style: .continuous))
+            .background(Palette.repo(name).opacity(0.16), in: RoundedRectangle(cornerRadius: Theme.r(4), style: .continuous))
     }
 }
 
@@ -131,10 +238,10 @@ struct IconButton: View {
     var body: some View {
         Button(action: action) {
             Image(systemName: symbol)
-                .font(.system(size: 13, weight: .medium))
+                .font(.ui(size: 13, weight: .medium))
                 .foregroundStyle(active ? Palette.text : Palette.muted)
                 .frame(width: 28, height: 28)
-                .background(hovering || active ? Palette.hover : .clear, in: RoundedRectangle(cornerRadius: 7))
+                .background(hovering || active ? Palette.hover : .clear, in: RoundedRectangle(cornerRadius: Theme.r(7)))
         }
         .buttonStyle(.plain)
         .onHover { hovering = $0 }
@@ -166,17 +273,19 @@ struct LasagnaButton: ButtonStyle {
 
     private func label(_ configuration: Configuration) -> some View {
         configuration.label
-            .font(.system(size: 13, weight: .semibold))
+            .font(.ui(size: 13, weight: .semibold))
             .lineLimit(1)
             .padding(.horizontal, 14)
             .frame(height: 32)
             .frame(maxWidth: full ? .infinity : nil)
             .foregroundStyle(foreground)
             .background(background.opacity(configuration.isPressed ? 0.8 : 1),
-                        in: RoundedRectangle(cornerRadius: 9, style: .continuous))
+                        in: RoundedRectangle(cornerRadius: Theme.r(9), style: .continuous))
             .overlay {
-                if kind == .secondary {
-                    RoundedRectangle(cornerRadius: 9, style: .continuous).strokeBorder(Palette.input)
+                if Theme.bevel, kind != .quiet {
+                    Bevel(pressed: configuration.isPressed)
+                } else if kind == .secondary {
+                    RoundedRectangle(cornerRadius: Theme.r(9), style: .continuous).strokeBorder(Palette.input)
                 }
             }
             .contentShape(Rectangle())
@@ -184,7 +293,7 @@ struct LasagnaButton: ButtonStyle {
 
     private var foreground: Color {
         switch kind {
-        case .primary: .white
+        case .primary: Palette.onPrimary
         case .secondary: Palette.text
         case .danger: Palette.danger
         case .quiet: Palette.muted
@@ -207,7 +316,7 @@ struct SectionLabel: View {
 
     var body: some View {
         Text(text)
-            .font(.system(size: 12, weight: .medium))
+            .font(.ui(size: 12, weight: .medium))
             .foregroundStyle(Palette.muted)
     }
 }
@@ -215,7 +324,7 @@ struct SectionLabel: View {
 extension MarkdownUI.Theme {
     /// Agent replies: the app's type and colours, hairline tables, quiet
     /// code. No backgrounds of its own, so it sits on the canvas.
-    static let lasagna = MarkdownUI.Theme()
+    static var lasagna: MarkdownUI.Theme { MarkdownUI.Theme()
         .text {
             ForegroundColor(Palette.text)
             FontSize(14)
@@ -240,7 +349,7 @@ extension MarkdownUI.Theme {
         .listItem { c in c.label.markdownMargin(top: .em(0.3)) }
         .blockquote { c in
             HStack(spacing: 0) {
-                RoundedRectangle(cornerRadius: 2).fill(Palette.border).frame(width: 3)
+                RoundedRectangle(cornerRadius: Theme.r(2)).fill(Palette.border).frame(width: 3)
                 c.label.markdownTextStyle { ForegroundColor(Palette.muted) }.padding(.leading, 12)
             }
             .fixedSize(horizontal: false, vertical: true)
@@ -269,4 +378,5 @@ extension MarkdownUI.Theme {
                 .padding(.trailing, 24)
                 .relativeLineSpacing(.em(0.2))
         }
+    }
 }
