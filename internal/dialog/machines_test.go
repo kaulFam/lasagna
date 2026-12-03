@@ -25,6 +25,10 @@ func (f *fakeMachines) CloudMachine(provider, id, action string) error {
 	f.acts = append(f.acts, provider+" "+id+" "+action)
 	return nil
 }
+func (f *fakeMachines) ResizeBox(provider, id string, req api.ResizeBox) error {
+	f.acts = append(f.acts, fmt.Sprintf("%s %s resize %d/%d", provider, id, req.VCPU, req.MemoryGiB))
+	return nil
+}
 func (f *fakeMachines) SetBuildBox(id string, b *api.BuildBox) (api.Work, error) {
 	to := "this Mac"
 	if b != nil {
@@ -126,5 +130,19 @@ func TestNewWorkBuildsOn(t *testing.T) {
 	f.Key(tea.KeyMsg{Type: tea.KeyRight})
 	if f.RunOn() != "mini" || f.BuildsOn() != nil || strings.Contains(ansi.Strip(f.View()), "builds on:") {
 		t.Fatalf("on mini: %q %+v", f.RunOn(), f.BuildsOn())
+	}
+}
+
+// z offers the next size up for the selected box, z again the one after,
+// and y resizes it to that.
+func TestMachinesResize(t *testing.T) {
+	f := &fakeMachines{machines: sampleMachines()}
+	m := press(NewMachinesModel(f), "j", "z")
+	if v := ansi.Strip(m.View()); !strings.Contains(v, "resize crispy-rigatoni to 8 vCPU · 32 GiB?") {
+		t.Fatalf("offer:\n%s", v)
+	}
+	press(m, "z", "y")
+	if len(f.acts) != 1 || f.acts[0] != "daytona bx-1 resize 16/32" {
+		t.Fatalf("acts %v", f.acts)
 	}
 }
