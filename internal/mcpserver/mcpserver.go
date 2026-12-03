@@ -29,6 +29,7 @@ type Backend interface {
 	Create(req api.CreateWork) (api.Work, error)
 	List() ([]api.Work, error)
 	OpenPR(id string, req api.NewPR) (api.OpenedPR, error)
+	BoxLook(id string, req api.BoxLook) (api.BoxLooked, error)
 }
 
 // View is what work_get returns: the work, with paths made absolute, and the
@@ -138,6 +139,37 @@ type newTicketIn struct {
 	Summary     string `json:"summary" jsonschema:"the ticket's title"`
 	Description string `json:"description,omitempty" jsonschema:"the ticket's description, plain text"`
 	Type        string `json:"type,omitempty" jsonschema:"the issue type, such as Story or Task; empty uses the work dir's default"`
+}
+
+type boxReadIn struct {
+	Path   string `json:"path" jsonschema:"the file: relative to the work's worktree (start with the repo's name when the work has several), or an absolute path in one, here or on the box"`
+	Offset int    `json:"offset,omitempty" jsonschema:"the line to start at, from 1; default 1"`
+	Limit  int    `json:"limit,omitempty" jsonschema:"how many lines to return; default 2000"`
+}
+
+type boxFindIn struct {
+	Dir     string `json:"dir,omitempty" jsonschema:"the folder to list under, as for box_read's path; default: all of the work's worktrees"`
+	Name    string `json:"name,omitempty" jsonschema:"a file name pattern, such as *.xml"`
+	Minutes int    `json:"changed_within_minutes,omitempty" jsonschema:"only files changed within this many minutes"`
+	Max     int    `json:"max,omitempty" jsonschema:"the most files to list; default 200"`
+}
+
+type boxGrepIn struct {
+	Pattern string `json:"pattern" jsonschema:"an extended regular expression (grep -E)"`
+	Dir     string `json:"dir,omitempty" jsonschema:"the folder (or file) to search, as for box_read's path; default: all of the work's worktrees"`
+	Glob    string `json:"glob,omitempty" jsonschema:"only files whose name matches this pattern, such as *.log"`
+	Max     int    `json:"max,omitempty" jsonschema:"the most matching lines to show; default 200"`
+}
+
+// boxResult is a look's answer, or its refusal as a tool error.
+func boxResult(out api.BoxLooked, err error) (*mcp.CallToolResult, any, error) {
+	if err != nil {
+		return nil, nil, err
+	}
+	if out.Error != "" {
+		return &mcp.CallToolResult{IsError: true, Content: []mcp.Content{&mcp.TextContent{Text: out.Error}}}, nil, nil
+	}
+	return &mcp.CallToolResult{Content: []mcp.Content{&mcp.TextContent{Text: out.Text}}}, nil, nil
 }
 
 // New builds the server for one work.
@@ -266,6 +298,25 @@ func New(b Backend, workID string) *mcp.Server {
 				return nil, nil, err
 			}
 			return result(pr)
+		})
+
+	// Build output stays on the work's build box (the sync leaves it
+	// there); these read it in place.
+	const onBox = " on this work's build box, where build output (test reports, logs, compiled files) stays: it isn't synced back to this Mac. Read-only. Wakes the box when it's asleep."
+	mcp.AddTool(s, &mcp.Tool{Name: "box_read", Annotations: readOnly,
+		Description: "Read a text file" + onBox + " Returns numbered lines (up to 2000 from offset, at most 256 KB; a note says when it's cut and where to read on). A binary file returns a short note."},
+		func(_ context.Context, _ *mcp.CallToolRequest, in boxReadIn) (*mcp.CallToolResult, any, error) {
+			return boxResult(b.BoxLook(workID, api.BoxLook{Op: api.BoxRead, Path: in.Path, Offset: in.Offset, Limit: in.Limit}))
+		})
+	mcp.AddTool(s, &mcp.Tool{Name: "box_find", Annotations: readOnly,
+		Description: "List files" + onBox + " Newest first, with modified time, size and path (the path to pass to box_read), up to 200 unless max says otherwise; a note says when more match. .git folders are skipped."},
+		func(_ context.Context, _ *mcp.CallToolRequest, in boxFindIn) (*mcp.CallToolResult, any, error) {
+			return boxResult(b.BoxLook(workID, api.BoxLook{Op: api.BoxFind, Path: in.Dir, Name: in.Name, Minutes: in.Minutes, Max: in.Max}))
+		})
+	mcp.AddTool(s, &mcp.Tool{Name: "box_grep", Annotations: readOnly,
+		Description: "Search files" + onBox + " Like grep -rn: path:line:text for each matching line of text files, up to 200 unless max says otherwise; a note says when there are more. .git folders are skipped."},
+		func(_ context.Context, _ *mcp.CallToolRequest, in boxGrepIn) (*mcp.CallToolResult, any, error) {
+			return boxResult(b.BoxLook(workID, api.BoxLook{Op: api.BoxGrep, Path: in.Dir, Pattern: in.Pattern, Glob: in.Glob, Max: in.Max}))
 		})
 	return s
 }

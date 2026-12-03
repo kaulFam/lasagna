@@ -25,8 +25,11 @@ var sshPath = "/usr/bin/ssh"
 // directory here, with its output streamed and its exit code returned;
 // then files the box wrote come back before it returns.
 func runBox(args []string) error {
+	if len(args) > 0 && args[0] == "cat" {
+		return boxCat(args[1:])
+	}
 	if len(args) < 1 || args[0] != "exec" {
-		return errors.New("usage: lasagna box exec --work <id> -- <command>")
+		return errors.New("usage: lasagna box exec --work <id> -- <command> | lasagna box cat [--work <id>] <path>")
 	}
 	args = args[1:]
 	work := ""
@@ -61,6 +64,38 @@ func runBox(args []string) error {
 		os.Exit(1)
 	}
 	os.Exit(code)
+	return nil
+}
+
+// boxCat is `lasagna box cat [--work <id>] <path>`: print a file from the
+// work's build box (build output stays there), numbered and capped as the
+// box_read tool gives it.
+func boxCat(args []string) error {
+	work := os.Getenv("LASAGNA_WORK")
+	if len(args) > 1 && args[0] == "--work" {
+		work, args = args[1], args[2:]
+	}
+	if work == "" || len(args) != 1 {
+		return errors.New("usage: lasagna box cat [--work <id>] <path>")
+	}
+	p := args[0]
+	if !filepath.IsAbs(p) {
+		if cwd, err := os.Getwd(); err == nil {
+			p = filepath.Join(cwd, p)
+		}
+	}
+	c, err := client.Local()
+	if err != nil {
+		return err
+	}
+	out, err := c.BoxLook(work, api.BoxLook{Op: api.BoxRead, Path: p})
+	if err != nil {
+		return err
+	}
+	if out.Error != "" {
+		return errors.New(out.Error)
+	}
+	fmt.Print(out.Text)
 	return nil
 }
 

@@ -291,6 +291,7 @@ Each work's Claude can read your whole work dir, including its `CLAUDE.md`, and 
 | `link_add` | Adds a doc the automatic linking missed |
 | `attachments_list` | Lists your screenshots |
 | `work_create` | Spins off a new work with a hand-off note |
+| `box_read`, `box_find`, `box_grep` | Read, list and search build output that stays on the work's build box |
 
 Scripts and other agents can drive the same thing from the command line: `lasagna work new|list|show|summary|link-ticket|attach|complete` (see `lasagna --help`).
 

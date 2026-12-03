@@ -611,6 +611,13 @@ func (c *Client) DoneBox(id, run string) error {
 	return c.do("POST", "/works/"+url.PathEscape(id)+"/box/done", api.BoxDone{Run: run}, nil)
 }
 
+// BoxLook reads a file, lists files or searches them on a work's build box.
+func (c *Client) BoxLook(id string, req api.BoxLook) (api.BoxLooked, error) {
+	var out api.BoxLooked
+	err := c.do("POST", "/works/"+url.PathEscape(id)+"/box/look", req, &out)
+	return out, err
+}
+
 // BoxCommands is GET /build-box/commands.
 func (c *Client) BoxCommands() (api.BoxCommands, error) {
 	var out api.BoxCommands
