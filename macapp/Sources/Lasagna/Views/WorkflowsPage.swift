@@ -160,7 +160,7 @@ struct WorkflowsPage: View {
         let empty = sentence.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
         return VStack(alignment: .leading, spacing: Theme.medium) {
             HStack(alignment: .top, spacing: Theme.small) {
-                Image(systemName: "bolt.fill").font(.ui(size: 13)).foregroundStyle(Palette.pasta).padding(.top, 2)
+                Image(systemName: WorkflowSymbol.name).font(.ui(size: 13)).foregroundStyle(Palette.pasta).padding(.top, 2)
                 TextField("", text: $sentence,
                           prompt: Text("Describe what should happen, e.g. when checks fail, tell the agent to fix them").foregroundStyle(Palette.faint),
                           axis: .vertical)
@@ -281,7 +281,7 @@ struct ExampleRow: View {
     var body: some View {
         Button(action: action) {
             HStack(spacing: Theme.small) {
-                Image(systemName: "bolt").font(.ui(size: 12)).foregroundStyle(Palette.pasta)
+                Image(systemName: WorkflowSymbol.name).font(.ui(size: 12)).foregroundStyle(Palette.pasta)
                 Text(text).font(.ui(size: 13)).foregroundStyle(Palette.text)
                 Spacer()
                 Image(systemName: "arrow.up.left").font(.ui(size: 11, weight: .semibold)).foregroundStyle(Palette.muted)
@@ -582,7 +582,7 @@ struct LastRunView: View {
     }
 }
 
-/// "⚡ 2 workflows" in a work's header: the rules that watch it.
+/// "2 workflows" in a work's header: the rules that watch it.
 struct WorkflowsChip: View {
     @Environment(AppStore.self) private var store
     let count: Int
@@ -590,7 +590,7 @@ struct WorkflowsChip: View {
     var body: some View {
         Button { store.openWorkflows() } label: {
             HStack(spacing: 4) {
-                Image(systemName: "bolt.fill").foregroundStyle(Palette.pasta)
+                Image(systemName: WorkflowSymbol.name).foregroundStyle(Palette.pasta)
                 Text(count == 1 ? "1 workflow" : "\(count) workflows")
             }
             .font(.ui(size: 12))

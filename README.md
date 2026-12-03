@@ -158,13 +158,13 @@ A *work* is one piece of work: a summary you can edit, a folder with one Claude 
   <img src="docs/images/workflows-page-dark.png" alt="The Workflows page: each rule as a sentence of dropdown pills" width="100%">
 </p>
 
-A workflow is a rule of your own: "when X happens to a work, do Y". Open **⚡ Workflows** at the foot of the sidebar, type what you want ("when a PR is opened in api, have codex review it, then notify me") and press Return. Lasagna turns the sentence into a rule of dropdown pills, checks every part against what it can really do, and says what it can't ("Lasagna doesn't watch Slack. Closest: New review comments, Changes requested"). Or build it step by step from the pills.
+A workflow is a rule of your own: "when X happens to a work, do Y". Open **Workflows** at the foot of the sidebar, type what you want ("when a PR is opened in api, have codex review it, then notify me") and press Return. Lasagna turns the sentence into a rule of dropdown pills, checks every part against what it can really do, and says what it can't ("Lasagna doesn't watch Slack. Closest: New review comments, Changes requested"). Or build it step by step from the pills.
 
 - **When:** PR opened, ready for review, new review comments, changes requested, approved, merged, closed without merging, checks failed or passed, a ticket's status changed (to any status, or a named one), or a ticket linked. Lasagna sees these between two polls of a work's PRs and tickets, so a work it has only just seen, or the first poll after a restart, fires nothing.
 - **In:** any work, a repo, tickets with a prefix (`BIL-`), or a machine.
 - **Do, in order:** tell the agent (with `{pr}` `{pr_url}` `{repo}` `{branch}` `{ticket}` `{ticket_status}` `{work}` `{ci_failures}`; it waits until the agent is free), have another model review the PR, request a reviewer, notify you, move the ticket, pin or unpin the work, mark it complete (never with unsaved changes), or switch its build box.
 - **Ask me first** puts a "wants to run" card in the work's chat with **Run now** and **Skip**. **Once per PR** (on by default) fires a rule at most once per PR and trigger, and no rule fires more than five times an hour on one work.
-- Each firing shows in the work's chat as a ⚡ card saying why it ran and what it did. The web UI has the same page and cards; the terminal UI lists the rules with `W` and shows waiting ones on the work with keys to run or skip.
+- Each firing shows in the work's chat as a card saying why it ran and what it did. The web UI has the same page and cards; the terminal UI lists the rules with `W` and shows waiting ones on the work with keys to run or skip.
 - Rules live in `~/.lasagna/workflows.yaml` on your main machine, and joined machines fire them for their own works. From a terminal: `lasagna workflow list|add "<sentence>"|on <name>|off <name>|rm <name>`.
 
 ## More machines

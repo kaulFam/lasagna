@@ -198,7 +198,7 @@ func RuleLine(w api.Workflow) string {
 }
 
 func (m workflowsModel) View() string {
-	f := Form{Title: "⚡ Workflows", Width: m.width, Err: m.err}
+	f := Form{Title: "Workflows", Width: m.width, Err: m.err}
 	inner := f.inner()
 	if inner <= 0 {
 		inner = 76

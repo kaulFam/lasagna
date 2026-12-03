@@ -189,7 +189,7 @@ func (m model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 			// A workflow wants the user to see something: shown until the
 			// next key.
 			if n := api.Event(msg).Notice; n != nil {
-				m.note = "⚡ " + n.Title
+				m.note = n.Title
 				if n.Body != "" {
 					m.note += ": " + n.Body
 				}

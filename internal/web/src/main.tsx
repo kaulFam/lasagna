@@ -324,7 +324,7 @@ function useLive(enabled: boolean) {
         }
         if (ev.type === 'nodes') { setNodesTick((n) => n + 1); return; }
         if (ev.type === 'workflows') { setWfList(ev.workflows); return; }
-        if (ev.type === 'notify') { const n = ev.notice || {}; showToast('⚡ ' + (n.title || 'Workflow') + (n.body ? ': ' + n.body : '')); return; }
+        if (ev.type === 'notify') { const n = ev.notice || {}; showToast((n.title || 'Workflow') + (n.body ? ': ' + n.body : '')); return; }
         if (ev.type === 'workflow') return;
         if (ev.type === 'status') touch(ev.id);
         if (ev.type === 'updated' && ev.work) touch(ev.work.id);
@@ -471,7 +471,7 @@ function Sidebar({ works, sel, live, activity, nodes, machines, completed, wfOn,
         ))}
       </div>
       <div class="side-foot">
-        <button class="btn quiet" onClick={onWorkflows} title="Workflows">⚡ Workflows{wfOn !== null && <span class="faint" style="font-weight:400">{wfOn}</span>}</button>
+        <button class="btn quiet" onClick={onWorkflows} title="Workflows">Workflows{wfOn !== null && <span class="faint" style="font-weight:400">{wfOn}</span>}</button>
         <button class="btn quiet" onClick={onHistory}>Completed{completed !== null && <span class="faint" style="font-weight:400">{completed}</span>} <span class="faint">›</span></button>
         <span class="grow" />
         <MachinesButton machines={machines} nodes={nodes} onOpen={onMachines} />
@@ -1400,7 +1400,7 @@ function Header({ w, machines, boxAct, host, shipping, term, setTerm, details, s
           <span class="sum" title={canEdit ? 'Double-click to edit' : ''} onDblClick={() => canEdit && setEditing(true)}>{w.summary || w.id}</span>
         )}
         {w.node && <span class="pill-node">▣ {w.node}</span>}
-        {w.workflows > 0 && <span class="faint small wf-count" title="Workflows that watch this work">⚡ {w.workflows} workflow{w.workflows === 1 ? '' : 's'}</span>}
+        {w.workflows > 0 && <span class="faint small wf-count" title="Workflows that watch this work">{w.workflows} workflow{w.workflows === 1 ? '' : 's'}</span>}
       </div>
       {!w.node && (w.build_box || buildBoxes(machines).length > 0) && <BuildsChip w={w} machines={machines} act={boxAct} host={host} />}
       {!w.node && (w.repos || []).length > 0 && w.status !== 'completed' && (

@@ -1,6 +1,6 @@
 import SwiftUI
 
-/// A workflow's firing in a work's chat: a ⚡ card saying which rule ran,
+/// A workflow's firing in a work's chat: a card saying which rule ran,
 /// why and what it did, or, for a rule that asks first, an amber "wants to
 /// run" card with Run now and Skip.
 struct WorkflowChatCard: View {
@@ -21,7 +21,7 @@ struct WorkflowChatCard: View {
 
     private var ran: some View {
         HStack(alignment: .top, spacing: 10) {
-            Image(systemName: "bolt.fill").font(.ui(size: 12))
+            Image(systemName: WorkflowSymbol.name).font(.ui(size: 12))
                 .foregroundStyle(failed ? Palette.danger : skipped ? Palette.muted : Palette.pasta).padding(.top, 2)
             VStack(alignment: .leading, spacing: 4) {
                 HStack(alignment: .firstTextBaseline, spacing: 6) {
@@ -77,7 +77,7 @@ struct WorkflowChatCard: View {
         let busy = store.decidingRuns.contains(run.id)
         return VStack(alignment: .leading, spacing: Theme.small) {
             HStack(alignment: .firstTextBaseline, spacing: 6) {
-                Image(systemName: "bolt.fill").font(.ui(size: 12)).foregroundStyle(Palette.warning)
+                Image(systemName: WorkflowSymbol.name).font(.ui(size: 12)).foregroundStyle(Palette.warning)
                 Text(run.ruleName).font(.ui(size: 13, weight: .semibold)).foregroundStyle(Palette.text)
                 Spacer(minLength: 8)
                 Text(RuleText.ago(run.date)).font(.ui(size: 11)).foregroundStyle(Palette.faint)

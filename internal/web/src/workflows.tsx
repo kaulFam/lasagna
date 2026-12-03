@@ -419,7 +419,7 @@ export function WorkflowCard({ it, workId, ro }: { it: any; workId: string; ro?:
   if (r.state === 'pending') {
     return (
       <div class="surface wf-ask">
-        <div class="wf-ran-head"><span class="wf-bolt" aria-hidden="true">⚡</span><b>{r.rule_name}</b>
+        <div class="wf-ran-head"><b>{r.rule_name}</b>
           <span class="grow" /><span class="faint small">{r.created ? agoText(r.created) : ''}</span></div>
         <div class="wf-why c-warning">Wants to run: {r.why}</div>
         {(r.plan || []).map((p: string, i: number) => <div key={i} class="small">Will {p.charAt(0).toLowerCase() + p.slice(1)}</div>)}
@@ -435,7 +435,7 @@ export function WorkflowCard({ it, workId, ro }: { it: any; workId: string; ro?:
   const state = r.state === 'failed' ? 'Failed' : r.state === 'skipped' ? 'Skipped' : r.state === 'running' ? 'Running…' : '';
   return (
     <div class={'surface wf-ran' + (r.state === 'failed' ? ' failed' : '') + (r.state === 'skipped' ? ' skipped' : '')}>
-      <div class="wf-ran-head"><span class="wf-bolt" aria-hidden="true">⚡</span><b>{r.rule_name}</b>
+      <div class="wf-ran-head"><b>{r.rule_name}</b>
         {state && <span class={'wf-state ' + r.state}>{state}</span>}
         <span class="grow" /><span class="faint small">{r.created ? agoText(r.created) : ''}</span></div>
       <div class="wf-why muted small">{r.state === 'skipped' ? 'You skipped it. It would have run because ' + r.why : 'Ran because ' + r.why}</div>

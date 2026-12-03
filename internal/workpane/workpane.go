@@ -878,7 +878,7 @@ func (m Model) render() rendered {
 	}
 
 	if len(w.WorkflowAsks) > 0 {
-		b.WriteString("\n" + askStyle.Render(" ⚡ Workflow wants to run ") + "\n")
+		b.WriteString("\n" + askStyle.Render(" Workflow wants to run ") + "\n")
 		for _, r := range w.WorkflowAsks {
 			b.WriteString(wrap("  "+r.RuleName+": "+r.Why, width) + "\n")
 			for _, p := range r.Plan {
