@@ -138,24 +138,24 @@ struct ProviderSetupPanel: View {
         VStack(alignment: .leading, spacing: 10) {
             HStack(spacing: 8) {
                 Circle().fill(dot).frame(width: 8, height: 8)
-                Text(provider.title).font(.system(size: 14, weight: .semibold)).foregroundStyle(Palette.text)
-                Text(status).font(.system(size: 12)).foregroundStyle(Palette.muted)
+                Text(provider.title).font(.ui(size: 14, weight: .semibold)).foregroundStyle(Palette.text)
+                Text(status).font(.ui(size: 12)).foregroundStyle(Palette.muted)
                 Spacer()
             }
             if provider.configured && !replacing {
                 if let account = provider.account, !account.isEmpty {
-                    Text("Connected as \(account)").font(.system(size: 12)).foregroundStyle(Palette.muted)
+                    Text("Connected as \(account)").font(.ui(size: 12)).foregroundStyle(Palette.muted)
                 }
                 if let max = provider.maxVcpu, max > 0 {
                     Text("Largest machine allowed: \(max) vCPU, \(provider.maxMemoryGib ?? 0) GiB memory")
-                        .font(.system(size: 12)).foregroundStyle(Palette.faint)
+                        .font(.ui(size: 12)).foregroundStyle(Palette.faint)
                 }
                 if !provider.ok, let e = provider.error {
-                    Text(e).font(.system(size: 12)).foregroundStyle(Palette.danger).textSelection(.enabled)
+                    Text(e).font(.ui(size: 12)).foregroundStyle(Palette.danger).textSelection(.enabled)
                 }
                 if provider.source == "env" {
                     Text("Using the key in \(provider.name.uppercased())_API_KEY. Unset it to use a saved key instead.")
-                        .font(.system(size: 12)).foregroundStyle(Palette.muted)
+                        .font(.ui(size: 12)).foregroundStyle(Palette.muted)
                 } else {
                     HStack(spacing: 8) {
                         Button("Replace key") { replacing = true }.buttonStyle(LasagnaButton())
@@ -164,7 +164,7 @@ struct ProviderSetupPanel: View {
                 }
             } else {
                 Text("Paste an API key. Lasagna checks it with \(provider.title), then keeps it in ~/.lasagna, readable only by you.")
-                    .font(.system(size: 12)).foregroundStyle(Palette.muted)
+                    .font(.ui(size: 12)).foregroundStyle(Palette.muted)
                     .fixedSize(horizontal: false, vertical: true)
                 HStack(spacing: 8) {
                     SecureField("", text: $key, prompt: Text("API key").foregroundStyle(Palette.faint))
@@ -179,11 +179,11 @@ struct ProviderSetupPanel: View {
                 }
                 if let url = provider.keyUrl.flatMap(URL.init(string:)) {
                     SwiftUI.Link("Get a key from the \(provider.title) dashboard", destination: url)
-                        .font(.system(size: 12))
+                        .font(.ui(size: 12))
                 }
             }
             if let error {
-                Text(error).font(.system(size: 12)).foregroundStyle(Palette.danger).textSelection(.enabled)
+                Text(error).font(.ui(size: 12)).foregroundStyle(Palette.danger).textSelection(.enabled)
             }
         }
         .padding(14)
@@ -257,7 +257,7 @@ struct NewMachineWizard: View {
     var body: some View {
         VStack(alignment: .leading, spacing: 16) {
             HStack {
-                Text("New build box").font(.system(size: 17, weight: .semibold)).foregroundStyle(Palette.text)
+                Text("New build box").font(.ui(size: 17, weight: .semibold)).foregroundStyle(Palette.text)
                 Spacer()
                 StepDots(step: draft.step)
             }
@@ -272,7 +272,7 @@ struct NewMachineWizard: View {
             }
             .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
             if let error {
-                Text(error).font(.system(size: 12)).foregroundStyle(Palette.danger).textSelection(.enabled)
+                Text(error).font(.ui(size: 12)).foregroundStyle(Palette.danger).textSelection(.enabled)
                     .fixedSize(horizontal: false, vertical: true)
             }
             HStack(spacing: 8) {
@@ -307,11 +307,11 @@ struct NewMachineWizard: View {
 
     // Where: the providers set up, or how to set one up.
     @ViewBuilder private var providerStep: some View {
-        Text("Where should it run?").font(.system(size: 13, weight: .medium)).foregroundStyle(Palette.text2)
+        Text("Where should it run?").font(.ui(size: 13, weight: .medium)).foregroundStyle(Palette.text2)
         let ready = store.providers.filter(\.ready)
         if ready.isEmpty {
             Text("Set up a provider first. Your key stays on this Mac.")
-                .font(.system(size: 12)).foregroundStyle(Palette.muted)
+                .font(.ui(size: 12)).foregroundStyle(Palette.muted)
             ForEach(store.providers) { p in ProviderSetupPanel(provider: p) }
         } else {
             HStack(spacing: 8) {
@@ -320,14 +320,14 @@ struct NewMachineWizard: View {
                 }
             }
             if let p = provider, let account = p.account {
-                Text("Using \(p.title) as \(account).").font(.system(size: 12)).foregroundStyle(Palette.faint)
+                Text("Using \(p.title) as \(account).").font(.ui(size: 12)).foregroundStyle(Palette.faint)
             }
         }
     }
 
     // Repos: which of the work dir's repos it's for.
     @ViewBuilder private var reposStep: some View {
-        Text("Which repos will you build there?").font(.system(size: 13, weight: .medium)).foregroundStyle(Palette.text2)
+        Text("Which repos will you build there?").font(.ui(size: 13, weight: .medium)).foregroundStyle(Palette.text2)
         ScrollView {
             VStack(alignment: .leading, spacing: 4) {
                 ForEach(repoList) { r in
@@ -341,7 +341,7 @@ struct NewMachineWizard: View {
                             Text(r.name).foregroundStyle(Palette.text)
                             Spacer()
                         }
-                        .font(.system(size: 13))
+                        .font(.ui(size: 13))
                         .padding(.vertical, 6).padding(.horizontal, 8)
                         .contentShape(Rectangle())
                     }
@@ -349,7 +349,7 @@ struct NewMachineWizard: View {
                 }
                 if repoList.isEmpty {
                     Text("No repos found in the work dir. Run lasagna setup in it first.")
-                        .font(.system(size: 12)).foregroundStyle(Palette.muted)
+                        .font(.ui(size: 12)).foregroundStyle(Palette.muted)
                 }
             }
         }
@@ -357,9 +357,9 @@ struct NewMachineWizard: View {
 
     // Needs: what the scan found, each one on or off.
     @ViewBuilder private var needsStep: some View {
-        Text("It will install these at first boot").font(.system(size: 13, weight: .medium)).foregroundStyle(Palette.text2)
+        Text("It will install these at first boot").font(.ui(size: 13, weight: .medium)).foregroundStyle(Palette.text2)
         Text("Read from the repos' version files, package.json, Gradle, compose files and Dockerfiles. Untick what you don't want.")
-            .font(.system(size: 12)).foregroundStyle(Palette.muted)
+            .font(.ui(size: 12)).foregroundStyle(Palette.muted)
         ScrollView {
             VStack(alignment: .leading, spacing: 2) {
                 ForEach(draft.needs) { n in
@@ -367,17 +367,17 @@ struct NewMachineWizard: View {
                                          set: { on in if on { draft.skipped.remove(n.id) } else { draft.skipped.insert(n.id) } })) {
                         HStack(spacing: 8) {
                             Image(systemName: n.kind == "service" ? "server.rack" : n.kind == "docker" ? "shippingbox" : "wrench.and.screwdriver")
-                                .font(.system(size: 11)).foregroundStyle(Palette.muted).frame(width: 14)
+                                .font(.ui(size: 11)).foregroundStyle(Palette.muted).frame(width: 14)
                             Text(n.kind == "docker" ? "Docker (for compose, Testcontainers and image builds)" : n.name + (n.version.map { " \($0)" } ?? "")).foregroundStyle(Palette.text)
                             Text((n.from ?? []).joined(separator: ", ")).foregroundStyle(Palette.faint).lineLimit(1)
                         }
-                        .font(.system(size: 13))
+                        .font(.ui(size: 13))
                     }
                     .toggleStyle(.checkbox)
                     .padding(.vertical, 4)
                 }
                 if draft.needs.isEmpty {
-                    Text("Nothing to install beyond the base image.").font(.system(size: 12)).foregroundStyle(Palette.muted)
+                    Text("Nothing to install beyond the base image.").font(.ui(size: 12)).foregroundStyle(Palette.muted)
                 }
             }
         }
@@ -385,9 +385,9 @@ struct NewMachineWizard: View {
 
     // Size: CPU and memory, within the provider's limits, with a price.
     @ViewBuilder private var sizeStep: some View {
-        Text("How big?").font(.system(size: 13, weight: .medium)).foregroundStyle(Palette.text2)
+        Text("How big?").font(.ui(size: 13, weight: .medium)).foregroundStyle(Palette.text2)
         if let why = draft.scanned?.why {
-            Text("Suggested from the repos: \(why).").font(.system(size: 12)).foregroundStyle(Palette.muted)
+            Text("Suggested from the repos: \(why).").font(.ui(size: 12)).foregroundStyle(Palette.muted)
         }
         BoxSizePicker(vcpu: $draft.vcpu, memoryGib: $draft.memoryGib, provider: provider, diskGib: Self.diskGib)
     }
@@ -400,14 +400,14 @@ struct NewMachineWizard: View {
                 HStack(spacing: 8) {
                     TextField("", text: $draft.name, prompt: Text("crispy-rigatoni").foregroundStyle(Palette.faint)).lasagnaField()
                     Button { shuffleName() } label: {
-                        Image(systemName: "dice").font(.system(size: 15))
+                        Image(systemName: "dice").font(.ui(size: 15))
                             .frame(width: 34, height: 34)
                     }
                     .buttonStyle(.plain)
                     .surface(Palette.canvas, radius: 9, stroke: Palette.input)
                     .help("Another name")
                 }
-                Text("For " + draft.repos.sorted().joined(separator: ", ")).font(.system(size: 12)).foregroundStyle(Palette.muted)
+                Text("For " + draft.repos.sorted().joined(separator: ", ")).font(.ui(size: 12)).foregroundStyle(Palette.muted)
             }
             VStack(alignment: .leading, spacing: 8) {
                 reviewRow("Where", provider?.title ?? "")
@@ -417,7 +417,7 @@ struct NewMachineWizard: View {
                 reviewRow("Cost", "about \(CloudFormat.hourly(CloudFormat.price(provider, vcpu: draft.vcpu, memoryGib: draft.memoryGib))) while it runs, "
                           + CloudFormat.whileStopped(provider, diskGib: Self.diskGib))
                 HStack {
-                    Text("Stops itself after").font(.system(size: 13)).foregroundStyle(Palette.muted).frame(width: 110, alignment: .leading)
+                    Text("Stops itself after").font(.ui(size: 13)).foregroundStyle(Palette.muted).frame(width: 110, alignment: .leading)
                     Picker("", selection: $draft.autoStopMinutes) {
                         Text("15 minutes idle").tag(15)
                         Text("30 minutes idle").tag(30)
@@ -433,15 +433,15 @@ struct NewMachineWizard: View {
             .padding(14)
             .surface(Palette.canvas, radius: 12)
             Text("No agent and no secrets go to the machine. Its tools install at first boot, which takes a few minutes.")
-                .font(.system(size: 12)).foregroundStyle(Palette.faint)
+                .font(.ui(size: 12)).foregroundStyle(Palette.faint)
                 .fixedSize(horizontal: false, vertical: true)
         }
     }
 
     private func reviewRow(_ k: String, _ v: String) -> some View {
         HStack(alignment: .firstTextBaseline) {
-            Text(k).font(.system(size: 13)).foregroundStyle(Palette.muted).frame(width: 110, alignment: .leading)
-            Text(v.isEmpty ? "None" : v).font(.system(size: 13)).foregroundStyle(Palette.text).textSelection(.enabled)
+            Text(k).font(.ui(size: 13)).foregroundStyle(Palette.muted).frame(width: 110, alignment: .leading)
+            Text(v.isEmpty ? "None" : v).font(.ui(size: 13)).foregroundStyle(Palette.text).textSelection(.enabled)
             Spacer()
         }
     }
@@ -507,7 +507,7 @@ struct StepDots: View {
             ForEach(NewMachineDraft.Step.allCases, id: \.self) { s in
                 HStack(spacing: 4) {
                     Circle().fill(s.rawValue <= step.rawValue ? Palette.primary : Palette.raised).frame(width: 7, height: 7)
-                    Text(s.title).font(.system(size: 11, weight: s == step ? .semibold : .regular))
+                    Text(s.title).font(.ui(size: 11, weight: s == step ? .semibold : .regular))
                         .foregroundStyle(s == step ? Palette.text : Palette.faint)
                 }
             }
@@ -543,12 +543,12 @@ struct BoxSizePicker: View {
             HStack {
                 VStack(alignment: .leading, spacing: 2) {
                     Text("About \(CloudFormat.hourly(CloudFormat.price(provider, vcpu: vcpu, memoryGib: memoryGib))) while it runs")
-                        .font(.system(size: 14, weight: .semibold)).foregroundStyle(Palette.text)
+                        .font(.ui(size: 14, weight: .semibold)).foregroundStyle(Palette.text)
                     Text("and " + CloudFormat.whileStopped(provider, diskGib: diskGib))
-                        .font(.system(size: 12)).foregroundStyle(Palette.muted)
+                        .font(.ui(size: 12)).foregroundStyle(Palette.muted)
                 }
                 Spacer()
-                Text("Disk: \(diskGib) GiB").font(.system(size: 12)).foregroundStyle(Palette.faint)
+                Text("Disk: \(diskGib) GiB").font(.ui(size: 12)).foregroundStyle(Palette.faint)
             }
         }
     }
@@ -584,15 +584,15 @@ struct ResizeBoxSheet: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: 14) {
-            Text("Resize \(name)").font(.system(size: 17, weight: .semibold)).foregroundStyle(Palette.text)
+            Text("Resize \(name)").font(.ui(size: 17, weight: .semibold)).foregroundStyle(Palette.text)
             Text("\(box.provider.capitalized) can't change a box's size, so Lasagna makes a new box of this size with the same repos, tools, Docker and auto-stop, moves \(works == 1 ? "the work" : works == 0 ? "any works" : "the \(works) works") building here over once it's ready, then deletes this one. If anything fails, this box and its works stay as they are.")
-                .font(.system(size: 12)).foregroundStyle(Palette.muted)
+                .font(.ui(size: 12)).foregroundStyle(Palette.muted)
                 .fixedSize(horizontal: false, vertical: true)
             Text("Now: \(CloudFormat.size(box)), \(CloudFormat.hourly(box.pricePerHour))")
-                .font(.system(size: 12)).foregroundStyle(Palette.text2)
+                .font(.ui(size: 12)).foregroundStyle(Palette.text2)
             BoxSizePicker(vcpu: $vcpu, memoryGib: $memoryGib, provider: provider, diskGib: box.diskGib)
             if let error {
-                Text(error).font(.system(size: 12)).foregroundStyle(Palette.danger).textSelection(.enabled)
+                Text(error).font(.ui(size: 12)).foregroundStyle(Palette.danger).textSelection(.enabled)
                     .fixedSize(horizontal: false, vertical: true)
             }
             HStack(spacing: 8) {
@@ -636,11 +636,11 @@ struct SizeStepper: View {
 
     var body: some View {
         HStack(spacing: 12) {
-            Text(label).font(.system(size: 13, weight: .medium)).foregroundStyle(Palette.text).frame(width: 70, alignment: .leading)
+            Text(label).font(.ui(size: 13, weight: .medium)).foregroundStyle(Palette.text).frame(width: 70, alignment: .leading)
             Slider(value: Binding(get: { Double(value) }, set: { value = Int($0.rounded()) }),
                    in: Double(range.lowerBound)...Double(max(range.upperBound, range.lowerBound + 1)), step: 1)
             Stepper("", value: $value, in: range).labelsHidden()
-            Text("\(value) \(unit)").font(.system(size: 13, weight: .semibold).monospacedDigit())
+            Text("\(value) \(unit)").font(.ui(size: 13, weight: .semibold).monospacedDigit())
                 .foregroundStyle(Palette.text).frame(width: 70, alignment: .trailing)
         }
     }
@@ -741,12 +741,12 @@ struct CloudMachineCard: View {
         let busy = BoxStatus.busy(box)
         VStack(alignment: .leading, spacing: 12) {
             HStack(spacing: 8) {
-                Image(systemName: "server.rack").font(.system(size: 13)).foregroundStyle(Palette.primary)
-                Text(machine.name).font(.system(size: 15, weight: .semibold)).foregroundStyle(Palette.text)
+                Image(systemName: "server.rack").font(.ui(size: 13)).foregroundStyle(Palette.primary)
+                Text(machine.name).font(.ui(size: 15, weight: .semibold)).foregroundStyle(Palette.text)
                 Text("Build box · " + box.provider.capitalized)
-                    .font(.system(size: 11, weight: .medium)).foregroundStyle(Palette.muted)
+                    .font(.ui(size: 11, weight: .medium)).foregroundStyle(Palette.muted)
                     .padding(.horizontal, 7).frame(height: 18)
-                    .background(Palette.raised, in: Capsule())
+                    .background(Palette.raised, in: Pill())
                 Spacer()
                 HStack(spacing: 6) {
                     if busy != nil {
@@ -756,7 +756,7 @@ struct CloudMachineCard: View {
                     }
                     Text(BoxStatus.short(box)).lineLimit(1)
                 }
-                .font(.system(size: 12)).foregroundStyle(Palette.text2)
+                .font(.ui(size: 12)).foregroundStyle(Palette.text2)
             }
             if let repos = box.repos, !repos.isEmpty {
                 HStack(spacing: 6) {
@@ -765,7 +765,7 @@ struct CloudMachineCard: View {
                         HStack(spacing: 5) { RepoBadge(name: r); Text(r) }
                     }
                 }
-                .font(.system(size: 12)).foregroundStyle(Palette.text2)
+                .font(.ui(size: 12)).foregroundStyle(Palette.text2)
             }
             VStack(alignment: .leading, spacing: 4) {
                 Label(CloudFormat.size(box), systemImage: "cpu")
@@ -778,53 +778,53 @@ struct CloudMachineCard: View {
                 }
                 .foregroundStyle(Palette.faint)
             }
-            .font(.system(size: 12)).foregroundStyle(Palette.muted)
+            .font(.ui(size: 12)).foregroundStyle(Palette.muted)
             if let sync = box.sync {
                 BoxSyncSection(sync: sync)
             }
             if let busy {
                 HStack(spacing: 8) {
                     ProgressView().controlSize(.small)
-                    Text(busy).font(.system(size: 13)).foregroundStyle(Palette.text2)
+                    Text(busy).font(.ui(size: 13)).foregroundStyle(Palette.text2)
                     if BoxStatus.slow(box) {
-                        Text("still working…").font(.system(size: 12)).foregroundStyle(Palette.muted)
+                        Text("still working…").font(.ui(size: 12)).foregroundStyle(Palette.muted)
                     }
                 }
                 .padding(10)
                 .frame(maxWidth: .infinity, alignment: .leading)
-                .background(Palette.raised, in: RoundedRectangle(cornerRadius: 8))
+                .background(Palette.raised, in: RoundedRectangle(cornerRadius: Theme.r(8)))
             }
             if let r = box.resize {
                 HStack(spacing: 8) {
                     if box.isResizing { ProgressView().controlSize(.small) }
-                    Text(r.label).font(.system(size: 13))
+                    Text(r.label).font(.ui(size: 13))
                         .foregroundStyle(box.isResizing ? Palette.text2 : Palette.danger)
                         .textSelection(.enabled)
                         .fixedSize(horizontal: false, vertical: true)
                 }
                 .padding(10)
                 .frame(maxWidth: .infinity, alignment: .leading)
-                .background(Palette.raised, in: RoundedRectangle(cornerRadius: 8))
+                .background(Palette.raised, in: RoundedRectangle(cornerRadius: Theme.r(8)))
             }
             if box.phase == "setup not confirmed" && busy == nil {
                 Text("Lasagna can't confirm this box's tools were installed. Re-run setup to install and check them.")
-                    .font(.system(size: 12)).foregroundStyle(Palette.warning)
+                    .font(.ui(size: 12)).foregroundStyle(Palette.warning)
                     .fixedSize(horizontal: false, vertical: true)
             }
             if (box.phase == "failed" || box.state == "failed") && busy == nil {
                 VStack(alignment: .leading, spacing: 6) {
-                    Text(box.error ?? "It didn't come up.").font(.system(size: 12)).foregroundStyle(Palette.danger)
+                    Text(box.error ?? "It didn't come up.").font(.ui(size: 12)).foregroundStyle(Palette.danger)
                     if let log = box.logTail, !log.isEmpty { logBox(log) }
                 }
             }
             if box.phase == "ready", let v = box.versions, !v.isEmpty, busy == nil {
                 VStack(alignment: .leading, spacing: 4) {
-                    Text("Installed").font(.system(size: 11, weight: .semibold)).foregroundStyle(Palette.muted)
+                    Text("Installed").font(.ui(size: 11, weight: .semibold)).foregroundStyle(Palette.muted)
                     logBox(v)
                 }
             }
             if let e = box.actionError, !e.isEmpty, busy == nil {
-                Text(e).font(.system(size: 12)).foregroundStyle(Palette.danger).textSelection(.enabled)
+                Text(e).font(.ui(size: 12)).foregroundStyle(Palette.danger).textSelection(.enabled)
             }
             if !box.isResizing {
                 HStack(spacing: 8) {
@@ -850,7 +850,7 @@ struct CloudMachineCard: View {
                 .disabled(asking || !BoxStatus.canAct(box))
             }
             if let error {
-                Text(error).font(.system(size: 12)).foregroundStyle(Palette.danger).textSelection(.enabled)
+                Text(error).font(.ui(size: 12)).foregroundStyle(Palette.danger).textSelection(.enabled)
             }
         }
         .padding(14)
@@ -869,12 +869,12 @@ struct CloudMachineCard: View {
 
     private func logBox(_ text: String) -> some View {
         ScrollView {
-            Text(text).font(.system(size: 11, design: .monospaced)).foregroundStyle(Palette.text2)
+            Text(text).font(.ui(size: 11, design: .monospaced)).foregroundStyle(Palette.text2)
                 .textSelection(.enabled).frame(maxWidth: .infinity, alignment: .leading)
         }
         .frame(maxHeight: 110)
         .padding(8)
-        .background(Palette.raised, in: RoundedRectangle(cornerRadius: 8))
+        .background(Palette.raised, in: RoundedRectangle(cornerRadius: Theme.r(8)))
     }
 
     /// Asks the daemon, which answers at once and keeps the action pending

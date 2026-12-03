@@ -187,6 +187,8 @@ struct Event: Codable {
     var items: [ChatItem]?
     var prompt: Prompt?
     var boxActivity: BoxActivity?
+    /// The machine's new mode and theme, on an "appearance" event.
+    var appearance: AppearanceInfo?
 }
 
 /// What a work's build box is doing for it now: commands running there,

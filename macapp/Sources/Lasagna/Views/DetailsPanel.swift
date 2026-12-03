@@ -15,17 +15,17 @@ struct DetailsPanel: View {
                         Button { if let u = t.url { store.open(u) } } label: {
                             VStack(alignment: .leading, spacing: 1) {
                                 HStack {
-                                    Image(systemName: "ticket").font(.system(size: 11)).foregroundStyle(Palette.muted)
-                                    Text(t.key).font(.system(size: 13, weight: .semibold))
+                                    Image(systemName: "ticket").font(.ui(size: 11)).foregroundStyle(Palette.muted)
+                                    Text(t.key).font(.ui(size: 13, weight: .semibold))
                                     Spacer()
                                     if let s = t.status, !s.isEmpty {
-                                        Text(s).font(.system(size: 11, weight: .medium)).foregroundStyle(Palette.muted)
+                                        Text(s).font(.ui(size: 11, weight: .medium)).foregroundStyle(Palette.muted)
                                             .padding(.horizontal, 7).frame(height: 18)
-                                            .background(Palette.raised, in: Capsule())
+                                            .background(Palette.raised, in: Pill())
                                     }
                                 }
                                 if let title = t.title, !title.isEmpty {
-                                    Text(title).font(.system(size: 12)).foregroundStyle(Palette.muted).lineLimit(2)
+                                    Text(title).font(.ui(size: 12)).foregroundStyle(Palette.muted).lineLimit(2)
                                         .padding(.leading, 19)
                                 }
                             }
@@ -40,11 +40,11 @@ struct DetailsPanel: View {
                         VStack(alignment: .leading, spacing: 3) {
                             HStack(spacing: 7) {
                                 RepoBadge(name: r.name)
-                                Text(r.name).font(.system(size: 13, weight: .medium))
+                                Text(r.name).font(.ui(size: 13, weight: .medium))
                             }
                             if let b = r.branch, !b.isEmpty {
                                 HStack(spacing: 5) {
-                                    Image(systemName: "arrow.triangle.branch").font(.system(size: 10))
+                                    Image(systemName: "arrow.triangle.branch").font(.ui(size: 10))
                                     Text(b).font(Theme.mono).textSelection(.enabled).lineLimit(1).truncationMode(.middle)
                                 }
                                 .foregroundStyle(Palette.muted)
@@ -57,7 +57,7 @@ struct DetailsPanel: View {
                 section("Pull requests") {
                     let prs = work.allPRs
                     ForEach(Self.byRepo(prs), id: \.repo) { group in
-                        Text(group.repo).font(.system(size: 11, weight: .medium)).foregroundStyle(Palette.faint)
+                        Text(group.repo).font(.ui(size: 11, weight: .medium)).foregroundStyle(Palette.faint)
                         ForEach(group.prs, id: \.url) { p in
                             PRRow(pr: p, canRemove: !work.isOffline) { store.removePR(work.id, p) }
                         }
@@ -69,7 +69,7 @@ struct DetailsPanel: View {
                     ForEach(work.links ?? [], id: \.n) { l in
                         Button { store.open(l.url) } label: {
                             HStack(spacing: 7) {
-                                Image(systemName: Self.linkIcon(l.kind)).font(.system(size: 11)).foregroundStyle(Palette.muted).frame(width: 12)
+                                Image(systemName: Self.linkIcon(l.kind)).font(.ui(size: 11)).foregroundStyle(Palette.muted).frame(width: 12)
                                 Text(l.title?.isEmpty == false ? l.title! : l.url).lineLimit(1)
                                 Spacer(minLength: 0)
                             }
@@ -85,7 +85,7 @@ struct DetailsPanel: View {
                     ForEach(work.attachments ?? [], id: \.n) { a in
                         Button { openAttachment(a) } label: {
                             HStack(spacing: 7) {
-                                Image(systemName: "photo").font(.system(size: 11)).foregroundStyle(Palette.muted).frame(width: 12)
+                                Image(systemName: "photo").font(.ui(size: 11)).foregroundStyle(Palette.muted).frame(width: 12)
                                 Text(a.name).lineLimit(1)
                                 Spacer(minLength: 0)
                             }
@@ -95,7 +95,7 @@ struct DetailsPanel: View {
                     }
                     Button { store.sheet = .addLink(work.id) } label: {
                         HStack(spacing: 7) {
-                            Image(systemName: "plus").font(.system(size: 11, weight: .semibold)).frame(width: 12)
+                            Image(systemName: "plus").font(.ui(size: 11, weight: .semibold)).frame(width: 12)
                             Text("Add link")
                         }
                         .foregroundStyle(Palette.muted)
@@ -106,7 +106,7 @@ struct DetailsPanel: View {
                 section("Run on") {
                     HStack(spacing: 7) {
                         Image(systemName: work.isRemote ? "desktopcomputer" : "laptopcomputer")
-                            .font(.system(size: 11)).foregroundStyle(work.isRemote ? Palette.node : Palette.muted).frame(width: 12)
+                            .font(.ui(size: 11)).foregroundStyle(work.isRemote ? Palette.node : Palette.muted).frame(width: 12)
                         Text(work.isRemote ? (work.node ?? "") : "This Mac")
                     }
                 }
@@ -115,7 +115,7 @@ struct DetailsPanel: View {
                         VStack(alignment: .leading, spacing: 6) {
                             HStack(spacing: 7) {
                                 Image(systemName: "server.rack")
-                                    .font(.system(size: 11)).foregroundStyle(Palette.primary).frame(width: 12)
+                                    .font(.ui(size: 11)).foregroundStyle(Palette.primary).frame(width: 12)
                                 Text(b.title)
                             }
                             let ports = store.buildBoxes.first { $0.cloud?.id == b.id }?.cloud?.sync?.ports ?? []
@@ -124,7 +124,7 @@ struct DetailsPanel: View {
                                     store.open("http://localhost:\(p.local)")
                                 } label: {
                                     Text(verbatim: "localhost:\(p.local)")
-                                        .font(.system(size: 12, design: .monospaced)).foregroundStyle(Palette.primary)
+                                        .font(.ui(size: 12, design: .monospaced)).foregroundStyle(Palette.primary)
                                 }
                                 .buttonStyle(.plain)
                                 .help("Port \(String(p.remote)) on the box")
@@ -133,7 +133,7 @@ struct DetailsPanel: View {
                     }
                 }
                 if let e = work.error, !e.isEmpty {
-                    Text(e).font(.system(size: 12)).foregroundStyle(Palette.danger).textSelection(.enabled)
+                    Text(e).font(.ui(size: 12)).foregroundStyle(Palette.danger).textSelection(.enabled)
                 }
             }
             .padding(.horizontal, 14)
@@ -147,7 +147,7 @@ struct DetailsPanel: View {
     }
 
     private var none: some View {
-        Text("None yet").font(.system(size: 13)).foregroundStyle(Palette.faint)
+        Text("None yet").font(.ui(size: 13)).foregroundStyle(Palette.faint)
     }
 
     /// A titled group: its label, then its rows on one card.
@@ -157,7 +157,7 @@ struct DetailsPanel: View {
             VStack(alignment: .leading, spacing: 9) {
                 content()
             }
-            .font(.system(size: 13))
+            .font(.ui(size: 13))
             .foregroundStyle(Palette.text)
             .padding(12)
             .frame(maxWidth: .infinity, alignment: .leading)
@@ -240,7 +240,7 @@ struct PRRow: View {
             Button { store.open(pr.url) } label: {
                 HStack(alignment: .firstTextBaseline, spacing: 7) {
                     Text(DetailsPanel.glyph(pr)).foregroundStyle(DetailsPanel.glyphColor(pr)).frame(width: 12)
-                    Text("#\(pr.number)").font(.system(size: 13, weight: .medium).monospacedDigit())
+                    Text("#\(pr.number)").font(.ui(size: 13, weight: .medium).monospacedDigit())
                     Text(pr.title ?? "").foregroundStyle(Palette.text2).lineLimit(1)
                     Spacer(minLength: 0)
                 }
@@ -250,10 +250,10 @@ struct PRRow: View {
             if canRemove {
                 Button(action: remove) {
                     Image(systemName: "xmark")
-                        .font(.system(size: 9, weight: .bold))
+                        .font(.ui(size: 9, weight: .bold))
                         .foregroundStyle(Palette.muted)
                         .frame(width: 18, height: 18)
-                        .background(Palette.hover, in: RoundedRectangle(cornerRadius: 5))
+                        .background(Palette.hover, in: RoundedRectangle(cornerRadius: Theme.r(5)))
                 }
                 .buttonStyle(.plain)
                 .opacity(hovering ? 1 : 0)

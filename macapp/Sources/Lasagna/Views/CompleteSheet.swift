@@ -14,10 +14,10 @@ struct CompleteSheet: View {
     var body: some View {
         let w = store.work(workID)
         VStack(alignment: .leading, spacing: 14) {
-            Text("Complete this work?").font(.system(size: 17, weight: .semibold)).foregroundStyle(Palette.text)
-            Text(w?.summary ?? workID).font(.system(size: 14)).foregroundStyle(Palette.text2).lineLimit(3)
+            Text("Complete this work?").font(.ui(size: 17, weight: .semibold)).foregroundStyle(Palette.text)
+            Text(w?.summary ?? workID).font(.ui(size: 14)).foregroundStyle(Palette.text2).lineLimit(3)
             VStack(alignment: .leading, spacing: 8) {
-                Text("The agent stops, and these go:").font(.system(size: 12, weight: .medium)).foregroundStyle(Palette.muted)
+                Text("The agent stops, and these go:").font(.ui(size: 12, weight: .medium)).foregroundStyle(Palette.muted)
                 ForEach(w?.repos ?? [], id: \.name) { r in
                     HStack(spacing: 8) {
                         RepoBadge(name: r.name)
@@ -26,32 +26,32 @@ struct CompleteSheet: View {
                     }
                 }
                 HStack(spacing: 8) {
-                    Image(systemName: "folder").font(.system(size: 11)).foregroundStyle(Palette.muted).frame(width: 16)
+                    Image(systemName: "folder").font(.ui(size: 11)).foregroundStyle(Palette.muted).frame(width: 16)
                     Text("The work's folder and attachments").foregroundStyle(Palette.text)
                 }
             }
-            .font(.system(size: 13))
+            .font(.ui(size: 13))
             .padding(12)
             .frame(maxWidth: .infinity, alignment: .leading)
             .surface(Palette.canvas, radius: 12)
-            Text("Its summary, tickets, PRs and docs stay in History.").font(.system(size: 12)).foregroundStyle(Palette.muted)
+            Text("Its summary, tickets, PRs and docs stay in History.").font(.ui(size: 12)).foregroundStyle(Palette.muted)
             if let unsaved, !unsaved.isEmpty {
                 VStack(alignment: .leading, spacing: 6) {
                     Label("Not completed: this holds work saved nowhere else", systemImage: "exclamationmark.triangle.fill")
-                        .font(.system(size: 13, weight: .semibold))
+                        .font(.ui(size: 13, weight: .semibold))
                         .foregroundStyle(Palette.warning)
                     ForEach(unsaved, id: \.self) { u in
-                        Text("\(u.repo) (\(u.branch)): \(u.reason)").font(.system(size: 12)).foregroundStyle(Palette.text2)
+                        Text("\(u.repo) (\(u.branch)): \(u.reason)").font(.ui(size: 12)).foregroundStyle(Palette.text2)
                     }
-                    Text("Discarding throws this work away for good.").font(.system(size: 12)).foregroundStyle(Palette.danger)
+                    Text("Discarding throws this work away for good.").font(.ui(size: 12)).foregroundStyle(Palette.danger)
                 }
                 .padding(12)
                 .frame(maxWidth: .infinity, alignment: .leading)
-                .background(Palette.warning.opacity(0.08), in: RoundedRectangle(cornerRadius: 12, style: .continuous))
+                .background(Palette.warning.opacity(0.08), in: RoundedRectangle(cornerRadius: Theme.r(12), style: .continuous))
             } else if unsaved == nil {
                 ProgressView().controlSize(.small)
             }
-            if let error { Text(error).foregroundStyle(Palette.danger).font(.system(size: 12)) }
+            if let error { Text(error).foregroundStyle(Palette.danger).font(.ui(size: 12)) }
             HStack(spacing: 8) {
                 Spacer()
                 Button("Cancel") { dismiss() }

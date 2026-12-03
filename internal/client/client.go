@@ -461,6 +461,20 @@ func (c *Client) SetWeb(on bool) (api.WebStatus, error) {
 	return st, nil
 }
 
+// Appearance is the machine's appearance mode and theme, with every theme.
+func (c *Client) Appearance() (api.Appearance, error) {
+	var a api.Appearance
+	err := c.do("GET", "/appearance", nil, &a)
+	return a, err
+}
+
+// SetAppearance changes the machine's appearance mode, theme or both.
+func (c *Client) SetAppearance(req api.SetAppearance) (api.Appearance, error) {
+	var a api.Appearance
+	err := c.do("PUT", "/appearance", req, &a)
+	return a, err
+}
+
 // LoginCode asks the daemon for a one-time code that signs a browser in to
 // the web UI at /login?code=.
 func (c *Client) LoginCode() (string, error) {

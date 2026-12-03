@@ -23,7 +23,9 @@ let package = Package(
         .testTarget(
             name: "LasagnaTests",
             dependencies: ["Lasagna"],
-            path: "Tests/LasagnaTests"
+            path: "Tests/LasagnaTests",
+            // Read from disk by the tests, not bundled.
+            exclude: ["appearance.json"]
         ),
     ]
 )

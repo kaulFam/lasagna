@@ -15,8 +15,8 @@ struct HistoryView: View {
     var body: some View {
         VStack(alignment: .leading, spacing: 12) {
             HStack {
-                Text("Completed").font(.system(size: 17, weight: .semibold)).foregroundStyle(Palette.text)
-                if let works { Text("\(works.count)").font(.system(size: 14)).foregroundStyle(Palette.faint) }
+                Text("Completed").font(.ui(size: 17, weight: .semibold)).foregroundStyle(Palette.text)
+                if let works { Text("\(works.count)").font(.ui(size: 14)).foregroundStyle(Palette.faint) }
                 Spacer()
                 Button("Done") { dismiss() }
                     .buttonStyle(LasagnaButton())
@@ -38,7 +38,7 @@ struct HistoryView: View {
                     }
                 }
             } else if let error {
-                Text(error).foregroundStyle(Palette.danger).font(.system(size: 13))
+                Text(error).foregroundStyle(Palette.danger).font(.ui(size: 13))
             } else {
                 ProgressView().frame(maxWidth: .infinity, maxHeight: .infinity)
             }
@@ -66,20 +66,20 @@ struct HistoryRow: View {
             HStack(spacing: 10) {
                 if let r = work.repoNames.first { RepoBadge(name: r) }
                 VStack(alignment: .leading, spacing: 3) {
-                    Text(work.summary).font(.system(size: 13, weight: .medium)).foregroundStyle(Palette.text).lineLimit(1)
+                    Text(work.summary).font(.ui(size: 13, weight: .medium)).foregroundStyle(Palette.text).lineLimit(1)
                     Text(([work.tickets?.first?.key] + work.allPRs.prefix(3).map { "#\($0.pr.number)" })
                         .compactMap { $0 }.joined(separator: "  ·  "))
-                        .font(.system(size: 12)).foregroundStyle(Palette.muted)
+                        .font(.ui(size: 12)).foregroundStyle(Palette.muted)
                 }
                 Spacer()
                 if let c = work.completed, c > 0 {
                     Text(Date(timeIntervalSince1970: TimeInterval(c)), style: .date)
-                        .font(.system(size: 12)).foregroundStyle(Palette.faint)
+                        .font(.ui(size: 12)).foregroundStyle(Palette.faint)
                 }
             }
             .padding(.horizontal, 10)
             .padding(.vertical, 9)
-            .background(hovering ? Palette.hover : .clear, in: RoundedRectangle(cornerRadius: 10, style: .continuous))
+            .background(hovering ? Palette.hover : .clear, in: RoundedRectangle(cornerRadius: Theme.r(10), style: .continuous))
             .contentShape(Rectangle())
         }
         .buttonStyle(.plain)

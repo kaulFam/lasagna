@@ -51,6 +51,7 @@ Then open **Lasagna** from your Applications folder (or run `lasagna app`), pres
 - [Build boxes](#build-boxes)
 - [The terminal UI](#the-terminal-ui)
 - [Web and phone](#web-and-phone)
+- [Themes](#themes)
 - [What the agent can do](#what-the-agent-can-do)
 - [Updating, stopping, removing](#updating-stopping-removing)
 - [How it works](#how-it-works)
@@ -245,6 +246,7 @@ The rail has a card per work, the agent sits in the middle, and the work pane sh
 | Rail | `x` | Complete the work |
 | Rail | `h` | History of completed works |
 | Rail | `w` | Web: the link, on or off for other devices, open, copy |
+| Rail | `t` | Theme, and light, dark or the system's |
 | Rail | `f` | Fit the window to this terminal |
 | Rail | `U` | Update, when a new version is out |
 | Rail | `q` | Leave; everything keeps running, and `lasagna` brings you back |
@@ -263,6 +265,18 @@ Press `w` on the rail (or run `lasagna web on`) to serve Lasagna to your other d
 With the web UI on, the daemon listens on every network interface of this machine, on the daemon's port (`web.port` in `~/.lasagna/config.yaml` picks another). The link names this machine's main IP address; set `web.host` to use a name or a different address instead. Lasagna only gives you the link: making sure your other devices can reach this machine is up to you. Joined machines (below) connect through the same address.
 
 The link carries your daemon's token, so opening it signs you in. Treat it like a key and keep it to your own devices. With the web UI off it still works on the machine itself, at `http://127.0.0.1:7433`.
+
+## Themes
+
+Lasagna has thirteen built-in themes: Lasagna (its own look, the default), Solarized, Dracula, Gruvbox, Monokai, Terminal, MS-DOS, C64, Windows 95, Windows 3.1, Workers Unite, Comrade and High contrast. Each has a light and a dark side, and colours the terminals too. Pick one in the Mac app or web UI under Settings > Appearance, with `t` on the rail, or from the command line:
+
+```sh
+lasagna theme list            # the themes, with the one in use marked
+lasagna theme "Windows 95"    # use one
+lasagna appearance dark       # system, light or dark
+```
+
+The choice is one per machine (`appearance.theme` and `appearance.mode` in `~/.lasagna/config.yaml`): the Mac app, the web UI on every device and the terminal UI all use it, and switch the moment it changes. Works from a joined machine show in the main's theme.
 
 ## What the agent can do
 

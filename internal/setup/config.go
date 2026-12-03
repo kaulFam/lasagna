@@ -41,6 +41,15 @@ type Config struct {
 	// BuildBox is which commands run on a work's build box, beside
 	// Lasagna's own list.
 	BuildBox BuildBox `yaml:"build_box,omitempty"`
+	// Appearance is the look every UI on this machine uses.
+	Appearance Appearance `yaml:"appearance,omitempty"`
+}
+
+// Appearance is the machine's look: Mode is system, light or dark (unset
+// means system), and Theme a built-in theme's id (unset means Lasagna).
+type Appearance struct {
+	Mode  string `yaml:"mode,omitempty"`
+	Theme string `yaml:"theme,omitempty"`
 }
 
 // BuildBox is the person's changes to the heavy-command list: Off turns

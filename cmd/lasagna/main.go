@@ -54,6 +54,8 @@ const usage = `lasagna
   lasagna history [--json]                 completed works, most recent first
   lasagna box exec --work <id> -- <cmd>    run a heavy command on the work's build box (the guard does this for you)
   lasagna web [on|off|open]                the web UI: its links, on for other devices or not, open in Chrome
+  lasagna theme [list|<name>]              the colour theme every Lasagna UI on this machine uses
+  lasagna appearance [system|light|dark]   follow the system, or always light or dark
   lasagna node [ls|invite|remove <name>]   the machines joined to this one (the main)
   lasagna join <host[:port]> <code> [--name N] | --leave
                                            join this machine to a main; it keeps a connection open
@@ -154,6 +156,10 @@ func main() {
 		err = macapp.Open()
 	case "node":
 		err = runNode(os.Args[2:])
+	case "theme":
+		err = runTheme(os.Args[2:])
+	case "appearance":
+		err = runAppearance(os.Args[2:])
 	case "join":
 		err = runJoin(os.Args[2:])
 	case "mcp":

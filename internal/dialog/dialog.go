@@ -19,6 +19,7 @@ import (
 	"github.com/vaibhavkaul/lasagna/internal/attach"
 	"github.com/vaibhavkaul/lasagna/internal/client"
 	"github.com/vaibhavkaul/lasagna/internal/config"
+	"github.com/vaibhavkaul/lasagna/internal/theme"
 	"github.com/vaibhavkaul/lasagna/internal/tmux"
 )
 
@@ -519,12 +520,42 @@ func (p popup) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 
 func (p popup) View() string { return p.form.View() }
 
+// applyTheme recolours the dialogs for the machine's theme, asked once:
+// a dialog is open for moments.
+func applyTheme(c *client.Client) (api.Appearance, error) {
+	a, err := c.Appearance()
+	if err == nil {
+		applyColours(a.Theme)
+	}
+	return a, err
+}
+
+func applyColours(id string) {
+	u := theme.TUIFor(id)
+	col := func(s string) lipgloss.TerminalColor {
+		if s == "" {
+			return lipgloss.NoColor{}
+		}
+		return lipgloss.Color(s)
+	}
+	titleStyle = lipgloss.NewStyle().Bold(true).Foreground(col(u.Section))
+	labelStyle = lipgloss.NewStyle().Foreground(col(u.Dim))
+	errStyle = lipgloss.NewStyle().Foreground(col(u.Bad))
+	clipStyle = lipgloss.NewStyle().Foreground(col(u.Node))
+	warnStyle = lipgloss.NewStyle().Foreground(col(u.Head))
+	tealStyle = lipgloss.NewStyle().Foreground(col(u.Box))
+	goodStyle = lipgloss.NewStyle().Foreground(col(u.Good))
+	dimStyle = lipgloss.NewStyle().Foreground(col(u.Dim))
+	selStyle = lipgloss.NewStyle().Bold(true).Foreground(col(u.Strong))
+}
+
 // RunPopup runs `lasagna dialog new` or `lasagna dialog edit <id>`.
 func RunPopup(args []string) error {
 	c, err := client.Local()
 	if err != nil {
 		return err
 	}
+	a, aErr := applyTheme(c)
 	if len(args) == 0 {
 		args = []string{"new"}
 	}
@@ -626,6 +657,12 @@ func RunPopup(args []string) error {
 		return err
 	case "web":
 		return runWebPopup(c)
+	case "theme":
+		if aErr != nil {
+			return aErr
+		}
+		_, err = tea.NewProgram(NewThemeModel(c, a)).Run()
+		return err
 	case "machines":
 		_, err = tea.NewProgram(NewMachinesModel(c)).Run()
 		return err
@@ -640,7 +677,7 @@ func RunPopup(args []string) error {
 		_, err = tea.NewProgram(NewBoxModel(c, w)).Run()
 		return err
 	default:
-		return errors.New("usage: lasagna dialog new | edit <work id> | attach <work id> | link <work id> | complete <work id> | history | web | machines | box <work id>")
+		return errors.New("usage: lasagna dialog new | edit <work id> | attach <work id> | link <work id> | complete <work id> | history | web | theme | machines | box <work id>")
 	}
 	_, err = tea.NewProgram(p).Run()
 	return err

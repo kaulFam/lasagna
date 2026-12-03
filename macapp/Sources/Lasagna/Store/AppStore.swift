@@ -272,6 +272,8 @@ final class AppStore {
     func launch() {
         guard !launched else { return }
         launched = true
+        // The look cached from last time, until the daemon says.
+        ThemeStore.applyMode(ThemeStore.shared.mode)
         notifier = Notifier { [weak self] action in self?.perform(action) }
         notifier?.requestPermission()
         hotKey = HotKey { [weak self] in self?.bringForward() }
@@ -330,6 +332,17 @@ final class AppStore {
         everLive && !daemonDown && connection != .live
     }
 
+    /// Reads the machine's look from the daemon. A daemon from before
+    /// themes has none, and the app keeps what it had (Lasagna at first).
+    func loadAppearance() async {
+        if let a = try? await client.appearance() { ThemeStore.shared.apply(a) }
+    }
+
+    /// Changes the machine's look; every UI on it follows.
+    func setAppearance(mode: String? = nil, theme: String? = nil) async throws {
+        ThemeStore.shared.apply(try await client.setAppearance(mode: mode, theme: theme))
+    }
+
     private func connectionChanged(_ st: EventStream.State) {
         connection = st
         switch st {
@@ -339,6 +352,7 @@ final class AppStore {
             Task { await refreshSide() }
             // Chats missed events while away: each loads again when opened.
             for id in state.chats.keys { state.chats[id]?.loaded = false }
+            Task { await loadAppearance() }
             if let id = selectedID {
                 // Missed while away: load the chat again.
                 state.chats[id]?.loaded = false
@@ -364,6 +378,10 @@ final class AppStore {
             Task { await refreshSide() }
         }
         if ev.type == "update" { checkForUpdate() }
+        if ev.type == "appearance", let a = ev.appearance {
+            ThemeStore.shared.apply(a)
+            if ThemeStore.shared.current == nil { Task { await loadAppearance() } }
+        }
         if state != before {
             notifier?.apply(NoteDiff.between(before, state, oldNodes: nodes, newNodes: nodes, front: front),
                             settings: settings)

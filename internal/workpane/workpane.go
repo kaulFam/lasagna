@@ -455,6 +455,12 @@ func (m Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		// otherwise stay below the new frame.
 		return m, tea.ClearScreen
 	case eventMsg:
+		if ev := api.Event(msg); ev.Type == "appearance" {
+			if ev.Appearance != nil {
+				applyTheme(ev.Appearance.Theme)
+			}
+			return m, tea.ClearScreen
+		}
 		if ev := api.Event(msg); ev.Type == "box" {
 			if ev.ID != m.id || ev.BoxActivity == nil {
 				return m, nil
@@ -1052,6 +1058,7 @@ func Run(args ...string) error {
 		m.id, m.popup = args[0], true
 	}
 	p := tea.NewProgram(m, tea.WithAltScreen(), tea.WithMouseCellMotion())
+	go rail.SendAppearance(func(ev api.Event) { p.Send(eventMsg(ev)) })
 	go rail.Follow(p, func(ev api.Event) tea.Msg { return eventMsg(ev) }, func(s string) tea.Msg { return errMsg(s) })
 	_, err = p.Run()
 	return err
@@ -1089,6 +1096,27 @@ func itemLines(text string, width int) []string {
 		lines = []string{lines[0], strings.TrimRight(string(last), " ") + "…"}
 	}
 	return lines
+}
+
+// applyTheme recolours the work pane, and the rail's pieces it draws, for
+// the theme named id.
+func applyTheme(id string) {
+	rail.ApplyTheme(id)
+	c := rail.Colors()
+	headStyle = lipgloss.NewStyle().Bold(true).Foreground(rail.Color(c.Head))
+	sectStyle = lipgloss.NewStyle().Bold(true).Foreground(rail.Color(c.Section))
+	dimStyle = lipgloss.NewStyle().Foreground(rail.Color(c.Dim))
+	goodStyle = lipgloss.NewStyle().Foreground(rail.Color(c.Good))
+	badStyle = lipgloss.NewStyle().Foreground(rail.Color(c.Bad))
+	waitStyle = lipgloss.NewStyle().Foreground(rail.Color(c.Wait))
+	errStyle = lipgloss.NewStyle().Foreground(rail.Color(c.Bad))
+	askStyle = lipgloss.NewStyle().Bold(true).Foreground(rail.Color(c.AskFG)).Background(rail.Color(c.AskBG))
+	if c.AskReverse {
+		askStyle = lipgloss.NewStyle().Bold(true).Foreground(rail.Color(c.AskBG)).Reverse(true)
+	}
+	boxStyle = lipgloss.NewStyle().Foreground(rail.Color(c.Box))
+	mergedStyle = lipgloss.NewStyle().Foreground(rail.Color(c.Merged)).Bold(true)
+	closedStyle = lipgloss.NewStyle().Foreground(rail.Color(c.Dim)).Bold(true)
 }
 
 var (

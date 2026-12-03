@@ -1,7 +1,9 @@
 @import "../vendor/xterm.css";
 
-/* The Mac app's palette (macapp/Sources/Lasagna/Views/Theme.swift), light
-   and dark, following the system. */
+/* Lasagna's own palette, light and dark, following the system: what the
+   page draws with until the daemon's theme is known (theme.ts then sets the
+   machine's theme as inline variables on :root, the same names with dashes,
+   from internal/theme). */
 :root {
   --canvas: #fcfcfc;
   --sidebar: #f7f7f8;
@@ -28,6 +30,9 @@
   --add-bg: rgba(4, 120, 87, .09);
   --del-bg: rgba(185, 28, 28, .08);
   --shadow: 0 8px 28px rgba(0, 0, 0, .12);
+  --on-primary: #ffffff;
+  --sel-bg: var(--selected);
+  --sel-fg: var(--text);
   --tap: 44px;
   --safe-b: env(safe-area-inset-bottom, 0px);
   --safe-t: env(safe-area-inset-top, 0px);
@@ -90,7 +95,7 @@ code, pre { font-family: var(--mono); }
   background: var(--card); color: var(--text); font-size: 13px; font-weight: 600; cursor: pointer; white-space: nowrap;
 }
 .btn:hover { background: var(--hover); }
-.btn.primary { background: var(--primary); border-color: var(--primary); color: #fff; }
+.btn.primary { background: var(--primary); border-color: var(--primary); color: var(--on-primary); }
 .btn.primary:hover { filter: brightness(1.08); }
 .btn.danger { background: var(--danger-surface); border-color: transparent; color: var(--danger); }
 .btn.quiet { background: transparent; border-color: transparent; color: var(--muted); }
@@ -168,7 +173,7 @@ label.lbl { font-size: 12px; font-weight: 500; color: var(--muted); }
   border-radius: 10px; padding: 9px 10px; cursor: pointer; color: inherit;
 }
 .row-w:hover { background: var(--hover); }
-.row-w.sel { background: var(--selected); border-color: var(--border); }
+.row-w.sel { background: var(--sel-bg); color: var(--sel-fg); border-color: var(--border); }
 .row-w.off { opacity: .6; }
 .row-w .l1, .row-w .l3 { display: flex; align-items: center; gap: 6px; font-size: 12px; }
 .row-w .l1 .repo { color: var(--muted); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
@@ -337,7 +342,7 @@ label.lbl { font-size: 12px; font-weight: 500; color: var(--muted); }
 .approval-row { display: flex; flex-direction: column; gap: 8px; }
 
 /* ---- terminal ---- */
-.term-card { flex: 1; position: relative; margin: 0 12px 12px; border-radius: 14px; overflow: hidden; }
+.term-card { background: var(--term-bg, var(--card)); flex: 1; position: relative; margin: 0 12px 12px; border-radius: 14px; overflow: hidden; }
 .term-card .box { position: absolute; inset: 10px; overflow: auto; }
 .term-empty { position: absolute; inset: 0; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 12px; color: var(--muted); padding: 20px; text-align: center; }
 .term-tools { display: flex; align-items: center; gap: 6px; padding: 0 12px 8px; }
@@ -451,6 +456,37 @@ label.lbl { font-size: 12px; font-weight: 500; color: var(--muted); }
 /* sign in */
 .login { display: grid; place-items: center; height: 100%; padding: 16px; }
 .login form { width: min(380px, 100%); display: flex; flex-direction: column; gap: 12px; }
+
+/* appearance settings */
+.themes { display: grid; grid-template-columns: repeat(auto-fill, minmax(230px, 1fr)); gap: 8px; }
+.theme-opt { display: flex; align-items: center; gap: 12px; text-align: left; padding: 10px 12px; border: 1px solid var(--border); border-radius: 12px; background: var(--canvas); color: var(--text); cursor: pointer; min-height: var(--tap); }
+.theme-opt:hover { background: var(--hover); }
+.theme-opt.on { outline: 2px solid var(--primary); outline-offset: -1px; }
+.theme-opt b { display: block; font-size: 13px; font-weight: 600; }
+.theme-opt small { display: block; font-size: 12px; }
+.sw { display: grid; grid-template-columns: repeat(4, 12px); grid-template-rows: repeat(2, 12px); border-radius: 6px; overflow: hidden; border: 1px solid var(--border); flex: none; }
+.sw i { display: block; }
+
+/* ---- theme traits (classes on <html>, set by theme.ts) ---- */
+/* A font of the theme's own, or monospace across the UI. */
+.t-font body { font-family: var(--ui-font); }
+.t-mono body { font-size: 13px; }
+/* Square corners everywhere. */
+.t-square *, .t-square *::before, .t-square *::after { border-radius: 0 !important; }
+/* A title bar: the top of the sidebar and of the work, as one bar. */
+.t-title .brand, .t-title .head { background: var(--title-fill); background-attachment: fixed; color: var(--title-fg); }
+.t-title .head .crumb .repo, .t-title .head .icon, .t-title .head .muted { color: inherit; opacity: .85; }
+.t-title .head .icon:hover { background: rgba(255, 255, 255, .15); }
+/* The selected row's own colours: muted text takes them too. */
+.t-sel .row-w.sel .l1 .repo, .t-sel .row-w.sel .l3, .t-sel .row-w.sel .muted, .t-sel .row-w.sel .faint, .t-sel .row-w.sel .pin { color: inherit; opacity: .85; }
+.t-sel .set-row.on { background: var(--sel-bg); color: var(--sel-fg); }
+/* Raised 3D edges on cards, buttons and the selected row. */
+.t-bevel .surface, .t-bevel .btn:not(.quiet), .t-bevel .row-w.sel, .t-bevel .sheet, .t-bevel .menu, .t-bevel .pop,
+.t-bevel .bubble, .t-bevel .chip, .t-bevel .set-card, .t-bevel .theme-opt, .t-bevel .keys button, .t-bevel .tabb.on {
+  border: 2px outset var(--raised);
+}
+.t-bevel .btn:not(.quiet):active, .t-bevel .chip:active, .t-bevel .theme-opt.on { border-style: inset; }
+.t-bevel .pcard::before { display: none; }
 
 /* ---- tablet: the sidebar is a drawer ---- */
 .scrim { display: none; }

@@ -177,6 +177,11 @@ func (m model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		case "web":
 			m.web = api.Event(msg).Status == "on"
 			return m, nil
+		case "appearance":
+			if a := api.Event(msg).Appearance; a != nil {
+				ApplyTheme(a.Theme)
+			}
+			return m, tea.ClearScreen
 		case "nodes":
 			m.nodes = api.Event(msg).Status
 			return m, nil
@@ -320,6 +325,8 @@ func (m model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 			Popup(m.exe, 24, "dialog", "history")
 		case "w":
 			Popup(m.exe, 20, "dialog", "web")
+		case "t":
+			Popup(m.exe, 22, "dialog", "theme")
 		case "U":
 			if m.latest != "" {
 				Popup(m.exe, 30, "update", "--popup")
@@ -500,7 +507,7 @@ func Truncate(s string, n int) string {
 // summaryLines is the most a card shows of a summary.
 const summaryLines = 5
 
-const railHelp = "↵ switch (resumes an ended agent) · n new · e edit · a image · l link · p pin · b builds on · x complete · / search · h history · M machines · w web · f fit · q leave · lasagna stop ends everything"
+const railHelp = "↵ switch (resumes an ended agent) · n new · e edit · a image · l link · p pin · b builds on · x complete · / search · h history · M machines · w web · t theme · f fit · q leave · lasagna stop ends everything"
 
 // frame is the rail as drawn: the header, the blocks under it (cards and
 // "more" markers), which work each block is (-1 for a marker), and the help.
@@ -687,16 +694,16 @@ func wrapLines(s string, width int) []string {
 // statusColor is the colour of a work's card: orange while it works, blue
 // when it needs the user, green when it is done and waiting for the next
 // prompt, grey otherwise.
-func statusColor(status string) lipgloss.Color {
+func statusColor(status string) lipgloss.TerminalColor {
 	switch status {
 	case api.StatusWorking:
-		return lipgloss.Color("214")
+		return Color(colors.Wait)
 	case api.StatusNeedsInput:
-		return lipgloss.Color("12")
+		return Color(colors.Section)
 	case api.StatusIdle:
-		return lipgloss.Color("10")
+		return Color(colors.Good)
 	}
-	return lipgloss.Color("8")
+	return Color(colors.Dim)
 }
 
 // ReadyToComplete reports whether every PR a work opened is merged or
@@ -872,9 +879,9 @@ func card(w api.Work, width int, selected, current bool, parent string, box api.
 	}
 	// The work on screen stands out by a filled card and a bright summary;
 	// the others step back to a softer one.
-	text := lipgloss.NewStyle().Foreground(lipgloss.Color("250"))
+	text := lipgloss.NewStyle().Foreground(Color(colors.Text))
 	if current {
-		text = lipgloss.NewStyle().Bold(true).Foreground(lipgloss.Color("15"))
+		text = lipgloss.NewStyle().Bold(true).Foreground(Color(colors.Strong))
 	}
 	var b strings.Builder
 	for i, line := range lines {
@@ -925,27 +932,29 @@ func card(w api.Work, width int, selected, current bool, parent string, box api.
 	// when that's another card, thin for the rest.
 	border := statusColor(w.Status)
 	if w.Offline {
-		border = lipgloss.Color("8")
+		border = Color(colors.Dim)
 	}
 	style := lipgloss.NewStyle().Border(lipgloss.RoundedBorder()).BorderForeground(border).
 		Padding(0, 1).Width(inner + 2)
 	content := b.String()
 	switch {
 	case current:
-		style = style.Border(lipgloss.ThickBorder()).Background(currentBg)
-		// Styled pieces inside end with a reset, which would cut holes in
-		// the tint; start the tint again after each one.
-		content = strings.ReplaceAll(content, ansiReset, ansiReset+currentBgSeq)
+		style = style.Border(lipgloss.ThickBorder())
+		if colors.CurrentBG != "" {
+			style = style.Background(Color(colors.CurrentBG))
+			// Styled pieces inside end with a reset, which would cut holes
+			// in the tint; start the tint again after each one.
+			content = strings.ReplaceAll(content, ansiReset, ansiReset+currentBgSeq)
+		}
 	case selected:
-		style = style.Border(lipgloss.DoubleBorder()).BorderForeground(lipgloss.Color("15"))
+		style = style.Border(lipgloss.DoubleBorder()).BorderForeground(Color(colors.Selected))
 	}
 	return style.Render(content)
 }
 
-// The work on screen sits on this tint. currentBgSeq is the same colour as
-// a raw escape, to restart it after a styled piece of text ends.
+// currentBgSeq is the tint the work on screen sits on (colors.CurrentBG)
+// as a raw escape, to restart it after a styled piece of text ends.
 var (
-	currentBg    = lipgloss.Color("236")
 	currentBgSeq = "\x1b[48;5;236m"
 	ansiReset    = "\x1b[0m"
 )
@@ -1001,6 +1010,7 @@ func Run() error {
 			}
 		}
 	}()
+	go SendAppearance(func(ev api.Event) { p.Send(eventMsg(ev)) })
 	go Follow(p, func(ev api.Event) tea.Msg { return eventMsg(ev) }, func(s string) tea.Msg { return errMsg(s) })
 	_, err = p.Run()
 	return err

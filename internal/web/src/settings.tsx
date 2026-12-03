@@ -6,6 +6,7 @@
 import { h, Fragment } from 'preact';
 import { useState, useEffect } from 'preact/hooks';
 import { ls, api, enc, fail, Badge, Sheet, Switch, Dot, DotKind, copyText, useNow } from './common';
+import * as Look from './theme';
 
 // ---- formatting ------------------------------------------------------------
 
@@ -114,7 +115,7 @@ function seen(at?: number, now = Date.now()) {
 
 // ---- the frame -------------------------------------------------------------
 
-const TABS: [string, string][] = [['machines', 'Machines'], ['models', 'Models'], ['web', 'Web']];
+const TABS: [string, string][] = [['machines', 'Machines'], ['models', 'Models'], ['web', 'Web'], ['appearance', 'Appearance']];
 
 export function Settings({ tab: asked, machines, nodes, works, host, onRefresh, onPick, onLogout, onClose }: any) {
   const [tab, setTab] = useState(asked || ls.get('settingsTab') || 'machines');
@@ -132,7 +133,51 @@ export function Settings({ tab: asked, machines, nodes, works, host, onRefresh, 
       {tab === 'machines' && <MachinesSettings machines={machines} nodes={nodes} works={works} host={host} onRefresh={onRefresh} onPick={onPick} />}
       {tab === 'models' && <ModelsSettings />}
       {tab === 'web' && <WebSettings onLogout={onLogout} />}
+      {tab === 'appearance' && <AppearanceSettings />}
     </Sheet>
+  );
+}
+
+// ---- Appearance ------------------------------------------------------------
+
+// The machine's look, for every Lasagna UI on it: follow the system or
+// always light or dark, and one of the built-in themes, applied on click.
+function AppearanceSettings() {
+  const a = Look.useAppearance();
+  useEffect(() => { Look.load(); }, []);
+  const themes = Look.allThemes();
+  const dark = Look.isDark();
+  const pick = (req: { mode?: string; theme?: string }) => Look.change(req).catch(fail);
+  if (!a || !themes.length) {
+    return <div class="set-pad"><div class="empty"><b>Themes need a newer daemon</b>Update Lasagna on this machine to pick one.</div></div>;
+  }
+  return (
+    <div class="set-pad set-stack">
+      <div class="set-sub">
+        <div class="set-sh">Appearance</div>
+        <div class="seg" role="radiogroup" aria-label="Appearance" style="align-self:flex-start">
+          {[['system', 'System'], ['light', 'Light'], ['dark', 'Dark']].map(([k, l]) =>
+            <button key={k} role="radio" aria-checked={a.mode === k} class={'tabb' + (a.mode === k ? ' on' : '')} onClick={() => pick({ mode: k })}>{l}</button>)}
+        </div>
+      </div>
+      <div class="set-sub">
+        <div class="set-sh">Theme</div>
+        <div class="themes" role="radiogroup" aria-label="Theme">
+          {themes.map((t) => {
+            const c = (dark ? t.dark : t.light).colors;
+            return (
+              <button key={t.id} role="radio" aria-checked={a.theme === t.id} class={'theme-opt' + (a.theme === t.id ? ' on' : '')} onClick={() => pick({ theme: t.id })}>
+                <span class="sw" aria-hidden="true">
+                  {['canvas', 'card', 'text', 'primary', 'success', 'warning', 'danger', 'box'].map((k) => <i key={k} style={`background:${c[k]}`} />)}
+                </span>
+                <span class="grow"><b>{t.name}</b><small class="muted">{t.about}</small></span>
+              </button>
+            );
+          })}
+        </div>
+        <div class="small muted">Every Lasagna app on this machine uses it: the Mac app, this web UI on any device, and the terminal UI.</div>
+      </div>
+    </div>
   );
 }
 

@@ -21,9 +21,9 @@ struct BoxCommandsPanel: View {
     var body: some View {
         VStack(alignment: .leading, spacing: 16) {
             VStack(alignment: .leading, spacing: 4) {
-                Text("Commands that run on the box").font(.system(size: 15, weight: .semibold)).foregroundStyle(Palette.text)
+                Text("Commands that run on the box").font(.ui(size: 15, weight: .semibold)).foregroundStyle(Palette.text)
                 Text("When a work builds on a box, these commands run there and everything else stays on this Mac. A line that also needs this Mac (git, gh, a file outside the work) stays here whole.")
-                    .font(.system(size: 12)).foregroundStyle(Palette.muted)
+                    .font(.ui(size: 12)).foregroundStyle(Palette.muted)
                     .fixedSize(horizontal: false, vertical: true)
             }
             if let c = commands {
@@ -41,7 +41,7 @@ struct BoxCommandsPanel: View {
                 ProgressView().controlSize(.small)
             }
             if let error {
-                Text(error).font(.system(size: 12)).foregroundStyle(Palette.danger).textSelection(.enabled)
+                Text(error).font(.ui(size: 12)).foregroundStyle(Palette.danger).textSelection(.enabled)
             }
         }
         .task {
@@ -57,8 +57,8 @@ struct BoxCommandsPanel: View {
                 ForEach(c.defaults) { cmd in
                     Toggle(isOn: Binding(get: { cmd.on }, set: { toggle(cmd.name, on: $0) })) {
                         VStack(alignment: .leading, spacing: 1) {
-                            Text(cmd.name).font(.system(size: 12, weight: .medium, design: .monospaced)).foregroundStyle(Palette.text)
-                            Text(Self.uses(cmd)).font(.system(size: 11)).foregroundStyle(Palette.muted).lineLimit(1)
+                            Text(cmd.name).font(.ui(size: 12, weight: .medium, design: .monospaced)).foregroundStyle(Palette.text)
+                            Text(Self.uses(cmd)).font(.ui(size: 11)).foregroundStyle(Palette.muted).lineLimit(1)
                                 .help(Self.uses(cmd))
                         }
                     }
@@ -77,11 +77,11 @@ struct BoxCommandsPanel: View {
             VStack(alignment: .leading, spacing: 6) {
                 if c.extra.isEmpty {
                     Text("None yet. An added command runs on the box whatever its arguments.")
-                        .font(.system(size: 12)).foregroundStyle(Palette.faint)
+                        .font(.ui(size: 12)).foregroundStyle(Palette.faint)
                 }
                 ForEach(c.extra, id: \.self) { name in
                     HStack(spacing: 8) {
-                        Text(name).font(.system(size: 12, weight: .medium, design: .monospaced)).foregroundStyle(Palette.text)
+                        Text(name).font(.ui(size: 12, weight: .medium, design: .monospaced)).foregroundStyle(Palette.text)
                         Spacer()
                         Button("Remove") { save(off: Self.off(c), extra: c.extra.filter { $0 != name }) }
                             .buttonStyle(LasagnaButton(kind: .quiet))
@@ -106,11 +106,11 @@ struct BoxCommandsPanel: View {
         VStack(alignment: .leading, spacing: 6) {
             SectionLabel(text: "Always on this Mac")
             Text(c.macOnly.joined(separator: ", "))
-                .font(.system(size: 12, design: .monospaced)).foregroundStyle(Palette.text2)
+                .font(.ui(size: 12, design: .monospaced)).foregroundStyle(Palette.text2)
                 .textSelection(.enabled)
                 .fixedSize(horizontal: false, vertical: true)
             Text("They need this Mac's logins, apps or files. docker runs on a box that was made with Docker.")
-                .font(.system(size: 11)).foregroundStyle(Palette.faint)
+                .font(.ui(size: 11)).foregroundStyle(Palette.faint)
                 .fixedSize(horizontal: false, vertical: true)
         }
     }

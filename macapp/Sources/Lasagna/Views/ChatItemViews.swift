@@ -31,11 +31,11 @@ struct UserBubble: View {
                 if let n = item.images, n > 0 {
                     HStack(spacing: 6) {
                         ForEach(0..<n, id: \.self) { _ in
-                            RoundedRectangle(cornerRadius: 8, style: .continuous)
+                            RoundedRectangle(cornerRadius: Theme.r(8), style: .continuous)
                                 .fill(Palette.raised)
                                 .frame(width: 64, height: 48)
                                 .overlay(Image(systemName: "photo").foregroundStyle(Palette.muted))
-                                .overlay(RoundedRectangle(cornerRadius: 8, style: .continuous).strokeBorder(Palette.border))
+                                .overlay(RoundedRectangle(cornerRadius: Theme.r(8), style: .continuous).strokeBorder(Palette.border))
                         }
                     }
                 }
@@ -47,7 +47,7 @@ struct UserBubble: View {
                         .textSelection(.enabled)
                         .padding(.horizontal, 14)
                         .padding(.vertical, 10)
-                        .background(Palette.raised, in: RoundedRectangle(cornerRadius: 16, style: .continuous))
+                        .background(Palette.raised, in: RoundedRectangle(cornerRadius: Theme.r(16), style: .continuous))
                 }
                 Truncated(item: item)
             }
@@ -175,11 +175,11 @@ struct ToolGroup: View {
                         }
                     }
                     Image(systemName: "chevron.right")
-                        .font(.system(size: 9, weight: .semibold))
+                        .font(.ui(size: 9, weight: .semibold))
                         .rotationEffect(.degrees(isOpen ? 90 : 0))
                     Spacer()
                 }
-                .font(.system(size: 13))
+                .font(.ui(size: 13))
                 .foregroundStyle(hovering ? Palette.text2 : Palette.muted)
                 .padding(.bottom, 8)
                 .contentShape(Rectangle())
@@ -226,13 +226,13 @@ struct QuestionItem: View {
         VStack(alignment: .leading, spacing: 6) {
             HStack(spacing: 6) {
                 Image(systemName: "questionmark.circle").foregroundStyle(Palette.warning)
-                Text(item.prompt ?? "").font(.system(size: 14, weight: .medium)).foregroundStyle(Palette.text)
+                Text(item.prompt ?? "").font(.ui(size: 14, weight: .medium)).foregroundStyle(Palette.text)
             }
             Text((item.options ?? []).joined(separator: "  ·  "))
-                .font(.system(size: 12))
+                .font(.ui(size: 12))
                 .foregroundStyle(Palette.muted)
             Text(item.answered == true ? "Answered" : "Waiting for your answer")
-                .font(.system(size: 12, weight: .medium))
+                .font(.ui(size: 12, weight: .medium))
                 .foregroundStyle(item.answered == true ? Palette.faint : Palette.warning)
         }
         .padding(14)
@@ -250,7 +250,7 @@ struct ApprovalItem: View {
             Text(item.tool ?? "").fontWeight(.medium)
             Text(item.input ?? "").font(Theme.mono).lineLimit(1).truncationMode(.middle)
         }
-        .font(.system(size: 13))
+        .font(.ui(size: 13))
         .foregroundStyle(item.pending == true ? Palette.warning : Palette.muted)
     }
 }
@@ -261,10 +261,10 @@ struct NoteItem: View {
 
     var body: some View {
         HStack(spacing: 6) {
-            Image(systemName: "asterisk").font(.system(size: 9, weight: .bold))
+            Image(systemName: "asterisk").font(.ui(size: 9, weight: .bold))
             Text(item.text ?? "")
         }
-        .font(.system(size: 12))
+        .font(.ui(size: 12))
         .foregroundStyle(Palette.faint)
     }
 }
@@ -275,7 +275,7 @@ struct Truncated: View {
     var body: some View {
         if item.truncated == true {
             Text("Cut short here; the terminal has the rest.")
-                .font(.system(size: 11))
+                .font(.ui(size: 11))
                 .foregroundStyle(Palette.faint)
         }
     }

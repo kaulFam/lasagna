@@ -10,6 +10,7 @@ import {
   showToast, Toast, fail, Mark, Badge, Sheet, Switch, copyText,
 } from './common';
 import { Settings } from './settings';
+import * as Look from './theme';
 
 type Work = any;
 type Item = any;
@@ -279,7 +280,7 @@ function useLive(enabled: boolean) {
     const connect = () => {
       ws = new WebSocket(wsURL('/events?chat=1'));
       ws.onopen = () => {
-        setLive(true); setEverLive(true); delay = 500;
+        setLive(true); setEverLive(true); delay = 500; Look.load();
         if (opened) {
           // Chats missed events while away: each loads again when opened.
           setChats({});
@@ -289,6 +290,7 @@ function useLive(enabled: boolean) {
       };
       ws.onmessage = (m) => {
         const ev = JSON.parse(m.data);
+        if (ev.type === 'appearance') { Look.onEvent(ev.appearance); return; }
         if (ev.type === 'chat') {
           touch(ev.id);
           setChats((c) => {
@@ -1174,6 +1176,9 @@ function Composer({ w, blocked, models, onTerminal }: any) {
 
 const CHAR_W = 0.602, LINE_H = 1.2, FIT_FONT = 13;
 const cssVar = (n: string) => getComputedStyle(document.documentElement).getPropertyValue(n).trim();
+// The terminal's colours: the theme's, or the page's own with no theme known.
+const termTheme = () => Look.xtermTheme() ||
+  { background: cssVar('--card') || '#111113', foreground: cssVar('--text') || '#f4f4f5', cursor: cssVar('--text') || '#f4f4f5' };
 
 function AgentTerm({ w, onResume }: { w: Work; onResume: () => void }) {
   const box = useRef<HTMLDivElement>(null);
@@ -1207,7 +1212,7 @@ function AgentTerm({ w, onResume }: { w: Work; onResume: () => void }) {
     if (!live || !box.current) return;
     const t = new Terminal({
       fontSize: FIT_FONT, fontFamily: 'ui-monospace, SFMono-Regular, Menlo, monospace', scrollback: 0,
-      theme: { background: cssVar('--card') || '#111113', foreground: cssVar('--text') || '#f4f4f5', cursor: cssVar('--text') || '#f4f4f5' },
+      theme: termTheme(),
       cursorBlink: false, allowTransparency: false,
     });
     term.current = t;
@@ -1240,7 +1245,8 @@ function AgentTerm({ w, onResume }: { w: Work; onResume: () => void }) {
     connect();
     const ro = new ResizeObserver(() => { scale(); sendFit(); });
     ro.observe(box.current);
-    return () => { stop = true; clearTimeout(timer); ro.disconnect(); ws.current?.close(); ws.current = null; t.dispose(); term.current = null; size.current = { cols: 0, rows: 0 }; };
+    const unlook = Look.subscribe(() => { t.options.theme = termTheme(); });
+    return () => { unlook(); stop = true; clearTimeout(timer); ro.disconnect(); ws.current?.close(); ws.current = null; t.dispose(); term.current = null; size.current = { cols: 0, rows: 0 }; };
   }, [w.id, live]);
 
   useEffect(() => { sendFit(); }, [fit]);
