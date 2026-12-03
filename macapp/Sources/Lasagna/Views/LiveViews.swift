@@ -117,6 +117,7 @@ struct RunningCallRow: View {
 struct CallRow: View {
     let call: ChatCall
     @Environment(\.buildBoxName) private var boxName
+    @State private var hovering = false
 
     var body: some View {
         let box = call.ranOn(boxName)
@@ -142,7 +143,15 @@ struct CallRow: View {
             if call.isRunning, let at = call.date {
                 Elapsed(since: at).font(.system(size: 12)).foregroundStyle(Palette.faint)
             }
+            Spacer(minLength: 0)
+            let input = onBox ?? call.summary
+            if !input.isEmpty {
+                CopyButton(text: input, help: call.tool == "Bash" ? "Copy command" : "Copy input")
+                    .opacity(hovering ? 1 : 0)
+            }
         }
+        .contentShape(Rectangle())
+        .onHover { hovering = $0 }
     }
 }
 

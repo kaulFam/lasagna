@@ -52,11 +52,13 @@ extension EnvironmentValues {
 /// ran here.
 struct OnBoxBadge: View {
     let name: String?
+    /// How many calls ran there, shown ("3 on <box>") when more than one.
+    var count = 1
 
     var body: some View {
         HStack(spacing: 4) {
             Image(systemName: "server.rack").font(.system(size: 9, weight: .semibold))
-            Text((name ?? "").isEmpty ? "build box" : name!)
+            Text((count > 1 ? "\(count) on " : "") + ((name ?? "").isEmpty ? "build box" : name!))
         }
         .font(.system(size: 11, weight: .semibold))
         .foregroundStyle(Palette.box)

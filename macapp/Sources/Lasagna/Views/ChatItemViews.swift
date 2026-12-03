@@ -71,13 +71,15 @@ struct AssistantMessage: View {
     }
 }
 
-/// A group of tool calls: one quiet line, "Worked for 2m 14s ›", over a
-/// hairline, that opens to a line per call. While a call runs, the line
-/// names it with a ticking timer, and a subagent it started shows its own
-/// calls as they come.
+/// A group of tool calls: one quiet line over a hairline. A finished group
+/// is closed to "Worked for 12s · Ran 3 shell commands", with where its
+/// commands ran; one click opens it to a line per call. While a call runs
+/// the group stays open, its line naming the call with a ticking timer,
+/// and a subagent it started shows its own calls as they come.
 struct ToolGroup: View {
     let item: ChatItem
-    @State private var open: Bool
+    /// nil until the user opens or closes it: open while a call runs.
+    @State private var open: Bool?
     @State private var hovering = false
     @Environment(\.buildBoxName) private var boxName
 
@@ -89,7 +91,7 @@ struct ToolGroup: View {
         return (boxes.count, first)
     }
 
-    init(item: ChatItem, open: Bool = false) {
+    init(item: ChatItem, open: Bool? = nil) {
         self.item = item
         _open = State(initialValue: open)
     }
@@ -101,14 +103,56 @@ struct ToolGroup: View {
         return "\(s / 3600)h \(s % 3600 / 60)m"
     }
 
+    /// What a group's calls did, in a few words: "Ran 3 shell commands,
+    /// edited 2 files". Kinds come in the order they were first used.
+    static func summary(_ calls: [ChatCall]) -> String {
+        var order: [String] = []
+        var counts: [String: Int] = [:]
+        var files: [String: Set<String>] = [:]
+        for c in calls {
+            let kind: String
+            if c.helper != nil { kind = "helper" } else if c.agent != nil { kind = "agent" } else {
+                switch c.tool {
+                case "Bash", "BashOutput": kind = "shell"
+                case "Edit", "MultiEdit", "Write", "NotebookEdit": kind = "edit"
+                case "Read": kind = "read"
+                case "Grep", "Glob": kind = "search"
+                case "WebFetch", "WebSearch": kind = "web"
+                case "TodoWrite": continue
+                default: kind = "other"
+                }
+            }
+            if counts[kind] == nil { order.append(kind) }
+            counts[kind, default: 0] += 1
+            if let p = c.path, !p.isEmpty { files[kind, default: []].insert(p) }
+        }
+        func n(_ count: Int, _ one: String, _ many: String) -> String { "\(count) \(count == 1 ? one : many)" }
+        let parts = order.map { kind -> String in
+            let count = counts[kind] ?? 0
+            switch kind {
+            case "shell": return "ran " + n(count, "shell command", "shell commands")
+            case "edit": return "edited " + n(files[kind]?.count ?? count, "file", "files")
+            case "read": return "read " + n(files[kind]?.count ?? count, "file", "files")
+            case "search": return n(count, "search", "searches")
+            case "web": return n(count, "web lookup", "web lookups")
+            case "agent": return "ran " + n(count, "subagent", "subagents")
+            case "helper": return "asked " + n(count, "helper", "helpers")
+            default: return "used " + n(count, "other tool", "other tools")
+            }
+        }
+        let line = parts.joined(separator: ", ")
+        return line.prefix(1).uppercased() + line.dropFirst()
+    }
+
     var body: some View {
         let calls = item.calls ?? []
         let live = calls.last { $0.isRunning }
+        let isOpen = open ?? (live != nil)
         let liveAgents = calls.filter { c in c.agent.map { SubagentGroup.isRunning(c, $0) } ?? false }
         let helpers = calls.filter { $0.helper != nil }
         VStack(alignment: .leading, spacing: 0) {
             Button {
-                withAnimation(.easeOut(duration: 0.15)) { open.toggle() }
+                withAnimation(.easeOut(duration: 0.15)) { open = !isOpen }
             } label: {
                 HStack(spacing: 6) {
                     if let live {
@@ -117,16 +161,22 @@ struct ToolGroup: View {
                             Text("· \(calls.count) steps").foregroundStyle(Palette.faint)
                         }
                     } else {
-                        Text("Worked for \(Self.took(item.tookMs))")
-                        if let n = Self.onBox(calls, boxName) {
+                        Text("Worked for \(Self.took(item.tookMs))").layoutPriority(1)
+                        let what = Self.summary(calls)
+                        if !what.isEmpty {
                             Text("·").foregroundStyle(Palette.faint)
-                            Image(systemName: "server.rack").font(.system(size: 10, weight: .semibold)).foregroundStyle(Palette.box)
-                            Text("\(n.count) on \(n.box)").foregroundStyle(Palette.box)
+                            Text(what).lineLimit(1)
+                        }
+                        if let n = Self.onBox(calls, boxName) {
+                            OnBoxBadge(name: n.box, count: n.count)
+                        }
+                        if let why = calls.first(where: { $0.local != nil })?.local {
+                            OnThisMacBadge(reason: why)
                         }
                     }
                     Image(systemName: "chevron.right")
                         .font(.system(size: 9, weight: .semibold))
-                        .rotationEffect(.degrees(open ? 90 : 0))
+                        .rotationEffect(.degrees(isOpen ? 90 : 0))
                     Spacer()
                 }
                 .font(.system(size: 13))
@@ -136,7 +186,8 @@ struct ToolGroup: View {
             }
             .buttonStyle(.plain)
             .onHover { hovering = $0 }
-            if open {
+            .help(isOpen ? "Hide the steps" : "Show the steps")
+            if isOpen {
                 VStack(alignment: .leading, spacing: 6) {
                     ForEach(Array(calls.enumerated()), id: \.offset) { _, c in
                         if let a = c.agent {

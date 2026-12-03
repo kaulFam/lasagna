@@ -30,8 +30,29 @@ final class SnapshotTests: XCTestCase {
         ]
         let down = SampleData.store()
         down.daemonDown = true
+        let lost = SampleData.store()
+        lost.everLive = true
+        lost.connection = .down("the connection closed")
+        let switching = SampleData.store()
+        switching.showSwitcher = true
         let sheets: [(String, AnyView, CGSize)] = [
             ("offline", AnyView(RootView().environment(down)), CGSize(width: 1100, height: 700)),
+            ("reconnecting", AnyView(RootView().environment(lost)), CGSize(width: 1360, height: 700)),
+            ("switcher", AnyView(RootView().environment(switching)), CGSize(width: 1360, height: 700)),
+            ("switcher-query", AnyView(QuickSwitcher(query: "billing").frame(maxWidth: .infinity, maxHeight: .infinity)
+                .background(Palette.canvas).environment(SampleData.store())), CGSize(width: 760, height: 440)),
+            ("tool-groups-collapsed", AnyView(VStack(alignment: .leading, spacing: 18) {
+                ToolGroup(item: SampleData.chat[1])
+                ToolGroup(item: SampleData.markedChat)
+                ToolGroup(item: SampleData.liveChat[1])
+                ToolGroup(item: SampleData.runningOnBox)
+                Spacer()
+            }
+            .padding(24)
+            .frame(width: 760, alignment: .leading)
+            .background(Palette.canvas)
+            .environment(\.buildBoxName, "crispy-rigatoni")
+            .environment(SampleData.store(selected: "w-cac8"))), CGSize(width: 760, height: 330)),
             ("new-work", AnyView(NewWorkSheet().environment(SampleData.store())), CGSize(width: 520, height: 420)),
             ("history-empty", AnyView(HistoryView().environment(SampleData.store())), CGSize(width: 600, height: 520)),
             ("new-machine-where-setup", AnyView(NewMachineWizard(draft: NewMachineDraft(), repos: SampleData.repoNames, live: false) { _ in }
