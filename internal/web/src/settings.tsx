@@ -1,0 +1,859 @@
+// Settings, as the Mac app's: Machines (this machine, joined ones, build
+// boxes and the cloud providers, with the New build box wizard), Models
+// (the helpers Claude can hand tasks to) and Web. Each is a sidebar with
+// the chosen row's details beside it; on a phone, the list and then the
+// row.
+import { h, Fragment } from 'preact';
+import { useState, useEffect } from 'preact/hooks';
+import { ls, api, enc, fail, Badge, Sheet, Switch, Dot, DotKind, copyText, useNow } from './common';
+
+// ---- formatting ------------------------------------------------------------
+
+const money = (n: number) => '$' + (n || 0).toFixed(2);
+export const Cloud = {
+  hourly: (p: number) => money(p) + '/h',
+  soFar: (c: number) => (c < 0.005 ? '' : money(c) + ' so far'),
+  size: (b: any) => `${b.vcpu} vCPU · ${b.memory_gib} GiB · ${b.disk_gib} GiB disk`,
+  monthly: (perHour: number) => '~' + money(perHour * 730) + '/mo',
+  // What a stopped machine costs an hour (its disk past the free part), or
+  // null when the provider's disk price is unknown.
+  stoppedPrice(p: any, diskGib: number): number | null {
+    const per = p?.price_per_gib_disk;
+    if (!per || per <= 0) return null;
+    return Math.max(diskGib - (p?.free_disk_gib || 0), 0) * per;
+  },
+  whileStopped(p: any, diskGib: number) {
+    const s = Cloud.stoppedPrice(p, diskGib);
+    if (s === null) return 'storage is billed while stopped';
+    return `about ${money(s * 730)}/month while stopped (${diskGib} GiB disk)`;
+  },
+  both(b: any) {
+    if (!b.stopped_per_hour && b.stopped_per_hour !== 0) return Cloud.hourly(b.price_per_hour) + ' running · storage billed while stopped';
+    return Cloud.hourly(b.price_per_hour) + ' running · ' + Cloud.monthly(b.stopped_per_hour) + ' stopped';
+  },
+  price: (p: any, vcpu: number, mem: number) => (p ? vcpu * (p.price_per_vcpu || 0) + mem * (p.price_per_gib_mem || 0) : 0),
+};
+
+// What a build box is doing, in one place, so the sidebar row and the
+// detail agree: an action under way first, then setting up, then the
+// provider's own state.
+export const BoxStatus = {
+  busy(b: any): string | null {
+    switch (b.pending) {
+      case 'deleting': return 'Deleting…';
+      case 'stopping': return 'Stopping…';
+      case 'starting': return 'Starting…';
+    }
+    if (b.state === 'starting') return 'Starting…';
+    if (b.state === 'stopping') return 'Stopping…';
+    if (b.state === 'deleting') return 'Deleting…';
+    if (b.state === 'running') {
+      if (b.phase === 'creating') return 'Creating…';
+      if (b.phase === 'installing tools') return b.setup_step ? `Installing tools: ${b.setup_step}` : 'Installing tools…';
+    }
+    return null;
+  },
+  settled(b: any): string {
+    switch (b.state) {
+      case 'running':
+        if (b.phase === 'failed') return 'Setup failed';
+        if (b.phase === 'setup not confirmed') return 'Setup not confirmed';
+        return 'Ready';
+      case 'stopped': return 'Stopped';
+      case 'failed': return 'Failed';
+    }
+    const s = b.state || '';
+    return s ? s[0].toUpperCase() + s.slice(1) : '';
+  },
+  short(b: any): string {
+    const busy = BoxStatus.busy(b);
+    if (!busy) return BoxStatus.settled(b);
+    return busy.startsWith('Installing') ? 'Installing…' : busy;
+  },
+  dot(b: any): DotKind {
+    if (BoxStatus.busy(b)) return 'warn';
+    if (b.state === 'running') return b.phase === 'failed' || b.phase === 'setup not confirmed' ? 'warn' : 'ok';
+    if (b.state === 'failed') return 'warn';
+    return 'unknown';
+  },
+  // "still working…" once an action or setup has run past two minutes.
+  slow(b: any, now = Date.now()): boolean {
+    if (!BoxStatus.busy(b)) return false;
+    const since = b.pending_since || b.started_at || b.created_at || 0;
+    return since > 0 && now / 1000 - since > 120;
+  },
+};
+
+const gb = (b: number) => { const g = (b || 0) / 1073741824; return g < 10 ? g.toFixed(1) + ' GB' : g.toFixed(0) + ' GB'; };
+const roomText = (st: any) => (st.room <= 0 ? 'No room for more agents' : `Room for about ${st.room} more agent${st.room === 1 ? '' : 's'}`);
+const roomColor = (st: any) => (!st ? 'var(--faint)' : st.room <= 0 ? 'var(--danger)' : st.room <= 2 ? 'var(--warning)' : 'var(--success)');
+function seen(at?: number, now = Date.now()) {
+  if (!at) return 'Never connected';
+  const s = Math.floor(now / 1000) - at;
+  if (s < 60) return 'Seen just now';
+  if (s < 3600) return `Seen ${Math.floor(s / 60)}m ago`;
+  if (s < 86400) return `Seen ${Math.floor(s / 3600)}h ago`;
+  return `Seen ${Math.floor(s / 86400)}d ago`;
+}
+
+// ---- the frame -------------------------------------------------------------
+
+const TABS: [string, string][] = [['machines', 'Machines'], ['models', 'Models'], ['web', 'Web']];
+
+export function Settings({ tab: asked, machines, nodes, works, host, onRefresh, onPick, onLogout, onClose }: any) {
+  const [tab, setTab] = useState(asked || ls.get('settingsTab') || 'machines');
+  useEffect(() => { ls.set('settingsTab', tab); }, [tab]);
+  return (
+    <Sheet title="Settings" onClose={onClose} wide cls="settings">
+      <div class="set-head">
+        <h2>Settings</h2>
+        <div class="seg set-tabs" role="tablist">
+          {TABS.map(([k, l]) => <button key={k} role="tab" aria-selected={tab === k} class={'tabb' + (tab === k ? ' on' : '')} onClick={() => setTab(k)}>{l}</button>)}
+        </div>
+        <span class="grow" />
+        <button class="btn" onClick={onClose}>Done</button>
+      </div>
+      {tab === 'machines' && <MachinesSettings machines={machines} nodes={nodes} works={works} host={host} onRefresh={onRefresh} onPick={onPick} />}
+      {tab === 'models' && <ModelsSettings />}
+      {tab === 'web' && <WebSettings onLogout={onLogout} />}
+    </Sheet>
+  );
+}
+
+// A sidebar and the chosen row's detail. On a phone the sidebar shows
+// first and a row opens its detail, with a way back.
+function Split({ side, main, showMain, onBack, backLabel }: any) {
+  return (
+    <div class={'set-body' + (showMain ? ' detail' : '')}>
+      <div class="set-side">{side}</div>
+      <div class="set-main">
+        <button class="btn quiet set-back" onClick={onBack}>‹ {backLabel}</button>
+        {main}
+      </div>
+    </div>
+  );
+}
+
+function SideHeading({ text }: { text: string }) { return <div class="set-hd">{text}</div>; }
+
+function SideRow({ dot, busy, icon, title, hint, selected, onClick }: any) {
+  return (
+    <button class={'set-row' + (selected ? ' on' : '')} onClick={onClick} aria-current={selected ? 'true' : undefined}>
+      <span class="set-dot">{busy ? <span class="spin" /> : <Dot kind={dot} size={7} />}</span>
+      {icon && <span class="faint" aria-hidden="true" style="width:14px;text-align:center">{icon}</span>}
+      <span class="grow ell">{title}</span>
+      {hint && <span class="small muted ell" style="max-width:45%">{hint}</span>}
+    </button>
+  );
+}
+
+// ---- Machines --------------------------------------------------------------
+
+const selID = (m: any) => (m.this ? 'this' : m.cloud ? 'cloud:' + m.cloud.id : 'node:' + m.name);
+const isBuild = (m: any) => m.kind === 'build' || !!m.cloud;
+const machineDot = (m: any): DotKind => (m.cloud ? BoxStatus.dot(m.cloud) : !m.online ? 'unknown' : m.stats && m.stats.room <= 0 ? 'warn' : 'ok');
+function machineHint(m: any, host: string) {
+  if (m.this) return host.toLowerCase();
+  if (m.cloud) {
+    if (BoxStatus.busy(m.cloud)) return BoxStatus.short(m.cloud).toLowerCase();
+    return m.cloud.state === 'running' && m.cloud.phase === 'ready' ? Cloud.hourly(m.cloud.price_per_hour) : BoxStatus.settled(m.cloud).toLowerCase();
+  }
+  if (!m.online) return 'offline';
+  return m.stats ? `room for ${m.stats.room}` : '';
+}
+const providerDot = (p: any): DotKind => (p.configured ? (p.ok ? 'ok' : 'warn') : 'unknown');
+
+function MachinesSettings({ machines, nodes, works, host, onRefresh, onPick }: any) {
+  const [stored, setStored] = useState(ls.get('machinesSelection') || 'this');
+  const [showMain, setShowMain] = useState(false);
+  const [providers, setProviders] = useState<any[]>([]);
+  const [wizard, setWizard] = useState(false);
+  const loadProviders = () => api('/providers').then((p: any) => setProviders(p || [])).catch(() => {});
+  useEffect(() => { loadProviders(); onRefresh(); }, []);
+  const choose = (id: string) => { setStored(id); ls.set('machinesSelection', id); setShowMain(true); };
+  const order = (m: any) => (m.this ? 0 : isBuild(m) ? 2 : 1);
+  const rows = machines.map((m: any, i: number) => ({ m, i })).sort((a: any, b: any) => order(a.m) - order(b.m) || a.i - b.i).map((x: any) => x.m);
+  const ids = rows.map(selID);
+  const chosen = ids.includes(stored) || (stored.startsWith('provider:') && providers.some((p) => 'provider:' + p.name === stored)) ? stored : ids[0] || 'this';
+
+  if (wizard) {
+    return <div class="set-pad"><NewBoxWizard providers={providers} reloadProviders={loadProviders}
+      done={(box: any) => { setWizard(false); if (box) { onRefresh(); choose('cloud:' + box.id); } }} /></div>;
+  }
+
+  const row = (m: any) => (
+    <SideRow key={selID(m)} dot={machineDot(m)} busy={!!(m.cloud && BoxStatus.busy(m.cloud))} icon={isBuild(m) ? '▤' : m.this ? '▭' : '▣'}
+      title={m.name} hint={machineHint(m, host)} selected={selID(m) === chosen} onClick={() => choose(selID(m))} />
+  );
+  const side = (
+    <Fragment>
+      <SideHeading text="Lasagna machines" />
+      {rows.filter((m: any) => !isBuild(m)).map(row)}
+      <SideHeading text="Build boxes" />
+      {rows.filter(isBuild).map(row)}
+      <button class="set-row add" onClick={() => setWizard(true)} title="Make a build box at a cloud provider: compute for builds, no Claude on it">
+        <span class="set-dot">+</span><span class="grow">New build box…</span></button>
+      <SideHeading text="Providers" />
+      {providers.map((p) => <SideRow key={p.name} dot={providerDot(p)} title={p.title} hint={p.configured ? (p.ok ? 'set up' : 'key refused') : 'not set up'}
+        selected={chosen === 'provider:' + p.name} onClick={() => choose('provider:' + p.name)} />)}
+    </Fragment>
+  );
+  let main;
+  const provider = chosen.startsWith('provider:') ? providers.find((p) => 'provider:' + p.name === chosen) : null;
+  const machine = machines.find((m: any) => selID(m) === chosen);
+  if (provider) {
+    main = (
+      <Fragment>
+        <p class="muted" style="margin:0;font-size:13px">Build boxes run your builds: commands only, no Claude or Lasagna on them. Lasagna makes them at {provider.title} with your own account.</p>
+        <ProviderSetup provider={provider} reload={loadProviders} />
+      </Fragment>
+    );
+  } else if (machine) {
+    main = (
+      <Fragment>
+        {machine.cloud ? <CloudBoxCard m={machine} box={machine.cloud} works={works} onRefresh={onRefresh} onPick={onPick} />
+          : <Fragment>
+            <MachineCard m={machine} host={host} main={machines.find((x: any) => x.this)?.version} />
+            {machine.this ? <InviteSection /> : <JoinedSection m={machine} nodes={nodes} onRemoved={() => { choose('this'); setShowMain(false); onRefresh(); }} />}
+          </Fragment>}
+        <p class="small faint" style="margin:0">Room is an estimate from free memory, CPU load and disk.</p>
+      </Fragment>
+    );
+  } else {
+    main = <div class="empty"><b>Reading the machines…</b>An older daemon can't say; update it with lasagna update.</div>;
+  }
+  return <Split side={side} main={<div class="set-stack">{main}</div>} showMain={showMain} onBack={() => setShowMain(false)} backLabel="Machines" />;
+}
+
+function Meter({ label, value, detail }: { label: string; value: number; detail: string }) {
+  const v = Math.min(Math.max(value || 0, 0), 1);
+  const color = v >= 0.9 ? 'var(--danger)' : v >= 0.75 ? 'var(--warning)' : 'var(--primary)';
+  return (
+    <div class="meter">
+      <div class="small muted" style="font-weight:500">{label}</div>
+      <div class="bar" role="meter" aria-label={label} aria-valuemin={0} aria-valuemax={100} aria-valuenow={Math.round(v * 100)}>
+        <i style={`width:max(4px, ${v * 100}%);background:${color}`} /></div>
+      <div class="small faint ell">{detail}</div>
+    </div>
+  );
+}
+
+function MachineCard({ m, host, main }: any) {
+  const st = m.stats;
+  const mismatch = !m.this && m.version && main && m.version !== main;
+  return (
+    <div class="set-card" style={m.online ? '' : 'opacity:.7'}>
+      <div class="row" style="flex-wrap:nowrap">
+        <span class={m.this ? 'muted' : 'c-node'} aria-hidden="true">{m.this ? '▭' : '▣'}</span>
+        <b class="ell">{m.name}</b>
+        {m.this && <span class="tag" style="margin:0">{host.toLowerCase()}</span>}
+        <span class="grow" />
+        <span class="small muted nowrap"><span class="dot" style={`background:${m.online ? 'var(--success)' : 'var(--faint)'}`} /> {m.online ? 'Online' : seen(m.last_seen)}</span>
+        {m.version && <span class={'mono ' + (mismatch ? 'c-warning' : 'faint')} title={mismatch ? `Runs ${m.version}, this machine runs ${main}` : ''}>{m.version}</span>}
+      </div>
+      {st ? (
+        <Fragment>
+          <div class="meters">
+            <Meter label="CPU" value={st.load1 / Math.max(st.cores || 1, 1)} detail={`${(st.load1 || 0).toFixed(1)} load · ${st.cores} cores`} />
+            <Meter label="Memory" value={st.mem_total > 0 ? st.mem_used / st.mem_total : 0} detail={`${gb(st.mem_used)} of ${gb(st.mem_total)}`} />
+            <Meter label="Disk" value={st.disk_total > 0 ? 1 - st.disk_free / st.disk_total : 0} detail={`${gb(st.disk_free)} free`} />
+          </div>
+          <div class="row small muted">
+            <span>▦ {st.works || 0} works · {st.working || 0} working · {st.waiting || 0} waiting</span>
+            {st.battery && <span>{st.battery.on_battery ? '▯' : '⚡'} {st.battery.percent}%{st.battery.on_battery ? ' on battery' : ''}</span>}
+          </div>
+          <div class="row" style="font-size:13px">
+            <span class="dot" style={`background:${roomColor(st)};width:8px;height:8px`} />
+            <span style="font-weight:500">{roomText(st)}</span>
+            {st.room_reason && <span class="small muted">{st.room_reason}</span>}
+          </div>
+        </Fragment>
+      ) : (
+        <div class="small muted">{m.online ? "This machine runs an older Lasagna that can't say how busy it is." : 'Offline: its stats come back when it reconnects.'}</div>
+      )}
+    </div>
+  );
+}
+
+// For this machine: how to join another machine to it.
+function InviteSection() {
+  const [invite, setInvite] = useState<any>(null);
+  const make = () => api('/nodes/invite', { method: 'POST', body: {} }).then(setInvite).catch(fail);
+  return (
+    <div class="set-card">
+      <b style="font-size:13px">Invite a machine</b>
+      <div class="small muted">Install Lasagna on another Mac and run setup there, then run the command this gives you on it. It works once, for 10 minutes.</div>
+      {invite ? (
+        <Fragment>
+          <div class="row" style="flex-wrap:nowrap"><code class="mono grow" style="overflow-wrap:anywhere;user-select:all">{invite.command}</code>
+            <button class="btn" onClick={() => copyText(invite.command)}>Copy</button></div>
+          {invite.warning && <div class="small c-warning">{invite.warning}</div>}
+        </Fragment>
+      ) : <button class="btn" style="align-self:flex-start" onClick={make}>Invite a machine</button>}
+    </div>
+  );
+}
+
+// For a joined machine: its login warnings, and Remove.
+function JoinedSection({ m, nodes, onRemoved }: any) {
+  const node = nodes.find((n: any) => n.name === m.name);
+  const [asking, setAsking] = useState(false);
+  if (!node) return null;
+  const remove = () => api('/nodes/' + enc(node.id), { method: 'DELETE' }).then(onRemoved).catch(fail);
+  return (
+    <div class="set-stack">
+      {(node.logins || []).length > 0 && <Fragment>
+        <div class="small c-warning">⚠ {node.logins.join(', ')}</div>
+        <div class="small muted">Its agents use its own logins. Type /login in one of its works, or sign in on that Mac.</div>
+      </Fragment>}
+      {node.warning && <div class="small c-warning">{node.warning}</div>}
+      {asking ? (
+        <div class="confirm">
+          <b>Remove {node.name}?</b>
+          <span class="small muted">Its works leave this Mac's list, and it can no longer connect until it joins again.</span>
+          <div class="row"><button class="btn" onClick={() => setAsking(false)}>Cancel</button><button class="btn danger" onClick={remove}>Remove</button></div>
+        </div>
+      ) : <button class="btn danger" style="align-self:flex-start" onClick={() => setAsking(true)}>Remove…</button>}
+    </div>
+  );
+}
+
+// "web" from "lasagna-w-cac8-web".
+const syncRepo = (s: string) => { const p = s.split('-'); return p.length >= 4 ? p.slice(3).join('-') : s; };
+function syncState(hh: any) {
+  if (hh.error) return hh.error;
+  if (hh.paused) return 'Paused';
+  const c = hh.conflicts || 0;
+  return hh.status + (c > 0 ? ` · ${c} conflict${c === 1 ? '' : 's'} (this Mac's copy kept)` : '');
+}
+const syncColor = (hh: any) => (hh.error ? 'var(--danger)' : hh.paused ? 'var(--faint)' : (hh.conflicts || 0) > 0 ? 'var(--warning)' : 'var(--success)');
+
+// A build box's works, each sync session's health, and its forwarded ports.
+function BoxSyncSection({ sync, works, onPick }: any) {
+  return (
+    <Fragment>
+      {(sync.works || []).length > 0 && <div class="set-sub">
+        <div class="set-sh">Works building here{(sync.busy || 0) > 0 ? ` · ${sync.busy} running` : ''}</div>
+        {sync.works.map((id: string) => {
+          const w = works.find((x: any) => x.id === id);
+          const r = w ? ((w.repos || [])[0]?.name) : '';
+          return <button key={id} class="linkrow" onClick={() => onPick(id)}>{r && <Badge name={r} />}<span class="ell">{w?.summary || id}</span></button>;
+        })}
+      </div>}
+      {(sync.health || []).length > 0 && <div class="set-sub">
+        <div class="set-sh">Sync</div>
+        {sync.health.map((hh: any) => <div key={hh.name} class="row small" style="flex-wrap:nowrap"><span class="dot" style={`background:${syncColor(hh)}`} />
+          <span style="color:var(--text2)">{syncRepo(hh.name)}</span><span class="muted ell">{syncState(hh)}</span></div>)}
+      </div>}
+      {(sync.ports || []).length > 0 && <div class="set-sub">
+        <div class="set-sh">Forwarded ports</div>
+        <div class="row">{sync.ports.map((p: any) => <a key={p.remote} class="tag mono" style="margin:0;color:var(--primary)" href={`http://localhost:${p.local}`} target="_blank" rel="noopener" title={`Port ${p.remote} on the box`}>localhost:{p.local}</a>)}</div>
+      </div>}
+    </Fragment>
+  );
+}
+
+// A build box: provider, size, both prices, what it was made for, what it's
+// doing (a spinner while anything is under way), what it installed, and
+// Start, Stop, Re-run setup and Destroy.
+function CloudBoxCard({ m, box, works, onRefresh, onPick }: any) {
+  const [confirm, setConfirm] = useState(false);
+  const [asking, setAsking] = useState(false);
+  const [error, setError] = useState('');
+  const now = useNow(!!BoxStatus.busy(box));
+  const busy = BoxStatus.busy(box);
+  const prov = box.provider ? box.provider[0].toUpperCase() + box.provider.slice(1) : '';
+  // The daemon answers at once and keeps the action pending until the
+  // provider settles; the refresh shows it.
+  const act = async (action: string) => {
+    setAsking(true); setError(''); setConfirm(false);
+    const path = `/machines/cloud/${enc(box.provider)}/${enc(box.id)}`;
+    try {
+      await api(action === 'delete' ? path : path + '/' + action, { method: action === 'delete' ? 'DELETE' : 'POST' });
+      onRefresh();
+    } catch (e: any) { setError(e.message || String(e)); }
+    setAsking(false);
+  };
+  const can = !asking && !busy;
+  const running = (box.sync?.busy || 0) > 0;
+  return (
+    <div class="set-card">
+      <div class="row" style="flex-wrap:nowrap">
+        <span class="c-primary" aria-hidden="true">▤</span><b class="ell" style="font-size:15px">{m.name}</b>
+        <span class="tag" style="margin:0">Build box · {prov}</span>
+        <span class="grow" />
+        <span class="small nowrap" style="color:var(--text2)">{busy ? <span class="spin" /> : <Dot kind={BoxStatus.dot(box)} size={7} />} {BoxStatus.short(box)}</span>
+      </div>
+      {(box.repos || []).length > 0 && <div class="row small" style="color:var(--text2)"><span class="muted">For</span>
+        {box.repos.map((r: string) => <span key={r} class="row" style="gap:5px"><Badge name={r} />{r}</span>)}</div>}
+      <div class="small muted" style="display:flex;flex-direction:column;gap:4px">
+        <span>▦ {Cloud.size(box)}</span>
+        <span>$ {Cloud.both(box)}</span>
+        <span class="faint">{[Cloud.soFar(box.cost_so_far), box.auto_stop_minutes ? `Stops itself after ${box.auto_stop_minutes < 60 ? box.auto_stop_minutes + ' min' : box.auto_stop_minutes / 60 + ' h'} idle` : ''].filter(Boolean).join('   ')}</span>
+      </div>
+      {box.sync && <BoxSyncSection sync={box.sync} works={works} onPick={onPick} />}
+      {busy && <div class="busybar"><span class="spin" /> <span style="color:var(--text2)">{busy}</span>{BoxStatus.slow(box, now) && <span class="small muted">still working…</span>}</div>}
+      {box.phase === 'setup not confirmed' && !busy && <div class="small c-warning">Lasagna can't confirm this box's tools were installed. Re-run setup to install and check them.</div>}
+      {(box.phase === 'failed' || box.state === 'failed') && !busy && <Fragment>
+        <div class="small c-danger">{box.error || "It didn't come up."}</div>
+        {box.log_tail && <pre class="logbox">{box.log_tail}</pre>}
+      </Fragment>}
+      {box.phase === 'ready' && box.versions && !busy && <Fragment><div class="set-sh">Installed</div><pre class="logbox">{box.versions}</pre></Fragment>}
+      {box.action_error && !busy && <div class="small c-danger">{box.action_error}</div>}
+      {confirm ? (
+        <div class="confirm">
+          <b>Destroy {m.name}?</b>
+          <span class="small muted">The box and everything on its disk are deleted at {prov}. Your repos on this Mac aren't touched.</span>
+          <div class="row"><button class="btn" onClick={() => setConfirm(false)}>Cancel</button><button class="btn danger" onClick={() => act('delete')}>Destroy</button></div>
+        </div>
+      ) : (
+        <div class="row">
+          {box.state === 'stopped' && <button class="btn" disabled={!can} onClick={() => act('start')}>Start</button>}
+          {box.state === 'running' && <button class="btn" disabled={!can || running} title={running ? 'A command is running on it; stop it once that finishes' : ''} onClick={() => act('stop')}>Stop</button>}
+          {box.state === 'running' && ['ready', 'failed', 'setup not confirmed'].includes(box.phase || '') && <button class="btn" disabled={!can} onClick={() => act('setup')}>Re-run setup</button>}
+          <button class="btn danger" disabled={!can} onClick={() => setConfirm(true)}>Destroy…</button>
+          {asking && <span class="spin" />}
+        </div>
+      )}
+      {error && <div class="small c-danger">{error}</div>}
+    </div>
+  );
+}
+
+// Setting up a provider: a link to get a key, a field to paste it, Save
+// (the daemon checks it before keeping it), and once connected, Replace key
+// and Remove.
+function ProviderSetup({ provider: p, reload }: any) {
+  const [key, setKey] = useState('');
+  const [replacing, setReplacing] = useState(false);
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState('');
+  const save = async (e?: Event) => {
+    e?.preventDefault();
+    const k = key.trim();
+    if (!k || busy) return;
+    setBusy(true); setError('');
+    try { await api('/providers/' + enc(p.name), { method: 'POST', body: { key: k } }); setKey(''); setReplacing(false); await reload(); }
+    catch (err: any) { setError(err.message || String(err)); }
+    setBusy(false);
+  };
+  const remove = async () => {
+    try { await api('/providers/' + enc(p.name), { method: 'DELETE' }); await reload(); } catch (err: any) { setError(err.message || String(err)); }
+  };
+  return (
+    <div class="set-card">
+      <div class="row"><Dot kind={providerDot(p)} size={8} /><b>{p.title}</b><span class="small muted">{!p.configured ? 'Not set up' : p.ok ? 'Connected' : 'Key not accepted'}</span></div>
+      {p.configured && !replacing ? (
+        <Fragment>
+          {p.account && <div class="small muted">Connected as {p.account}</div>}
+          {p.max_vcpu > 0 && <div class="small faint">Largest machine allowed: {p.max_vcpu} vCPU, {p.max_memory_gib || 0} GiB memory</div>}
+          {!p.ok && p.error && <div class="small c-danger">{p.error}</div>}
+          {p.source === 'env' ? <div class="small muted">Using the key in {p.name.toUpperCase()}_API_KEY. Unset it to use a saved key instead.</div>
+            : <div class="row"><button class="btn" onClick={() => setReplacing(true)}>Replace key</button><button class="btn danger" onClick={remove}>Remove</button></div>}
+        </Fragment>
+      ) : (
+        <form class="set-stack" style="gap:8px" onSubmit={save}>
+          <div class="small muted">Paste an API key. Lasagna checks it with {p.title}, then keeps it in ~/.lasagna, readable only by you.</div>
+          <div class="row" style="flex-wrap:nowrap">
+            <input class="field" type="password" autocomplete="off" placeholder="API key" aria-label={p.title + ' API key'} value={key} onInput={(e: any) => setKey(e.target.value)} />
+            <button class="btn primary" type="submit" disabled={busy || !key.trim()}>{busy ? 'Checking…' : 'Save'}</button>
+            {replacing && <button type="button" class="btn" onClick={() => { setReplacing(false); setKey(''); }}>Cancel</button>}
+          </div>
+          {p.key_url && <a class="small" href={p.key_url} target="_blank" rel="noopener">Get a key from the {p.title} dashboard</a>}
+        </form>
+      )}
+      {error && <div class="small c-danger">{error}</div>}
+    </div>
+  );
+}
+
+// ---- the New build box wizard ------------------------------------------------
+
+const STEPS = ['Where', 'Repos', 'Needs', 'Size', 'Review'];
+const SIZES: [string, number, number][] = [['Small', 2, 4], ['Medium', 4, 8], ['Large', 8, 16]];
+const DISK_GIB = 20;
+const maxVCPU = (p: any) => Math.max(p?.max_vcpu || 16, 1);
+const maxMem = (p: any) => Math.max(p?.max_memory_gib || 64, 1);
+const needID = (n: any) => n.kind + '/' + n.name;
+
+function NewBoxWizard({ providers, reloadProviders, done }: any) {
+  const [step, setStep] = useState(0);
+  const [prov, setProv] = useState<string>('');
+  const [repoList, setRepoList] = useState<any[] | null>(null);
+  const [repos, setRepos] = useState<string[]>([]);
+  const [needs, setNeeds] = useState<any[]>([]);
+  const [skipped, setSkipped] = useState<string[]>([]);
+  const [scanned, setScanned] = useState<any>(null);
+  const [vcpu, setVcpu] = useState(2);
+  const [mem, setMem] = useState(4);
+  const [name, setName] = useState('');
+  const [autoStop, setAutoStop] = useState(60);
+  const [scanning, setScanning] = useState(false);
+  const [creating, setCreating] = useState(false);
+  const [error, setError] = useState('');
+  const ready = providers.filter((p: any) => p.configured && p.ok);
+  const p = providers.find((x: any) => x.name === prov);
+  useEffect(() => { api('/repos').then((r: any) => setRepoList(r || [])).catch(() => setRepoList([])); }, []);
+  useEffect(() => { if (!prov && ready.length) setProv(ready[0].name); }, [ready.length]);
+  // Reaching Review with no name: suggest one.
+  const shuffle = () => api('/machines/name').then((n: any) => n?.name && setName(n.name)).catch(() => {});
+  useEffect(() => { if (step === 4 && !name) shuffle(); }, [step]);
+  const setSize = (c: number, m: number) => { setVcpu(Math.min(Math.max(c, 1), maxVCPU(p))); setMem(Math.min(Math.max(m, 1), maxMem(p))); };
+  const canGo = [!!(p && p.configured && p.ok), repos.length > 0, true, vcpu >= 1 && mem >= 1, true][step];
+  const picked = needs.filter((n) => !skipped.includes(needID(n)));
+  const price = Cloud.price(p, vcpu, mem);
+
+  const next = async () => {
+    setError('');
+    if (step === 1) {
+      setScanning(true);
+      try {
+        const scan = await api('/machines/scan?repos=' + enc([...repos].sort().join(',')));
+        setScanned(scan); setNeeds(scan.needs || []); setSkipped([]); setSize(scan.vcpu, scan.memory_gib); setStep(2);
+      } catch (e: any) { setError(e.message || String(e)); }
+      setScanning(false);
+      return;
+    }
+    setStep(step + 1);
+  };
+  const create = async () => {
+    setCreating(true); setError('');
+    try {
+      const box = await api('/machines/new', { method: 'POST', body: {
+        provider: prov, name: name.trim(), repos: [...repos].sort(), needs: picked, vcpu, memory_gib: mem, auto_stop_minutes: autoStop,
+      } });
+      done(box);
+    } catch (e: any) { setError(e.message || String(e)); }
+    setCreating(false);
+  };
+  const reviewRow = (k: string, v: string) => <div class="rv"><span class="muted">{k}</span><span>{v || 'None'}</span></div>;
+
+  return (
+    <div class="wizard">
+      <div class="row" style="flex-wrap:nowrap">
+        <h3 style="margin:0;font-size:17px">New build box</h3><span class="grow" />
+        <span class="steps" aria-label={`Step ${step + 1} of ${STEPS.length}: ${STEPS[step]}`}>
+          {STEPS.map((s, i) => <span key={s} class={i === step ? 'on' : ''}><i style={`background:${i <= step ? 'var(--primary)' : 'var(--raised)'}`} /><span class="step-t">{s}</span></span>)}
+        </span>
+      </div>
+      <div class="wz-body">
+        {step === 0 && <Fragment>
+          <div class="wz-q">Where should it run?</div>
+          {ready.length === 0 ? <Fragment>
+            <div class="small muted">Set up a provider first. Your key stays on the daemon's machine.</div>
+            {providers.map((x: any) => <ProviderSetup key={x.name} provider={x} reload={reloadProviders} />)}
+          </Fragment> : <Fragment>
+            <div class="chips">{ready.map((x: any) => <button key={x.name} type="button" class={prov === x.name ? 'on' : ''} onClick={() => setProv(x.name)}>☁ {x.title}</button>)}</div>
+            {p?.account && <div class="small faint">Using {p.title} as {p.account}.</div>}
+          </Fragment>}
+        </Fragment>}
+        {step === 1 && <Fragment>
+          <div class="wz-q">Which repos will you build there?</div>
+          {repoList === null ? <span class="spin" /> : repoList.length === 0
+            ? <div class="small muted">No repos found in the work dir. Run lasagna setup in it first.</div>
+            : <div class="checks">{repoList.map((r: any) => (
+              <label key={r.name} class="check-row"><input type="checkbox" checked={repos.includes(r.name)}
+                onChange={(e: any) => setRepos(e.target.checked ? [...repos, r.name] : repos.filter((x) => x !== r.name))} /><Badge name={r.name} />{r.name}</label>
+            ))}</div>}
+        </Fragment>}
+        {step === 2 && <Fragment>
+          <div class="wz-q">It will install these at first boot</div>
+          <div class="small muted">Read from the repos' version files, package.json, Gradle, compose files and Dockerfiles. Untick what you don't want.</div>
+          <div class="checks">
+            {needs.map((n) => (
+              <label key={needID(n)} class="check-row"><input type="checkbox" checked={!skipped.includes(needID(n))}
+                onChange={(e: any) => setSkipped(e.target.checked ? skipped.filter((x) => x !== needID(n)) : [...skipped, needID(n)])} />
+                <span class="faint" aria-hidden="true">{n.kind === 'service' ? '▤' : n.kind === 'docker' ? '▣' : '⚒'}</span>
+                <span>{n.kind === 'docker' ? 'Docker (for compose, Testcontainers and image builds)' : n.name + (n.version ? ' ' + n.version : '')}</span>
+                <span class="faint ell small">{(n.from || []).join(', ')}</span></label>
+            ))}
+            {needs.length === 0 && <div class="small muted">Nothing to install beyond the base image.</div>}
+          </div>
+        </Fragment>}
+        {step === 3 && <Fragment>
+          <div class="wz-q">How big?</div>
+          {scanned?.why && <div class="small muted">Suggested from the repos: {scanned.why}.</div>}
+          <div class="chips">{SIZES.map(([t, c, m]) => <button key={t} type="button" class={vcpu === c && mem === m ? 'on' : ''} onClick={() => setSize(c, m)}>{t} · {c} vCPU / {m} GiB</button>)}</div>
+          <div class="set-card">
+            <SizeRow label="CPU" unit="vCPU" value={vcpu} max={maxVCPU(p)} set={(v: number) => setSize(v, mem)} />
+            <SizeRow label="Memory" unit="GiB" value={mem} max={maxMem(p)} set={(v: number) => setSize(vcpu, v)} />
+          </div>
+          <div class="row" style="align-items:flex-start;flex-wrap:nowrap">
+            <div class="grow"><div style="font-weight:600">About {Cloud.hourly(price)} while it runs</div>
+              <div class="small muted">and {Cloud.whileStopped(p, DISK_GIB)}</div></div>
+            <span class="small faint nowrap">Disk: {DISK_GIB} GiB</span>
+          </div>
+        </Fragment>}
+        {step === 4 && <Fragment>
+          <label class="lbl" for="wz-name">Name</label>
+          <div class="row" style="flex-wrap:nowrap">
+            <input id="wz-name" class="field" value={name} placeholder="crispy-rigatoni" onInput={(e: any) => setName(e.target.value)} />
+            <button type="button" class="icon" style="width:38px;height:38px;border:1px solid var(--input)" title="Another name" aria-label="Another name" onClick={shuffle}>⚄</button>
+          </div>
+          <div class="small muted">For {[...repos].sort().join(', ')}</div>
+          <div class="set-card">
+            {reviewRow('Where', p?.title || '')}
+            {reviewRow('Installs', picked.map((n) => n.name + (n.version ? ' ' + n.version : '')).join(', '))}
+            {reviewRow('Size', `${vcpu} vCPU · ${mem} GiB memory · ${DISK_GIB} GiB disk`)}
+            {reviewRow('Cost', `about ${Cloud.hourly(price)} while it runs, ${Cloud.whileStopped(p, DISK_GIB)}`)}
+            <div class="rv"><label class="muted" for="wz-stop">Stops itself after</label>
+              <select id="wz-stop" class="field" style="width:auto;padding:5px 8px" value={String(autoStop)} onChange={(e: any) => setAutoStop(+e.target.value)}>
+                {[[15, '15 minutes idle'], [30, '30 minutes idle'], [60, '1 hour idle'], [120, '2 hours idle'], [240, '4 hours idle']].map(([v, l]) => <option key={v} value={String(v)}>{l}</option>)}
+              </select></div>
+          </div>
+          <div class="small faint">No agent and no secrets go to the machine. Its tools install at first boot, which takes a few minutes.</div>
+        </Fragment>}
+      </div>
+      {error && <div class="small c-danger" style="overflow-wrap:anywhere">{error}</div>}
+      <div class="row" style="flex-wrap:nowrap">
+        <button class="btn quiet" onClick={() => done(null)}>Cancel</button>
+        <span class="grow" />
+        {step > 0 && <button class="btn" onClick={() => { setError(''); setStep(step - 1); }}>Back</button>}
+        {step === 4 ? <button class="btn primary" disabled={creating || !canGo} onClick={create}>{creating ? 'Creating…' : 'Create build box'}</button>
+          : <button class="btn primary" disabled={scanning || !canGo} onClick={next}>{scanning ? 'Scanning…' : 'Continue'}</button>}
+      </div>
+    </div>
+  );
+}
+
+// A labelled slider with − and + and the value, for CPU or memory.
+function SizeRow({ label, unit, value, max, set }: any) {
+  return (
+    <div class="sizerow">
+      <span style="font-weight:500;width:64px">{label}</span>
+      <input type="range" min={1} max={Math.max(max, 2)} step={1} value={value} aria-label={label} onInput={(e: any) => set(+e.target.value)} class="grow" />
+      <button type="button" class="icon" aria-label={'Less ' + label} disabled={value <= 1} onClick={() => set(value - 1)}>−</button>
+      <button type="button" class="icon" aria-label={'More ' + label} disabled={value >= max} onClick={() => set(value + 1)}>+</button>
+      <span class="nowrap" style="font-weight:600;width:72px;text-align:right">{value} {unit}</span>
+    </div>
+  );
+}
+
+// ---- Models ------------------------------------------------------------------
+
+// What it takes to set up each CLI helpers use, as their docs give it.
+const GUIDES: Record<string, { what: string; steps: [string, string][]; docs: string }> = {
+  brigade: { what: 'Runs a task on another model in its own CLI and hands back the reply.', steps: [['Install', 'mise use -g github:sddamico/brigade@latest']], docs: 'https://github.com/sddamico/brigade' },
+  codex: { what: "OpenAI's CLI, for sol, astra and terra.", steps: [['Install', 'brew install --cask codex'], ['Sign in', 'codex login']], docs: 'https://github.com/openai/codex' },
+  agy: { what: "Google's Antigravity CLI, for neon, hydrogen and carbon.", steps: [['Install', 'brew install --cask antigravity-cli'], ['Sign in', 'agy login']], docs: 'https://antigravity.google/product/antigravity-cli' },
+};
+const Helper = {
+  // The steps still to do: installing while it isn't (or brigade is too
+  // old), signing in once it is.
+  todo(t: any): [string, string][] {
+    const g = GUIDES[t.name];
+    if (!g) return [];
+    if (!t.installed || t.outdated) return g.steps.filter(([l]) => l === 'Install');
+    return g.steps.filter(([l]) => l !== 'Install');
+  },
+  state(t: any): string {
+    if (!t.installed) return 'Not installed';
+    if (t.outdated) return `Version ${t.version || '?'} is too old: update it`;
+    if (t.name === 'brigade') return t.version ? `Installed, ${t.version}` : 'Installed';
+    if (t.logged_in === true) return 'Signed in';
+    if (t.logged_in === false) return 'Not signed in';
+    return 'Installed, sign-in not checked';
+  },
+  ok: (t: any) => !!t.installed && !t.outdated && (t.name === 'brigade' || t.logged_in === true),
+  warn: (t: any) => !t.installed || !!t.outdated || t.logged_in === false,
+};
+const KNOWN: [string, string, string | null][] = [['claude', 'Claude', null], ['codex', 'Codex (OpenAI)', 'codex'], ['agy', 'Antigravity (Google)', 'agy']];
+const allowedName = (n: string, list?: string[]) => !(list || []).length || (list || []).includes(n);
+const tool = (hh: any, n: string) => (hh.tools || []).find((t: any) => t.name === n);
+
+// brigade's roster grouped by the harness each model runs in. Claude,
+// Codex and Antigravity always show; any other harness groups under its
+// own product name.
+function groups(hh: any) {
+  const out = KNOWN.map(([id, title, t]) => ({ id, title, tool: t, models: [] as any[] }));
+  for (const a of hh.roster || []) {
+    const key = (a.harness || a.product || 'other').toLowerCase();
+    const g = out.find((x) => x.id === key || (x.id === 'agy' && key === 'antigravity'));
+    if (g) g.models.push(a); else out.push({ id: key, title: a.product || a.harness || 'Other', tool: null, models: [a] });
+  }
+  return out;
+}
+function groupDot(g: any, hh: any): DotKind {
+  if (!g.tool) return !g.models.length && g.id !== 'claude' ? 'unknown' : 'ok';
+  const t = tool(hh, g.tool);
+  if (!t) return 'warn';
+  return Helper.ok(t) ? 'ok' : Helper.warn(t) ? 'warn' : 'unknown';
+}
+const brigadeDot = (hh: any): DotKind => { const t = tool(hh, 'brigade'); return t && Helper.ok(t) ? 'ok' : 'warn'; };
+const onCount = (g: any, allowed?: string[]) => (g.models.length ? `${g.models.filter((a: any) => allowedName(a.name, allowed)).length}/${g.models.length} on` : undefined);
+
+const Status = {
+  label(a: any) {
+    switch (a.status) {
+      case 'ready': return a.detail ? `Ready · ${a.detail}` : 'Ready';
+      case 'busy': return 'Busy';
+      case 'limited': return a.detail ? `Limited · ${a.detail}` : 'Limited';
+      case 'not_installed': return 'Not installed';
+      case 'not_signed_in': return 'Not signed in';
+    }
+    if (a.free) return 'Ready';
+    const s = a.state;
+    if (s === 'free') return 'Free';
+    if (s === 'full') return 'Full';
+    if (s === 'unset_var') return 'Needs setup';
+    return s ? s.replace(/_/g, ' ').replace(/\b\w/g, (c: string) => c.toUpperCase()) : 'Busy';
+  },
+  color(a: any) {
+    const s = a.status || (a.free ? 'ready' : 'limited');
+    return s === 'ready' ? 'var(--success)' : ['busy', 'limited', 'not_signed_in'].includes(s) ? 'var(--warning)' : 'var(--faint)';
+  },
+  cost: (a: any) => (a.cost_per_task > 0 ? '$' + a.cost_per_task.toFixed(2) + '/task' : '–'),
+};
+
+function ModelsSettings() {
+  const [hh, setHh] = useState<any>(null);
+  const [error, setError] = useState('');
+  const [busy, setBusy] = useState(false);
+  const [stored, setStored] = useState(ls.get('modelsProvider'));
+  const [showMain, setShowMain] = useState(false);
+  const load = () => api('/helpers').then((x: any) => { setHh(x); setError(''); }).catch((e: any) => setError(e.message || String(e)));
+  useEffect(() => { load(); }, []);
+  const save = async (enabled: boolean, allowed: string[]) => {
+    setBusy(true);
+    try { setHh(await api('/helpers', { method: 'POST', body: { enabled, allowed } })); } catch (e: any) { setError(e.message || String(e)); }
+    setBusy(false);
+  };
+  if (!hh) return <div class="empty">{error ? <span class="c-danger">{error}</span> : <span class="spin" />}</div>;
+  const gs = groups(hh);
+  const brigadeOK = tool(hh, 'brigade')?.installed;
+  // The remembered provider while listed, else brigade when it needs
+  // attention, else the first with a problem, else Claude.
+  const chosen = stored === 'brigade' || gs.some((g) => g.id === stored) ? stored
+    : brigadeDot(hh) === 'warn' ? 'brigade' : gs.find((g) => groupDot(g, hh) === 'warn')?.id || 'claude';
+  const choose = (id: string) => { setStored(id); ls.set('modelsProvider', id); setShowMain(true); };
+  // The allowed list after one helper is switched; all on is empty.
+  const toggle = (name: string, on: boolean) => {
+    const set = new Set<string>((hh.allowed || []).length ? hh.allowed : (hh.roster || []).map((a: any) => a.name));
+    if (on) set.add(name); else set.delete(name);
+    save(hh.enabled, set.size === (hh.roster || []).length ? [] : [...set].sort());
+  };
+  const g = gs.find((x) => x.id === chosen);
+  const side = (
+    <Fragment>
+      <SideHeading text="Providers" />
+      {gs.map((x) => <SideRow key={x.id} dot={groupDot(x, hh)} title={x.title} hint={onCount(x, hh.allowed)} selected={x.id === chosen} onClick={() => choose(x.id)} />)}
+      <SideHeading text="Engine" />
+      <SideRow dot={brigadeDot(hh)} title="brigade" hint={tool(hh, 'brigade')?.version} selected={chosen === 'brigade'} onClick={() => choose('brigade')} />
+    </Fragment>
+  );
+  const main = chosen === 'brigade' ? <BrigadeDetail t={tool(hh, 'brigade')} check={load} />
+    : g ? <ProviderDetail g={g} hh={hh} enabled={hh.enabled && brigadeOK && !busy} check={load} toggle={toggle} /> : null;
+  return (
+    <div class="models">
+      <div class="master">
+        <div class="grow">
+          <div style="font-weight:500">Let Claude hand tasks to other models</div>
+          <div class="small muted">Claude stays in charge of each work, and can ask the models switched on below for a second opinion, a review or some research. You can still turn this off for one work when you create it.</div>
+        </div>
+        <Switch on={hh.enabled} disabled={busy || !brigadeOK} label="Let Claude hand tasks to other models" onChange={(on) => save(on, hh.allowed || [])} />
+      </div>
+      {error && <div class="small c-danger" style="padding:0 18px">{error}</div>}
+      <Split side={side} main={<div class="set-stack">{main}</div>} showMain={showMain} onBack={() => setShowMain(false)} backLabel="Models" />
+    </div>
+  );
+}
+
+// The setup still to do for one CLI: the commands left, with Copy, its
+// docs and a re-check.
+function SetupBox({ t, check }: any) {
+  if (Helper.ok(t)) return null;
+  const g = GUIDES[t.name];
+  return (
+    <div class="set-card" style="gap:8px">
+      {Helper.todo(t).map(([label, cmd]) => (
+        <div key={cmd} class="row" style="flex-wrap:nowrap">
+          <span class="small muted" style="width:48px;flex:none">{label}</span>
+          <code class="mono grow ell" style="user-select:all">{cmd}</code>
+          <button class="btn" style="height:26px;padding:0 10px" onClick={() => copyText(cmd)}>Copy</button>
+        </div>
+      ))}
+      <div class="row">{g && <a class="small" href={g.docs} target="_blank" rel="noopener">Its docs</a>}<span class="grow" />
+        <button class="btn" style="height:26px;padding:0 10px" onClick={check}>Check again</button></div>
+    </div>
+  );
+}
+
+function ProviderDetail({ g, hh, enabled, check, toggle }: any) {
+  const t = g.tool ? tool(hh, g.tool) : null;
+  const guide = t ? GUIDES[t.name] : null;
+  const status = t ? Helper.state(t) : g.id === 'claude' ? 'Ready' : 'Through brigade';
+  const subtitle = t && guide ? [guide.what, t.version ? `${t.title} ${t.version}` : ''].filter(Boolean).join(' · ')
+    : g.id === 'claude' ? 'Claude Code, which Lasagna already uses. Nothing to install.' : 'Offered by brigade from your own roster.';
+  return (
+    <Fragment>
+      <div>
+        <div class="row" style="flex-wrap:nowrap"><b style="font-size:17px">{g.title}</b><span class="grow" /><Dot kind={groupDot(g, hh)} size={7} /><span class="small muted">{status}</span></div>
+        <div class="small muted">{subtitle}</div>
+      </div>
+      {t && <SetupBox t={t} check={check} />}
+      {!tool(hh, 'brigade')?.installed ? <div class="muted">Install brigade (under Engine) to see this provider's models.</div>
+        : !g.models.length ? <div class="muted">{hh.error || 'brigade offers no models here yet.'}</div>
+          : <Fragment>
+            <div class="roster">
+              {g.models.map((a: any) => (
+                <div key={a.name} class="ros-row">
+                  <Switch on={allowedName(a.name, hh.allowed)} disabled={!enabled} label={'Use ' + a.name} onChange={(on) => toggle(a.name, on)} />
+                  <div class="ros-name"><b>{a.name}</b><div class="small muted ell">{a.model || ''}</div></div>
+                  <div class="ros-for small muted">{a.best_for || a.description || ''}</div>
+                  <div class="small muted nowrap" title={a.detail || ''}><span class="dot" style={`background:${Status.color(a)}`} /> {Status.label(a)}</div>
+                  <div class="mono muted nowrap">{Status.cost(a)}</div>
+                </div>
+              ))}
+            </div>
+            <div class="small muted">Cost is brigade's rough estimate per task.</div>
+          </Fragment>}
+    </Fragment>
+  );
+}
+
+function BrigadeDetail({ t, check }: any) {
+  return (
+    <Fragment>
+      <div>
+        <div class="row" style="flex-wrap:nowrap"><b style="font-size:17px">brigade</b><span class="grow" />
+          {t && <Fragment><Dot kind={Helper.ok(t) ? 'ok' : 'warn'} size={7} /><span class="small muted">{Helper.state(t)}</span></Fragment>}</div>
+        <div class="small muted">{GUIDES.brigade.what}</div>
+      </div>
+      {t && <SetupBox t={t} check={check} />}
+      {t && Helper.ok(t) && <div class="row"><span class="muted grow">Up to date and ready.</span><button class="btn" style="height:26px;padding:0 10px" onClick={check}>Check again</button></div>}
+      <div class="small muted">Cost is brigade's rough estimate per task.</div>
+    </Fragment>
+  );
+}
+
+// ---- Web -----------------------------------------------------------------------
+
+function WebSettings({ onLogout }: any) {
+  const [web, setWeb] = useState<any>(null);
+  const [error, setError] = useState('');
+  const [busy, setBusy] = useState(false);
+  useEffect(() => { api('/web').then(setWeb).catch((e: any) => setError(e.message || String(e))); }, []);
+  const set = async (on: boolean) => {
+    setBusy(true);
+    try { setWeb(await api('/web', { method: 'POST', body: { enabled: on } })); } catch (e: any) { setError(e.message || String(e)); }
+    setBusy(false);
+  };
+  const url = web ? web.url_tailnet || web.url_local || '' : '';
+  return (
+    <div class="set-pad set-stack">
+      {web ? (
+        <div class="set-card">
+          <div class="row" style="flex-wrap:nowrap"><span class="grow">Serve the web UI on the tailnet</span><Switch on={!!web.enabled} disabled={busy} label="Serve the web UI on the tailnet" onChange={set} /></div>
+          {url && <div class="row" style="flex-wrap:nowrap"><span class="muted" style="flex:none">Link</span><code class="mono grow ell">{url}</code>
+            <button class="btn" onClick={() => copyText(url)}>Copy</button></div>}
+          <div class="small muted">The link holds the daemon's token: keep it to your own devices.</div>
+          {web.error && <div class="small c-danger">{web.error}</div>}
+        </div>
+      ) : !error && <span class="spin" />}
+      {error && <div class="small c-danger">{error}</div>}
+      <div class="set-card">
+        <div class="row" style="flex-wrap:nowrap"><span class="grow">This browser is signed in to the daemon.</span><button class="btn" onClick={onLogout}>Sign out</button></div>
+      </div>
+    </div>
+  );
+}
