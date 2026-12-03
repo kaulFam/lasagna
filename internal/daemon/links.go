@@ -171,8 +171,22 @@ func (s *Server) linkPRHandler(w http.ResponseWriter, r *http.Request) {
 	reply(w, http.StatusOK, wk, err)
 }
 
+// unlinkPRHandler takes the PR's address as ?url=, or as {"url": ...} in
+// the body, which the app and the web UI sent before.
 func (s *Server) unlinkPRHandler(w http.ResponseWriter, r *http.Request) {
-	wk, err := s.UnlinkPR(r.PathValue("id"), r.URL.Query().Get("url"))
+	u := r.URL.Query().Get("url")
+	if u == "" && r.Body != nil {
+		var req struct {
+			URL string `json:"url"`
+		}
+		_ = json.NewDecoder(r.Body).Decode(&req)
+		u = req.URL
+	}
+	if u == "" {
+		http.Error(w, "no PR address given", http.StatusBadRequest)
+		return
+	}
+	wk, err := s.UnlinkPR(r.PathValue("id"), u)
 	reply(w, http.StatusOK, wk, err)
 }
 

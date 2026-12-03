@@ -568,6 +568,21 @@ func TestLinksRouteToPRsTicketsAndDocs(t *testing.T) {
 	if w, err = c.UnlinkPR(w.ID, pr.URL); err != nil || len(w.LinkedPRs) != 0 {
 		t.Fatalf("after unlink: %+v, %v", w.LinkedPRs, err)
 	}
+	// Linking it by hand shows it again; the app and the web UI sent the
+	// address to remove in the body, which still works.
+	if w, err = c.LinkPR(w.ID, pr.URL); err != nil || len(w.LinkedPRs) != 1 {
+		t.Fatalf("after linking again: %+v, %v", w.LinkedPRs, err)
+	}
+	req, _ := http.NewRequest("DELETE", c.Base+"/works/"+w.ID+"/linked-prs", strings.NewReader(`{"url":"`+pr.URL+`"}`))
+	req.Header.Set("Authorization", "Bearer "+c.Token)
+	res, err := http.DefaultClient.Do(req)
+	if err != nil {
+		t.Fatal(err)
+	}
+	res.Body.Close()
+	if got, _ := c.Get(w.ID); res.StatusCode != http.StatusOK || len(got.LinkedPRs) != 0 {
+		t.Fatalf("unlink with a body: %d, %+v", res.StatusCode, got.LinkedPRs)
+	}
 }
 
 // Lasagna's tmux server takes the mouse by default.
