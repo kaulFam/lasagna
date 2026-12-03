@@ -495,7 +495,10 @@ struct RuleCard: View {
             } else {
                 Text(RuleText.summary(rule, catalog)).font(.ui(size: 13))
                     .foregroundStyle(rule.on ? Palette.text2 : Palette.muted)
+                    .lineLimit(2)
+                    .truncationMode(.tail)
                     .fixedSize(horizontal: false, vertical: true)
+                    .help(RuleText.summary(rule, catalog))
             }
             LastRunView(run: rule.lastRun)
         }

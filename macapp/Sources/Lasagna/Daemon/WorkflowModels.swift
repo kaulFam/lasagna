@@ -266,13 +266,13 @@ enum RuleText {
         s.count > n ? String(s.prefix(n - 1)) + "…" : s
     }
 
-    static func action(_ a: WorkflowAction, _ cat: WorkflowCatalog) -> String {
+    static func action(_ a: WorkflowAction, _ cat: WorkflowCatalog, room: Int = 40) -> String {
         func v(_ x: String?) -> String? { (x ?? "").trimmingCharacters(in: .whitespaces).isEmpty ? nil : x }
         switch a.kind {
         case WorkflowActionKind.tellAgent:
-            return v(a.text).map { "Tell the agent: “\(short($0))”" } ?? "Tell the agent…"
+            return v(a.text).map { "Tell the agent: “\(short($0, room))”" } ?? "Tell the agent…"
         case WorkflowActionKind.notify:
-            return v(a.text).map { "Notify me: “\(short($0, 28))”" } ?? "Notify me…"
+            return v(a.text).map { "Notify me: “\(short($0, room == 40 ? 28 : room))”" } ?? "Notify me…"
         case WorkflowActionKind.reviewHelper:
             let outcome = cat.reviewOutcomes.first { $0.id == (a.outcome ?? ReviewOutcome.fix) }?.label ?? "fix findings"
             return v(a.helper).map { "Review with \($0) → \(outcome)" } ?? "Review with…"
@@ -331,7 +331,8 @@ enum RuleText {
     /// The rule in words: "When PR opened in any work → Review with codex".
     static func summary(_ w: Workflow, _ cat: WorkflowCatalog) -> String {
         var parts = ["When " + (trigger(w.trigger, cat) ?? "(no trigger)") + " in " + scope(w.scope)]
-        parts += w.actions.map { action($0, cat) }
+        // Messages get more room here than on a pill: the card wraps to two lines.
+        parts += w.actions.map { action($0, cat, room: 160) }
         return parts.joined(separator: " → ")
     }
 
