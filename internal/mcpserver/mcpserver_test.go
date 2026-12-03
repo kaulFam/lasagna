@@ -19,6 +19,15 @@ type fake struct {
 	prs     []api.NewPR
 	spun    []api.CreateWork
 	do      string
+	looks   []api.BoxLook
+}
+
+func (f *fake) BoxLook(_ string, req api.BoxLook) (api.BoxLooked, error) {
+	f.looks = append(f.looks, req)
+	if req.Path == "../secrets" {
+		return api.BoxLooked{Error: "../secrets leads outside this work's worktrees"}, nil
+	}
+	return api.BoxLooked{Text: "     1\t<testsuite/>\n"}, nil
 }
 
 func (f *fake) Create(req api.CreateWork) (api.Work, error) {
@@ -103,7 +112,7 @@ func TestTools(t *testing.T) {
 	for _, tl := range tools.Tools {
 		names = append(names, tl.Name)
 	}
-	if got := strings.Join(names, ","); !strings.Contains(got, "work_get") || !strings.Contains(got, "ticket_create") || !strings.Contains(got, "pr_create") || !strings.Contains(got, "pr_link") || !strings.Contains(got, "work_create") || len(names) != 9 {
+	if got := strings.Join(names, ","); !strings.Contains(got, "work_get") || !strings.Contains(got, "ticket_create") || !strings.Contains(got, "pr_create") || !strings.Contains(got, "pr_link") || !strings.Contains(got, "work_create") || len(names) != 12 {
 		t.Fatalf("tools = %s", got)
 	}
 	// The link tools tell the agent to link what it touches without being asked.
@@ -163,6 +172,28 @@ func TestTools(t *testing.T) {
 		out := fmt.Sprint(got.Children, err)
 		t.Fatalf("work_get lacks the child: %s", out)
 	}
+	// The box tools are read-only and pass the agent's arguments through;
+	// a refusal is a tool error.
+	for _, tl := range tools.Tools {
+		if strings.HasPrefix(tl.Name, "box_") && (tl.Annotations == nil || !tl.Annotations.ReadOnlyHint) {
+			t.Fatalf("%s isn't marked read-only", tl.Name)
+		}
+	}
+	if out := call(t, cs, "box_read", map[string]any{"path": "build/test-results/TEST-a.xml", "offset": 5}); !strings.Contains(out, "<testsuite/>") {
+		t.Fatalf("box_read = %q", out)
+	}
+	call(t, cs, "box_find", map[string]any{"name": "*.xml", "changed_within_minutes": 30})
+	call(t, cs, "box_grep", map[string]any{"pattern": "FAILED", "glob": "*.xml", "max": 20})
+	if len(f.looks) != 3 || f.looks[0] != (api.BoxLook{Op: api.BoxRead, Path: "build/test-results/TEST-a.xml", Offset: 5}) ||
+		f.looks[1] != (api.BoxLook{Op: api.BoxFind, Name: "*.xml", Minutes: 30}) ||
+		f.looks[2] != (api.BoxLook{Op: api.BoxGrep, Pattern: "FAILED", Glob: "*.xml", Max: 20}) {
+		t.Fatalf("looks = %+v", f.looks)
+	}
+	res, err := cs.CallTool(ctx, &mcp.CallToolParams{Name: "box_read", Arguments: map[string]any{"path": "../secrets"}})
+	if err != nil || !res.IsError || !strings.Contains(res.Content[0].(*mcp.TextContent).Text, "outside") {
+		t.Fatalf("escape = %+v %v", res, err)
+	}
+
 	out = call(t, cs, "pr_create", map[string]any{"repo": "tb", "title": "B2B-1 Fix login", "draft": true})
 	if !strings.Contains(out, "https://g/pr/1") || len(f.prs) != 1 || f.prs[0].Repo != "tb" || !f.prs[0].Draft {
 		t.Fatalf("pr_create = %s, prs = %+v", out, f.prs)

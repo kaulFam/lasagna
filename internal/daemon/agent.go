@@ -34,6 +34,9 @@ var allowedTools = []string{
 	"mcp__lasagna__work_create",
 	"mcp__lasagna__ticket_create",
 	"mcp__lasagna__pr_create",
+	"mcp__lasagna__box_read",
+	"mcp__lasagna__box_find",
+	"mcp__lasagna__box_grep",
 	// brigade's helpers: reading its roster and runs, and waiting on a run.
 	// Starting a run is left to Claude's own permission mode.
 	"mcp__brigade__agents",

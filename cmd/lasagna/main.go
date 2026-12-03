@@ -53,6 +53,7 @@ const usage = `lasagna
                                            holds changes found nowhere else
   lasagna history [--json]                 completed works, most recent first
   lasagna box exec --work <id> -- <cmd>    run a heavy command on the work's build box (the guard does this for you)
+  lasagna box cat [--work <id>] <path>     print a file from the work's build box (build output stays there)
   lasagna web [on|off|open]                the web UI: its links, on for other devices or not, open in Chrome
   lasagna theme [list|<name>]              the colour theme every Lasagna UI on this machine uses
   lasagna appearance [system|light|dark]   follow the system, or always light or dark

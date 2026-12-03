@@ -112,6 +112,7 @@ func ClaudeMD(w api.Work) string {
 			b.WriteString("- The box has no Docker. Don't start Docker on this Mac for these builds; tests that need Docker (Testcontainers) are left to CI, or run on this Mac only if the user asks.\n")
 		}
 		b.WriteString("- The box has the repos' tools already (mise, JDK, Node, Postgres or Redis when the repo uses them).\n")
+		b.WriteString("- Build output such as test reports and logs stays on the box (it isn't synced back). Read it there with the box_find, box_read and box_grep tools instead of rerunning the command, and don't copy it back to this Mac.\n")
 	}
 	return b.String()
 }

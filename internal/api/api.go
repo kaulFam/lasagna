@@ -114,6 +114,36 @@ type BoxDone struct {
 	Run string `json:"run"`
 }
 
+// Read-only looks at a work's build box, the ops of POST /works/{id}/box/look.
+const (
+	BoxRead = "read"
+	BoxFind = "find"
+	BoxGrep = "grep"
+)
+
+// BoxLook is the body of POST /works/{id}/box/look: read a file, list
+// files or search them on the work's build box, where build output stays.
+// Path (a file for read, a folder for find and grep) is relative to one of
+// the work's worktrees or an absolute path inside one; empty means all of
+// them.
+type BoxLook struct {
+	Op      string `json:"op"`
+	Path    string `json:"path,omitempty"`
+	Offset  int    `json:"offset,omitempty"`
+	Limit   int    `json:"limit,omitempty"`
+	Name    string `json:"name,omitempty"`
+	Minutes int    `json:"changed_within_minutes,omitempty"`
+	Pattern string `json:"pattern,omitempty"`
+	Glob    string `json:"glob,omitempty"`
+	Max     int    `json:"max,omitempty"`
+}
+
+// BoxLooked is what a look found (Text), or why it couldn't look (Error).
+type BoxLooked struct {
+	Text  string `json:"text,omitempty"`
+	Error string `json:"error,omitempty"`
+}
+
 // BoxPort is a port a box listens on, forwarded to Local on this Mac.
 type BoxPort struct {
 	Remote int `json:"remote"`

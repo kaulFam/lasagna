@@ -456,6 +456,18 @@ func (s *Server) DoneBox(workID, run string) error {
 	if w.BuildBox == nil {
 		return nil
 	}
+	s.releaseBox(w, run)
+	ctx, cancel := boxsync.Context()
+	defer cancel()
+	return s.mutagen().Flush(ctx, workLabel(workID))
+}
+
+// releaseBox ends a run without waiting for the sync: for a look that
+// wrote nothing, so there is nothing to bring back.
+func (s *Server) releaseBox(w api.Work, run string) {
+	if w.BuildBox == nil {
+		return
+	}
 	b := s.box(w.BuildBox.ID)
 	b.mu.Lock()
 	if _, ok := b.runs[run]; ok {
@@ -467,10 +479,7 @@ func (s *Server) DoneBox(workID, run string) error {
 		}
 	}
 	b.mu.Unlock()
-	s.announceBox(workID)
-	ctx, cancel := boxsync.Context()
-	defer cancel()
-	return s.mutagen().Flush(ctx, workLabel(workID))
+	s.announceBox(w.ID)
 }
 
 // boxBusy reports how many commands run on a box.
