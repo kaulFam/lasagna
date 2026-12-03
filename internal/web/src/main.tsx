@@ -1829,6 +1829,39 @@ function Complete({ w, onClose }: any) {
   );
 }
 
+// Moving a work to another Lasagna machine: its branches are pushed, it's
+// made again there on the same branches with a fresh agent, and this copy
+// is completed with its folder kept. Uncommitted changes stop it.
+function MoveSheet({ w, to, label, onClose, onMoved }: any) {
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState('');
+  const go = async () => {
+    setBusy(true); setError('');
+    try {
+      const moved = await api(wpath(w.id) + '/move', { method: 'POST', body: { machine: to } });
+      showToast('Moved to ' + label);
+      if (moved?.id) onMoved(moved.id); else onClose();
+    } catch (e: any) { setError(e.message || String(e)); }
+    setBusy(false);
+  };
+  return (
+    <Sheet title={'Move to ' + label + '?'} onClose={onClose}>
+      <h2>Move to {label}?</h2>
+      <div style="color:var(--text2)">{w.summary}</div>
+      <div class="surface" style="padding:12px;display:flex;flex-direction:column;gap:8px;font-size:13px;background:var(--canvas)">
+        {(w.repos || []).map((r: any) => <div class="line" key={r.name}><Badge name={r.name} /><span>{r.name}</span>{r.branch && <span class="mono muted t">{r.branch}</span>}</div>)}
+        <span class="small muted">Its branches are pushed, then it's made again on {label} on the same branches, with its tickets, links, pin and build box, and a fresh agent told that it carries on. This copy is completed; its folder and worktrees stay on this machine.</span>
+      </div>
+      <span class="small muted">Uncommitted changes stop the move: commit them first.</span>
+      {error && <div class="small c-danger" style="overflow-wrap:anywhere">{error}</div>}
+      <div class="acts">
+        <button class="btn" onClick={onClose}>Cancel</button>
+        <button class="btn primary" disabled={busy} onClick={go}>{busy ? 'Moving…' : 'Move'}</button>
+      </div>
+    </Sheet>
+  );
+}
+
 function History({ onClose }: any) {
   const [list, setList] = useState<Work[] | null>(null);
   useEffect(() => { api('/works?status=completed').then((l: any) => setList((l || []).sort((a: Work, b: Work) => (b.completed || 0) - (a.completed || 0)))).catch(fail); }, []);
@@ -2019,6 +2052,12 @@ function Main({ onLogout }: { onLogout: () => void }) {
   const pick = (id: string) => { setSel(id); setDrawer(false); setScreen('work'); setTerm(false); if (!isWide()) setDetails(false); };
   const resume = () => w && api(wpath(w.id) + '/resume', { method: 'POST' }).catch(fail);
   const pin = (x: Work) => api(wpath(x.id), { method: 'PATCH', body: { pinned: !x.pinned } }).catch(fail);
+  // The other Lasagna machines a work can move to: online, not its own.
+  const moveTargets = (x: Work) => {
+    const own = x.node || machines.find((m) => m.this)?.name;
+    return machines.filter((m) => m.kind === 'lasagna' && m.online && m.name !== own);
+  };
+  const movable = (x: Work) => !x.offline && ['idle', 'ended', 'queued'].includes(x.status);
   const workMenu = (x: Work, mx: number, my: number) => setMenu({
     x: mx, y: my, items: [
       { label: x.pinned ? 'Unpin' : 'Pin to top', run: () => pin(x), disabled: !!x.offline },
@@ -2028,6 +2067,9 @@ function Main({ onLogout }: { onLogout: () => void }) {
       { label: 'Show terminal', run: () => { pick(x.id); setTerm(true); }, disabled: !!x.offline },
       { label: 'Show diff', run: () => setSheet({ kind: 'diff', w: x }), disabled: !!x.offline },
       ...(x.status === 'ended' ? [{ label: 'Resume agent', run: () => api(wpath(x.id) + '/resume', { method: 'POST' }).catch(fail), disabled: !!x.offline }] : []),
+      ...(x.status !== 'completed' && moveTargets(x).length ? ['-', ...moveTargets(x).map((m) => ({
+        label: `Move to ${m.this ? host : m.name}…`, run: () => setSheet({ kind: 'move', w: x, to: m.name, label: m.this ? host : m.name }), disabled: !movable(x),
+      }))] : []),
       '-',
       { label: 'Complete…', danger: true, run: () => setSheet({ kind: 'complete', w: x }), disabled: !!x.offline },
     ],
@@ -2126,6 +2168,7 @@ function Main({ onLogout }: { onLogout: () => void }) {
       {sheet?.kind === 'link' && <AddLink w={sheet.w} onClose={() => setSheet(null)} />}
       {sheet?.kind === 'edit' && <EditSummary w={sheet.w} onClose={() => setSheet(null)} />}
       {sheet?.kind === 'complete' && <Complete w={sheet.w} onClose={() => setSheet(null)} />}
+      {sheet?.kind === 'move' && <MoveSheet w={sheet.w} to={sheet.to} label={sheet.label} onClose={() => setSheet(null)} onMoved={(id: string) => { setSheet(null); pick(id); }} />}
       {sheet?.kind === 'history' && <History onClose={() => setSheet(null)} />}
       {sheet?.kind === 'diff' && <DiffSheet w={sheet.w} onClose={() => setSheet(null)} />}
       {sheet?.kind === 'ship' && <ShipSheet w={sheet.w} onClose={() => setSheet(null)} onShipping={(on: boolean) => setShipping((s) => ({ ...s, [sheet.w.id]: on }))} />}
