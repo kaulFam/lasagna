@@ -18,6 +18,7 @@ import (
 
 	"github.com/vaibhavkaul/lasagna/internal/api"
 	"github.com/vaibhavkaul/lasagna/internal/client"
+	"github.com/vaibhavkaul/lasagna/internal/dialog"
 	"github.com/vaibhavkaul/lasagna/internal/rail"
 )
 
@@ -31,6 +32,7 @@ var (
 	waitStyle   = lipgloss.NewStyle().Foreground(lipgloss.Color("214"))
 	errStyle    = lipgloss.NewStyle().Foreground(lipgloss.Color("9"))
 	askStyle    = lipgloss.NewStyle().Bold(true).Foreground(lipgloss.Color("0")).Background(lipgloss.Color("214"))
+	boxStyle    = lipgloss.NewStyle().Foreground(lipgloss.Color("37"))
 )
 
 type eventMsg api.Event
@@ -76,13 +78,108 @@ type Model struct {
 	infoFor string
 	// readInfo reads them; nil means the daemon's API. Tests replace it.
 	readInfo func(id string) agentInfo
+	// box is what the work's build box is doing for it, from "box"
+	// events, and boxNote what its next command waits for (the sync's
+	// progress), read on each of them.
+	box     api.BoxActivity
+	boxNote string
+	// readNote reads boxNote; nil means the daemon's API. Tests replace it.
+	readNote func(id string) string
+	// popupFn opens a lasagna dialog over the panes; nil means
+	// rail.Popup. Tests replace it.
+	popupFn func(height int, args ...string)
 }
 
 // agentInfo is what the pane shows beside the work's own data: the agent's
-// model and permission mode, and what it changed in each repo.
+// model and permission mode, and what it changed in each repo. For a work
+// that builds on a box: the box's state, the ports forwarded from it, and
+// where its recent heavy commands ran.
 type agentInfo struct {
-	state api.AgentState
-	diff  map[string]api.RepoDiff
+	state    api.AgentState
+	diff     map[string]api.RepoDiff
+	boxState string
+	ports    []api.BoxPort
+	cmds     []boxCmd
+}
+
+// boxCmd is a heavy command the work's agent ran: on its box (box set),
+// or on this Mac with why (local set).
+type boxCmd struct {
+	command string
+	box     string
+	local   string
+	running bool
+}
+
+type noteMsg struct {
+	id, note string
+}
+
+// recentCmds is how many of a work's latest heavy commands the pane shows.
+const recentCmds = 3
+
+// boxCmds finds the latest heavy commands in a work's chat: the ones the
+// daemon routed to its box, or ran on this Mac instead and said why.
+func boxCmds(items []api.ChatItem) []boxCmd {
+	var out []boxCmd
+	var add func(c api.ChatCall)
+	add = func(c api.ChatCall) {
+		if c.Box != "" || c.Local != "" {
+			out = append(out, boxCmd{command: unwrapBoxExec(c.Summary), box: c.Box, local: c.Local, running: c.Running})
+		}
+		if c.Agent != nil {
+			for _, sub := range c.Agent.Calls {
+				add(sub)
+			}
+		}
+	}
+	for _, it := range items {
+		for _, c := range it.Calls {
+			add(c)
+		}
+	}
+	if len(out) > recentCmds {
+		out = out[len(out)-recentCmds:]
+	}
+	return out
+}
+
+// unwrapBoxExec is the command inside "lasagna box exec --work <id> --
+// '<command>'", the way the guard rewrites a heavy command; anything else
+// is as it is.
+func unwrapBoxExec(cmd string) string {
+	const prefix = "lasagna box exec "
+	i := strings.Index(cmd, " -- ")
+	if !strings.HasPrefix(cmd, prefix) || i < 0 {
+		return cmd
+	}
+	rest := strings.TrimSpace(cmd[i+4:])
+	if len(rest) >= 2 && rest[0] == '\'' && rest[len(rest)-1] == '\'' {
+		parts := strings.Split(rest[1:len(rest)-1], `'\''`)
+		for _, p := range parts {
+			if strings.Contains(p, "'") {
+				return rest
+			}
+		}
+		return strings.Join(parts, "'")
+	}
+	return rest
+}
+
+// fetchNote reads what the work's next box command waits for.
+func (m Model) fetchNote(id string) tea.Cmd {
+	read := m.readNote
+	return func() tea.Msg {
+		if read != nil {
+			return noteMsg{id, read(id)}
+		}
+		c, err := client.Local()
+		if err != nil {
+			return nil
+		}
+		note, _ := c.BoxProgress(id)
+		return noteMsg{id, note}
+	}
 }
 
 type infoMsg struct {
@@ -110,6 +207,21 @@ func (m Model) fetchInfo(id string) tea.Cmd {
 			in.diff = map[string]api.RepoDiff{}
 			for _, r := range d.Repos {
 				in.diff[r.Repo] = r
+			}
+		}
+		if w, err := c.Get(id); err == nil && w.BuildBox != nil && w.BuildBox.ID != "" {
+			if ms, err := c.Machines(); err == nil {
+				for _, mc := range ms {
+					if mc.Cloud != nil && mc.Cloud.ID == w.BuildBox.ID {
+						in.boxState = dialog.BoxState(*mc.Cloud)
+						if mc.Cloud.Sync != nil {
+							in.ports = mc.Cloud.Sync.Ports
+						}
+					}
+				}
+			}
+			if page, err := c.Chat(id, "", 60); err == nil {
+				in.cmds = boxCmds(page.Items)
 			}
 		}
 		return infoMsg{id, in}
@@ -178,9 +290,18 @@ func (m Model) related(w api.Work) (parent *api.Work, children []api.Work) {
 	return parent, children
 }
 
-// allLinks is links, then the related works, in the order they're drawn.
+// allLinks is links with the ports forwarded from the work's box after its
+// tickets, then the related works, in the order they're drawn.
 func (m Model) allLinks(w api.Work) []link {
 	out := links(w)
+	if ports := m.ports(w); len(ports) > 0 {
+		at := len(w.Approvals) + len(w.Tickets)
+		var pl []link
+		for _, p := range ports {
+			pl = append(pl, link{label: fmt.Sprintf("localhost:%d", p.Local), url: fmt.Sprintf("http://localhost:%d", p.Local)})
+		}
+		out = append(out[:at], append(pl, out[at:]...)...)
+	}
 	parent, children := m.related(w)
 	if parent != nil {
 		out = append(out, link{label: parent.Summary, work: parent.ID, queued: parent.Status == api.StatusQueued})
@@ -277,6 +398,14 @@ func prRows(w api.Work) []prRow {
 	return rows
 }
 
+// ports are the ports forwarded from the work's box, as last read.
+func (m Model) ports(w api.Work) []api.BoxPort {
+	if m.infoFor != w.ID || rail.BoxName(w) == "" {
+		return nil
+	}
+	return m.info.ports
+}
+
 func (m Model) work() (api.Work, bool) {
 	for _, w := range m.works {
 		if w.ID == m.id {
@@ -324,18 +453,37 @@ func (m Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		// otherwise stay below the new frame.
 		return m, tea.ClearScreen
 	case eventMsg:
+		if ev := api.Event(msg); ev.Type == "box" {
+			if ev.ID != m.id || ev.BoxActivity == nil {
+				return m, nil
+			}
+			was := m.box
+			m.box = *ev.BoxActivity
+			cmds := []tea.Cmd{m.fetchNote(m.id)}
+			if (was.Running > 0 || was.Waking) && m.box.Running == 0 && !m.box.Waking {
+				// A command finished: read where it ran.
+				cmds = append(cmds, m.fetchInfo(m.id))
+			}
+			return m, tea.Batch(cmds...)
+		}
+		before, _ := m.work()
 		m.works = rail.Apply(m.works, api.Event(msg))
 		m.err = ""
 		// The model, mode and changes are read again when the work's status
-		// changes, and when the pane first hears of it.
+		// changes, when it moves to another build box, and when the pane
+		// first hears of it.
 		ev := api.Event(msg)
 		if w, ok := m.work(); ok && !w.Offline && (ev.Type == "snapshot" || ev.ID == w.ID || (ev.Work != nil && ev.Work.ID == w.ID)) &&
-			(ev.Type != "updated" || m.infoFor != w.ID) {
+			(ev.Type != "updated" || m.infoFor != w.ID || rail.BoxName(before) != rail.BoxName(w)) {
 			return m, m.fetchInfo(w.ID)
 		}
 	case infoMsg:
 		if w, ok := m.work(); ok && w.ID == msg.id {
 			m.info, m.infoFor = msg.info, msg.id
+		}
+	case noteMsg:
+		if msg.id == m.id {
+			m.boxNote = msg.note
 		}
 	case errMsg:
 		m.err = string(msg)
@@ -439,13 +587,19 @@ func (m Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 				}
 			}
 		case "e":
-			rail.Popup(m.exe, 14, "dialog", "edit", w.ID)
+			m.pop(14, "dialog", "edit", w.ID)
 		case "a":
-			rail.Popup(m.exe, 13, "dialog", "attach", w.ID)
+			m.pop(13, "dialog", "attach", w.ID)
 		case "l":
-			rail.Popup(m.exe, 14, "dialog", "link", w.ID)
+			m.pop(14, "dialog", "link", w.ID)
 		case "x":
-			rail.Popup(m.exe, 20, "dialog", "complete", w.ID)
+			m.pop(20, "dialog", "complete", w.ID)
+		case "b":
+			if w.Node != "" {
+				m.err = "build boxes for " + w.Node + "'s works are set on " + w.Node
+			} else {
+				m.pop(16, "dialog", "box", w.ID)
+			}
 		case "d":
 			if m.cursor < len(ls) && ls[m.cursor].doc != 0 {
 				m.confirm = ls[m.cursor].doc
@@ -456,6 +610,14 @@ func (m Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		}
 	}
 	return m, nil
+}
+
+func (m Model) pop(height int, args ...string) {
+	if m.popupFn != nil {
+		m.popupFn(height, args...)
+		return
+	}
+	rail.Popup(m.exe, height, args...)
 }
 
 // readOnly handles a key on another machine's work while that machine is
@@ -619,6 +781,10 @@ func (m Model) render() rendered {
 	b.WriteString(wrap(w.Summary, width) + "\n")
 	// The same colour and words as the work's card in the rail.
 	b.WriteString(rail.StatusLine(w, width) + "\n")
+	if w.Status == api.StatusNeedsInput && len(w.Approvals) == 0 && !w.Offline {
+		// Claude's own dialog: it's answered where Claude runs.
+		b.WriteString(waitStyle.Render(rail.Truncate("↳ answer it in Claude's pane", width)) + "\n")
+	}
 	if m.infoFor == w.ID && (m.info.state.Model != "" || m.info.state.Mode != "") {
 		var parts []string
 		if m.info.state.Model != "" {
@@ -628,9 +794,6 @@ func (m Model) render() rendered {
 			parts = append(parts, name)
 		}
 		b.WriteString(dimStyle.Render(rail.Truncate(strings.Join(parts, " · "), width)) + "\n")
-	}
-	if line := BuildsLine(w); line != "" {
-		b.WriteString(dimStyle.Render(rail.Truncate(line, width)) + "\n")
 	}
 	if w.Handoff != "" {
 		lines := strings.Split(wrap("handoff: "+w.Handoff, width), "\n")
@@ -717,6 +880,29 @@ func (m Model) render() rendered {
 		}
 	}
 
+	if name := rail.BoxName(w); name != "" {
+		b.WriteString("\n" + sectStyle.Render("Builds") + "\n")
+		head := "▣ " + name
+		if m.infoFor == w.ID && m.info.boxState != "" {
+			head += " · " + m.info.boxState
+		}
+		b.WriteString("  " + boxStyle.Render(rail.Truncate(head, width-2)) + "\n")
+		if line := activityLine(m.box); line != "" {
+			b.WriteString("  " + rail.BoxStyle(m.box).Render(rail.Truncate(line, width-2)) + "\n")
+		}
+		if m.boxNote != "" {
+			b.WriteString(dimStyle.Render(indentWrap(m.boxNote, width, "  ")) + "\n")
+		}
+		for _, p := range m.ports(w) {
+			b.WriteString(item("  ⇄ ", fmt.Sprintf("localhost:%d", p.Local)))
+		}
+		if m.infoFor == w.ID {
+			for _, c := range m.info.cmds {
+				b.WriteString(cmdLine(c, width) + "\n")
+			}
+		}
+	}
+
 	rows := prRows(w)
 	b.WriteString("\n" + sectStyle.Render("PRs") + dimStyle.Render(prCounts(rows)) + "\n")
 	for i, r := range rows {
@@ -767,7 +953,7 @@ func (m Model) render() rendered {
 	if m.err != "" {
 		b.WriteString("\n" + errStyle.Render(m.err) + "\n")
 	}
-	keys := "j/k move · o open · e edit · a image · l link · d remove · x complete"
+	keys := "j/k move · o open · e edit · a image · l link · b builds on · d remove · x complete"
 	if w.Offline {
 		keys = "j/k move · o open"
 	}
@@ -1001,15 +1187,38 @@ func ago(d time.Duration) string {
 	return fmt.Sprintf("%dd ago", int(d.Hours()/24))
 }
 
-// BuildsLine says where a work's heavy commands run when that isn't this
-// Mac: "Builds: crispy-rigatoni".
-func BuildsLine(w api.Work) string {
-	if w.BuildBox == nil || w.BuildBox.ID == "" {
-		return ""
+// activityLine is what the work's box is doing for it now, or "" when
+// nothing: "waking the box…", "running 2 commands".
+func activityLine(a api.BoxActivity) string {
+	switch {
+	case a.Waking:
+		return "◌ waking " + a.Box + "…"
+	case a.Running == 1:
+		return "● running a command on " + a.Box
+	case a.Running > 1:
+		return fmt.Sprintf("● running %d commands on %s", a.Running, a.Box)
 	}
-	name := w.BuildBox.Name
-	if name == "" {
-		name = w.BuildBox.ID
+	return ""
+}
+
+// cmdLine is one of the work's recent heavy commands: "▣ ./gradlew test"
+// when it ran on the box, "⌂ npm test · this Mac: …" when it ran here.
+func cmdLine(c boxCmd, width int) string {
+	if c.box != "" {
+		lead := "  ▣ "
+		if c.running {
+			lead = "  ● "
+		}
+		return boxStyle.Render(lead) + dimStyle.Render(rail.Truncate(c.command, width-4))
 	}
-	return "Builds: " + name
+	return dimStyle.Render("  ⌂ " + rail.Truncate(c.command+" · this Mac: "+c.local, width-4))
+}
+
+// indentWrap wraps s to width under an indent.
+func indentWrap(s string, width int, indent string) string {
+	lines := strings.Split(wrap(s, width-len(indent)), "\n")
+	for i := range lines {
+		lines[i] = indent + strings.TrimRight(lines[i], " ")
+	}
+	return strings.Join(lines, "\n")
 }
