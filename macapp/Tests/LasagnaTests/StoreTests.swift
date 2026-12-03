@@ -80,7 +80,11 @@ final class StoreTests: XCTestCase {
             work("d", Status.ended), work("e", Status.idle, approvals: [ask]), work("f", Status.starting),
             work("g", Status.needsInput, offline: true),
         ]
-        XCTAssertEqual(StoreState.sidebarOrder(works).map(\.id), ["c", "e", "b", "f", "a", "d", "g"])
+        // Status doesn't reorder: only pinning does.
+        XCTAssertEqual(StoreState.sidebarOrder(works).map(\.id), ["a", "b", "c", "d", "e", "f", "g"])
+        var pinned = works
+        pinned[3].pinned = true
+        XCTAssertEqual(StoreState.sidebarOrder(pinned).map(\.id), ["d", "a", "b", "c", "e", "f", "g"])
     }
 
     func testFilter() {
