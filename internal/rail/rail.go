@@ -248,7 +248,7 @@ func (m model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 				m = m.show(w)
 			}
 		case "n":
-			Popup(m.exe, 23, "dialog", "new")
+			Popup(m.exe, 26, "dialog", "new")
 		case "a", "e", "l", "x":
 			w, ok := m.selected()
 			switch {
