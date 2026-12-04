@@ -83,6 +83,10 @@ func Schema(h Have) map[string]any {
 	if len(h.Helpers) > 0 {
 		helperProp = enum(append(append([]string{}, h.Helpers...), ""))
 	}
+	teammateProp := str
+	if len(h.Teammates) > 0 {
+		teammateProp = enum(append(append([]string{}, h.Teammates...), ""))
+	}
 	return map[string]any{
 		"type":                 "object",
 		"additionalProperties": false,
@@ -102,7 +106,7 @@ func Schema(h Have) map[string]any {
 				"items": map[string]any{
 					"type": "object", "additionalProperties": false, "required": []string{"kind"},
 					"properties": map[string]any{"kind": enum(ids(Actions)), "text": str, "helper": helperProp,
-						"reviewer": str, "status": str, "box": str,
+						"reviewer": str, "status": str, "box": str, "teammate": teammateProp,
 						"outcome": enum([]string{api.OutcomeFix, api.OutcomeReport, api.OutcomeComment})},
 				},
 			},
@@ -152,6 +156,7 @@ Machines: ` + orNone(h.Machines) + `
 
 Actions (in order; text may use {pr} {pr_url} {repo} {branch} {ticket} {ticket_status} {work} {ci_failures}):
 ` + lines(Actions) + `Helpers for review_helper: ` + orNone(h.Helpers) + `
+Teammates for prereview (GitHub logins): ` + orNone(h.Teammates) + `
 Build boxes for build_box: ` + orNone(append([]string{api.ThisMac}, h.Boxes...)) + `
 
 Rules:
@@ -159,6 +164,7 @@ Rules:
 - A part Lasagna can't do (another app like Slack or email, a time of day, a person's mention, anything not listed) is mapped false, with a short reason ("Lasagna doesn't watch Slack.") and in closest one to three labels from the lists above that come nearest (for a trigger, the nearest triggers; for an action, the nearest actions). Always give closest for an unmapped part.
 - Leave out actions you couldn't map; use trigger kind "none" if the trigger couldn't be mapped.
 - review_helper's outcome: "fix" when the agent should apply the findings ("review and fix", or nothing said), "report" when it should only tell you what was found ("just review it", "tell me what it finds"), "comment" when the findings go on the PR as a comment ("leave a comment", "post the review on the PR").
+- prereview gets a teammate's take on the work (its plan, changes or PR) as one of the teammates above ("have Dana pre-review it", "get Priya's take"). Its outcome: "report" when the findings only show in the chat (the default), "fix" when the agent should fix them right away.
 - "ask me first", "check with me" set ask_first. once_per_pr is true unless the sentence says every time.
 - name is a short title of two to four words.
 - Answer with the JSON object only.`

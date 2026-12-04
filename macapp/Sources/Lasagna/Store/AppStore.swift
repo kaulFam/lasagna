@@ -232,6 +232,25 @@ final class AppStore {
     /// Ask-first firings being run or skipped now.
     var decidingRuns: Set<String> = []
 
+    /// Teammates, and the Teammates page (with a profile open, by login).
+    var teammates: [Teammate] = []
+    var showTeammates = false
+    var openTeammate: String?
+    /// Avatars as loaded, by login.
+    var avatars: [String: NSImage] = [:]
+    @ObservationIgnored var avatarLoads: Set<String> = []
+    /// Each work's likely reviewers, as last loaded.
+    var reviewers: [String: WorkReviewers] = [:]
+    /// Takes whose card buttons are busy.
+    var busyTakes: Set<String> = []
+    /// The sidebar is folded away; its width is kept for when it opens.
+    var sidebarCollapsed = UserDefaults.standard.bool(forKey: AppStore.sidebarKey) {
+        didSet { if remembersSidebar { UserDefaults.standard.set(sidebarCollapsed, forKey: AppStore.sidebarKey) } }
+    }
+    static let sidebarKey = "sidebarCollapsed"
+    /// Off for previews, which don't keep what they change.
+    @ObservationIgnored var remembersSidebar = true
+
     /// Updates: what the daemon says, and the update window.
     let updates: UpdateController
 
@@ -387,6 +406,8 @@ final class AppStore {
         }
         if ev.type == "update" || ev.type == "snapshot" { Task { await updates.refresh() } }
         if ev.type == "workflows", let l = ev.workflows { applyWorkflows(l) }
+        if ev.type == "teammates", let l = ev.teammates { applyTeammates(l) }
+        if ev.type == "snapshot" { Task { await loadTeammates() } }
         if ev.type == "notify", let n = ev.notice {
             notifier?.post(n, workTitle: n.work.flatMap { work($0)?.summary }, front: front, settings: settings)
         }
@@ -506,7 +527,10 @@ final class AppStore {
     // MARK: selection and chat
 
     func select(_ id: String?) {
-        if id != nil { showWorkflows = false }
+        if id != nil {
+            showWorkflows = false
+            showTeammates = false
+        }
         guard id != selectedID else { return }
         selectedID = id
         editingSummary = false
@@ -563,7 +587,7 @@ final class AppStore {
 
     // MARK: actions
 
-    private func run(_ what: @escaping () async throws -> Void) {
+    func run(_ what: @escaping () async throws -> Void) {
         Task {
             do { try await what() } catch { self.error = error.localizedDescription }
         }
@@ -781,6 +805,7 @@ final class AppStore {
     }
 
     func openWorkflows(rule: String? = nil) {
+        showTeammates = false
         showWorkflows = true
         revealRule = rule
         Task { await loadWorkflows() }

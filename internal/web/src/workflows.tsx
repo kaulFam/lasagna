@@ -64,6 +64,12 @@ function ActionPill({ a, cat, onChange, onRemove }: any) {
             .map((o: any) => <option key={o.id} value={o.id}>{o.label}</option>)}
         </select>
       )}
+      {item?.value === 'teammate' && pick('teammate', cat.teammates || [], cat.teammates?.length ? 'teammate' : 'no teammates yet')}
+      {a.kind === 'prereview' && (
+        <select class="wf-in" value={a.outcome || 'report'} onChange={(e: any) => set('outcome', e.target.value)} aria-label="Then">
+          <option value="report">report</option><option value="fix">fix findings</option>
+        </select>
+      )}
       {item?.value === 'reviewer' && field('reviewer', 'user or org/team')}
       {item?.value === 'status' && field('status', 'status')}
       {item?.value === 'box' && pick('box', cat.boxes || [], 'box')}
@@ -132,6 +138,7 @@ export function summary(r: Rule, cat: Catalog) {
       const o = (cat.outcomes || []).find((x: any) => x.id === (a.outcome || 'fix'));
       return 'Review with ' + (a.helper || 'a helper') + ' → ' + (o?.label || ({ fix: 'fix findings', report: 'report', comment: 'comment on PR' } as any)[a.outcome || 'fix']);
     }
+    if (a.kind === 'prereview') return 'Get ' + (a.teammate || 'a teammate') + "'s take → " + (a.outcome === 'fix' ? 'fix findings' : 'report');
     if (a.text) l += ': “' + a.text + '”';
     else if (a.helper) l += ': ' + a.helper;
     else if (a.reviewer) l += ': ' + a.reviewer;

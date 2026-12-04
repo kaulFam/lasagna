@@ -59,6 +59,7 @@ var Scopes = []api.CatalogItem{
 var Actions = []api.CatalogItem{
 	{ID: api.ActionTellAgent, Label: "Tell the agent", Group: GroupAgents, Value: "text"},
 	{ID: api.ActionReviewHelper, Label: "Review with another agent", Group: GroupAgents, Value: "helper"},
+	{ID: api.ActionPreReview, Label: "Get a teammate's take", Group: GroupAgents, Value: "teammate"},
 	{ID: api.ActionRequestReviewer, Label: "Request a reviewer", Group: GroupGitHub, Value: "reviewer"},
 	{ID: api.ActionMoveTicket, Label: "Move the ticket", Group: GroupGitHub, Value: "status"},
 	{ID: api.ActionNotify, Label: "Notify me", Group: GroupLasagna, Value: "text"},
@@ -99,6 +100,8 @@ type Have struct {
 	Repos    []string
 	Machines []string
 	Boxes    []string
+	// Teammates are the logins with a built profile.
+	Teammates []string
 }
 
 // Catalog is the full list for the UIs' menus.
@@ -110,7 +113,7 @@ func Catalog(h Have) api.WorkflowCatalog {
 		return l
 	}
 	return api.WorkflowCatalog{Triggers: Triggers, Scopes: Scopes, Actions: Actions,
-		Helpers: nz(h.Helpers), Repos: nz(h.Repos), Machines: nz(h.Machines), Boxes: append([]string{api.ThisMac}, h.Boxes...), Outcomes: Outcomes}
+		Helpers: nz(h.Helpers), Repos: nz(h.Repos), Machines: nz(h.Machines), Boxes: append([]string{api.ThisMac}, h.Boxes...), Outcomes: Outcomes, Teammates: nz(h.Teammates)}
 }
 
 func has(list []string, v string) bool {
@@ -175,6 +178,15 @@ func Validate(w api.Workflow, h Have) []string {
 			default:
 				out = append(out, fmt.Sprintf("%s: %q isn't an outcome (fix, report or comment)", n, a.Outcome))
 			}
+		case api.ActionPreReview:
+			if !has(h.Teammates, a.Teammate) {
+				out = append(out, fmt.Sprintf("%s: there is no teammate %q (teammates: %s)", n, a.Teammate, orNone(h.Teammates)))
+			}
+			switch a.Outcome {
+			case "", api.OutcomeFix, api.OutcomeReport:
+			default:
+				out = append(out, fmt.Sprintf("%s: %q isn't an outcome (fix or report)", n, a.Outcome))
+			}
 		case api.ActionRequestReviewer:
 			if strings.TrimSpace(a.Reviewer) == "" || strings.ContainsAny(a.Reviewer, " \t,") {
 				out = append(out, n+": name one GitHub user or team (org/team)")
@@ -221,12 +233,20 @@ func Clean(w api.Workflow) api.Workflow {
 		a.Text, a.Helper, a.Reviewer = strings.TrimSpace(a.Text), strings.TrimSpace(a.Helper), strings.TrimSpace(a.Reviewer)
 		a.Status, a.Box = strings.TrimSpace(a.Status), strings.TrimSpace(a.Box)
 		a.Reviewer = strings.TrimPrefix(a.Reviewer, "@")
+		a.Teammate = strings.TrimPrefix(strings.TrimSpace(a.Teammate), "@")
 		a.Outcome = strings.ToLower(strings.TrimSpace(a.Outcome))
 		if a.Kind == api.ActionReviewHelper && a.Outcome == "" {
 			a.Outcome = api.OutcomeFix
 		}
-		if a.Kind != api.ActionReviewHelper {
+		// A teammate's take reports by default: its card lets you pick.
+		if a.Kind == api.ActionPreReview && a.Outcome == "" {
+			a.Outcome = api.OutcomeReport
+		}
+		if a.Kind != api.ActionReviewHelper && a.Kind != api.ActionPreReview {
 			a.Outcome = ""
+		}
+		if a.Kind != api.ActionPreReview {
+			a.Teammate = ""
 		}
 		w.Actions[i] = a
 	}

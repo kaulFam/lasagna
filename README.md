@@ -27,6 +27,7 @@ You've got five things on the go: a bug, two PRs waiting on review, a ticket nob
 | **Agents as a chat** | The Mac app shows each agent as a live chat, with approval cards, a `/` command menu, model and mode pickers and diffs. [More](#the-mac-app) |
 | **More machines, more agents** | Add your other Macs and send work to whichever has room. Settings > Machines shows each one's CPU, memory and room for more agents. [More](#more-machines) |
 | **Links itself** | Tickets, PRs, docs and screenshots attach to the right work as the agent goes. [More](#works) |
+| **Teammates** | Profiles of how the people you work with review, built from GitHub. Agents plan with them in mind, and you can get their take on a plan, diff or PR first. [More](#teammates) |
 | **Workflows** | "When checks fail, tell the agent to fix them." Your own rules for what happens when a PR or ticket changes. [More](#workflows) |
 | **You approve what leaves** | Tickets, PRs and pushes wait for your yes, whatever mode Claude runs in. [More](#works) |
 | **Anywhere** | A terminal UI on tmux, a Mac app, and a web UI for your phone and other devices, all showing the same works. [More](#web-and-phone) |
@@ -49,6 +50,7 @@ Then open **Lasagna** from your Applications folder (or run `lasagna app`), pres
 - [The Mac app](#the-mac-app): [chat](#a-live-chat-with-each-agent) · [commands and pickers](#commands-models-and-modes) · [other models](#other-models-brigade) · [diffs and PRs](#diffs-and-pull-requests) · [shortcuts](#notifications-and-shortcuts)
 - [Works](#works): tickets, links, approvals, hand-offs, finishing
 - [Workflows](#workflows)
+- [Teammates](#teammates)
 - [More machines](#more-machines)
 - [Build boxes](#build-boxes)
 - [The terminal UI](#the-terminal-ui)
@@ -134,8 +136,9 @@ Claude leads each work, and with [brigade](https://github.com/sddamico/brigade) 
 ### Notifications and shortcuts
 
 - Notifications tell you when a work needs you, with Allow and Decline right in the notification. The menu bar and Dock badge count what's waiting.
-- Right-click a work to pin it, edit it, add a link, open its folder or terminal, or complete it.
-- ⌘N new work · ⌘E edit · ⌘L link · ⌘⌫ complete · ⌘K go to a work · ⌘F search · ⌘1 to ⌘9 jump · ⌥⌘↑ ⌥⌘↓ previous and next · ⌘T terminal · ⇧⌘M Settings > Machines · ⌥⌘L bring Lasagna forward from anywhere · ⌘, settings.
+- Right-click a work to pin it, edit it, add a link, get a teammate's take, open its folder or terminal, or complete it.
+- The button at the top of the sidebar (or ⌃⌘S) folds it away; it comes back from the button in the work's header, at the width you left it. The web UI does the same on wide screens.
+- ⌘N new work · ⌘E edit · ⌘L link · ⌘⌫ complete · ⌘K go to a work · ⌘F search · ⌘1 to ⌘9 jump · ⌥⌘↑ ⌥⌘↓ previous and next · ⌘T terminal · ⇧⌘M Settings > Machines · ⌃⌘S hide or show the sidebar · ⌥⌘L bring Lasagna forward from anywhere · ⌘, settings.
 
 The app is ad-hoc signed. Installed by `install.sh` it opens straight away; downloaded in a browser, macOS wants you to click **Open Anyway** once in System Settings > Privacy & Security.
 
@@ -166,6 +169,33 @@ A workflow is a rule of your own: "when X happens to a work, do Y". Open **Workf
 - **Ask me first** puts a "wants to run" card in the work's chat with **Run now** and **Skip**. **Once per PR** (on by default) fires a rule at most once per PR and trigger, and no rule fires more than five times an hour on one work.
 - Each firing shows in the work's chat as a card saying why it ran and what it did. The web UI has the same page and cards; the terminal UI lists the rules with `W` and shows waiting ones on the work with keys to run or skip.
 - Rules live in `~/.lasagna/workflows.yaml` on your main machine, and joined machines fire them for their own works. From a terminal: `lasagna workflow list|add "<sentence>"|on <name>|off <name>|rm <name>`.
+
+## Teammates
+
+<p align="center">
+  <img src="docs/images/teammates-page-dark.png" alt="The Teammates page: a card per teammate with their top review asks" width="100%">
+</p>
+
+Teammates are profiles of how the people you work with review and write code, so your agents can plan and write the way they'd want, and you can get their take before you ask for a review. Open **Teammates** at the foot of the sidebar and press **Add teammate**:
+
+- Type their GitHub username. Lasagna looks them up and shows how active they've been in the repos you have in Lasagna; those repos are picked to learn from, and you can add another (`owner/name`).
+- Choose what to learn from (their review comments on other people's PRs, their own PRs) and how far back (3 months, 6 months or a year).
+- **Build profile** runs in the background with `gh`: it reads up to the 400 most recent review comments and the 60 most recent PRs (and says when it capped them), then one Claude pass sums them up as what they ask for in reviews (ranked, each with links to the comments it came from), how they write code, and what they've blocked PRs for. Lasagna checks every link against what it read and drops anything else. The areas they review or touch most come from the files themselves, not the model.
+- The profile page lets you edit, add or delete any line. Your edits are marked and kept apart from what was built, so they survive **Refresh** and the automatic refresh every two weeks.
+
+**Built only from what your GitHub login can already see, and kept on this Mac. Profiles describe how someone reviews and writes code; they don't rate anyone.** Each profile is `~/.lasagna/teammates/<login>.md` (readable, with front matter) beside a JSON sidecar and their cached avatar.
+
+**Get a teammate's take.** From a work's **Take** menu, its right-click menu in the sidebar, a teammate's profile, or a Workflows action, Lasagna reviews the work the way that person would, picking what to review from where the work is:
+
+- **No changes yet:** the agent's latest plan (or, without one, the work's summary and tickets): the concerns and questions they'd raise.
+- **Changes, no PR:** the diff.
+- **A PR open:** the PR's diff, plus a short "what they meant" for each comment they already left on it.
+
+Right-click an agent message to get someone's take on exactly that message. The take is one headless Claude call, or a brigade helper if you pick one, and comes back as a card in the chat: each finding tied to a line of their profile, with a box to check, then **Fix the checked ones** (code) or **Send to the agent** (a plan), or **Dismiss**.
+
+**Who will review this.** Each work's details panel suggests reviewers whose areas match what the work changes, adds anyone asked to review its PR, and lets you add or remove people. Their top asks, style and blocks go into the work's `CLAUDE.md` under "Who will review this", a few short lines each, so the agent plans with them in mind.
+
+The web UI has the same page, menus and cards. The terminal UI lists teammates with `T` and shows a work's latest take in its pane. From a terminal: `lasagna teammate list|show <login>|add <login> [--repo r]...|refresh <login>|rm <login>` and `lasagna take <work> --as <login>` (or `lasagna prereview`).
 
 ## More machines
 

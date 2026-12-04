@@ -89,7 +89,9 @@ type WorkflowAction struct {
 	Reviewer string `json:"reviewer,omitempty" yaml:"reviewer,omitempty"`
 	Status   string `json:"status,omitempty" yaml:"status,omitempty"`
 	Box      string `json:"box,omitempty" yaml:"box,omitempty"`
-	// Outcome is what review_helper does with the findings: fix (the
+	// Teammate is the GitHub login prereview reviews as.
+	Teammate string `json:"teammate,omitempty" yaml:"teammate,omitempty"`
+	// Outcome is what review_helper (and prereview: fix or report) does with the findings: fix (the
 	// default, also when empty), report or comment.
 	Outcome string `json:"outcome,omitempty" yaml:"outcome,omitempty"`
 }
@@ -155,6 +157,8 @@ type WorkflowCatalog struct {
 	Boxes    []string      `json:"boxes"`
 	// Outcomes are what a review by another agent can end with.
 	Outcomes []CatalogItem `json:"outcomes"`
+	// Teammates are the logins prereview can review as.
+	Teammates []string `json:"teammates"`
 }
 
 // CatalogItem is one trigger, scope or action: its id, how the UI names it,

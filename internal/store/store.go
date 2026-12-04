@@ -168,6 +168,10 @@ func Open(path string) (*Store, error) {
 		return nil, fmt.Errorf("creating workflow_runs: %w", err)
 	}
 	st := &Store{db: db}
+	if err := st.openTeammates(); err != nil {
+		db.Close()
+		return nil, fmt.Errorf("creating teammates tables: %w", err)
+	}
 	if err := st.moveLinks(); err != nil {
 		db.Close()
 		return nil, fmt.Errorf("moving PR and ticket links: %w", err)

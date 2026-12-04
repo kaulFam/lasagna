@@ -103,6 +103,76 @@ type agentInfo struct {
 	boxState string
 	ports    []api.BoxPort
 	cmds     []boxCmd
+	// take is the work's latest teammate take that isn't dismissed.
+	take *api.PreReview
+}
+
+// takeTick reads the info again while a teammate take runs.
+type takeTick struct{ id string }
+
+// latestTake is the newest take that wasn't dismissed.
+func latestTake(list []api.PreReview) *api.PreReview {
+	for i := len(list) - 1; i >= 0; i-- {
+		if list[i].State != api.PreReviewDismissed {
+			p := list[i]
+			return &p
+		}
+	}
+	return nil
+}
+
+// takeStage is "on the plan", "on the changes", "on PR #815".
+func takeStage(p api.PreReview) string {
+	switch p.Stage {
+	case api.TakePlan:
+		return "on the plan"
+	case api.TakeMessage:
+		return "on a message"
+	case api.TakePR:
+		return fmt.Sprintf("on PR #%d", p.PR)
+	case api.TakeChanges:
+		return "on the changes"
+	}
+	return ""
+}
+
+// takeLines is a take as the pane shows it: who, on what, its state, and
+// up to five findings.
+func takeLines(p api.PreReview) (title string, lines []string) {
+	name := p.Name
+	if f := strings.Fields(name); len(f) > 0 {
+		name = f[0]
+	} else {
+		name = p.Login
+	}
+	title = strings.TrimSpace(name + "'s take " + takeStage(p))
+	switch p.State {
+	case api.PreReviewRunning:
+		return title, []string{"reading..."}
+	case api.PreReviewFailed:
+		return title, []string{"failed: " + p.Error}
+	}
+	if len(p.Findings) == 0 {
+		lines = append(lines, "nothing they'd likely say")
+	}
+	for i, f := range p.Findings {
+		if i == 5 {
+			lines = append(lines, fmt.Sprintf("and %d more", len(p.Findings)-5))
+			break
+		}
+		where := f.File
+		if f.Line > 0 {
+			where = fmt.Sprintf("%s:%d", f.File, f.Line)
+		}
+		if where != "" {
+			where += "  "
+		}
+		lines = append(lines, where+f.Say)
+	}
+	if p.State == api.PreReviewFixing {
+		lines = append(lines, fmt.Sprintf("sent %d to the agent", len(p.Fixed)))
+	}
+	return title, lines
 }
 
 // boxCmd is a heavy command the work's agent ran: on its box (box set),
@@ -206,6 +276,9 @@ func (m Model) fetchInfo(id string) tea.Cmd {
 		}
 		var in agentInfo
 		in.state, _ = c.Mode(id)
+		if list, err := c.PreReviews(id); err == nil {
+			in.take = latestTake(list)
+		}
 		if d, err := c.Diff(id); err == nil {
 			in.diff = map[string]api.RepoDiff{}
 			for _, r := range d.Repos {
@@ -491,6 +564,14 @@ func (m Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 	case infoMsg:
 		if w, ok := m.work(); ok && w.ID == msg.id {
 			m.info, m.infoFor = msg.info, msg.id
+			if t := msg.info.take; t != nil && t.State == api.PreReviewRunning {
+				id := msg.id
+				return m, tea.Tick(3*time.Second, func(time.Time) tea.Msg { return takeTick{id} })
+			}
+		}
+	case takeTick:
+		if msg.id == m.infoFor {
+			return m, m.fetchInfo(msg.id)
 		}
 	case noteMsg:
 		if msg.id == m.id {
@@ -889,6 +970,17 @@ func (m Model) render() rendered {
 			b.WriteString(waitStyle.Render("  answer it once "+w.Node+" is back") + "\n")
 		} else {
 			b.WriteString(waitStyle.Render("  r run now · s skip") + "\n")
+		}
+	}
+
+	if t := m.info.take; t != nil && m.infoFor == w.ID {
+		title, lines := takeLines(*t)
+		b.WriteString("\n" + sectStyle.Render(title) + "\n")
+		for _, l := range lines {
+			b.WriteString(indentWrap(l, width, "  ") + "\n")
+		}
+		if t.State == api.PreReviewDone && len(t.Findings) > 0 {
+			b.WriteString(dimStyle.Render("  send them to the agent from the app or the web UI") + "\n")
 		}
 	}
 

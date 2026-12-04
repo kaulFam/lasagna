@@ -11,6 +11,8 @@ import {
 } from './common';
 import { Settings } from './settings';
 import { WorkflowsSheet, WorkflowCard } from './workflows';
+import { TeammatesSheet, TakeCard, TakeMenu, MessageTake, WhoReviews, useTeammates, startTake, firstName } from './teammates';
+const builtTm = (t: any) => (t.asks || []).length + (t.style || []).length + (t.blocks || []).length > 0;
 import * as Look from './theme';
 
 type Work = any;
@@ -273,6 +275,8 @@ function useLive(enabled: boolean) {
   const [updateTick, setUpdateTick] = useState(0);
   // The workflows' list, from "workflows" events (null until one comes).
   const [wfList, setWfList] = useState<any>(null);
+  // The teammates' list as the last "teammates" event gave it.
+  const [tmEvent, setTmEvent] = useState<any>(null);
   // Set once the stream has been live; reconnects counts the times it came
   // back after that, so what was missed loads again.
   const [everLive, setEverLive] = useState(false);
@@ -327,6 +331,7 @@ function useLive(enabled: boolean) {
         if (ev.type === 'nodes') { setNodesTick((n) => n + 1); return; }
         if (ev.type === 'update') { setUpdateTick((n) => n + 1); return; }
         if (ev.type === 'workflows') { setWfList(ev.workflows); return; }
+        if (ev.type === 'teammates') { setTmEvent(ev.teammates); return; }
         if (ev.type === 'notify') { const n = ev.notice || {}; showToast((n.title || 'Workflow') + (n.body ? ': ' + n.body : '')); return; }
         if (ev.type === 'workflow') return;
         if (ev.type === 'status') touch(ev.id);
@@ -384,7 +389,7 @@ function useLive(enabled: boolean) {
     try { const p = await api(wpath(id) + '/prompt'); setPrompts((x) => ({ ...x, [id]: p && p.kind ? p : null })); } catch { /* an older daemon */ }
   }, []);
   const retry = useCallback(() => retryNow.current(), []);
-  return { works, live, everLive, reconnects, retry, chats, prompts, activity, boxes, nodesTick, updateTick, wfList, setWfList, loadChat, loadOlder, loadPrompt };
+  return { works, live, everLive, reconnects, retry, chats, prompts, activity, boxes, nodesTick, updateTick, wfList, setWfList, tmEvent, loadChat, loadOlder, loadPrompt };
 }
 
 // "Lasagna vX is out", while the daemon knows of a newer version that
@@ -473,13 +478,14 @@ function MachinesButton({ machines, nodes, onOpen }: any) {
   );
 }
 
-function Sidebar({ works, sel, live, activity, nodes, machines, completed, wfOn, onPick, onMenu, onNew, onHistory, onWorkflows, onMachines, onSettings }: any) {
+function Sidebar({ works, sel, live, activity, nodes, machines, completed, wfOn, tmCount, onTeammates, onPick, onMenu, onNew, onHistory, onWorkflows, onMachines, onSettings, onCollapse }: any) {
   const [q, setQ] = useState('');
   const now = useNow(true);
   const shown = useMemo(() => matchWorks(sidebarOrder(works), q), [works, q]);
   return (
     <nav class="side" aria-label="Works">
-      <div class="brand"><Mark /> Lasagna <span class={'conn' + (live ? ' on' : '')} title={live ? 'live' : 'reconnecting'} /></div>
+      <div class="brand"><Mark /> Lasagna <span class={'conn' + (live ? ' on' : '')} title={live ? 'live' : 'reconnecting'} />
+        <span class="grow" />{onCollapse && <button class="icon side-toggle" onClick={onCollapse} title="Hide sidebar" aria-label="Hide sidebar">◧</button>}</div>
       <div class="search">
         <label><span aria-hidden="true">⌕</span><span class="sr">Search</span>
           <input value={q} placeholder="Search" onInput={(e: any) => setQ(e.target.value)} /></label>
@@ -496,6 +502,7 @@ function Sidebar({ works, sel, live, activity, nodes, machines, completed, wfOn,
       </div>
       <div class="side-foot">
         <button class="btn quiet" onClick={onWorkflows} title="Workflows">Workflows{wfOn !== null && <span class="faint" style="font-weight:400">{wfOn}</span>}</button>
+        <button class="btn quiet" onClick={onTeammates} title="Teammates">Teammates{tmCount !== null && <span class="faint" style="font-weight:400">{tmCount}</span>}</button>
         <button class="btn quiet" onClick={onHistory}>Completed{completed !== null && <span class="faint" style="font-weight:400">{completed}</span>} <span class="faint">›</span></button>
         <span class="grow" />
         <MachinesButton machines={machines} nodes={nodes} onOpen={onMachines} />
@@ -790,9 +797,10 @@ async function copyCode(e: any) {
   setTimeout(() => { b.textContent = 'Copy'; b.classList.remove('done'); }, 1400);
 }
 
-function ChatItem({ it, now, bx, w }: { it: Item; now: number; bx: BoxCtx; w?: Work }) {
+function ChatItem({ it, now, bx, w, tms }: { it: Item; now: number; bx: BoxCtx; w?: Work; tms?: any[] | null }) {
   switch (it.kind) {
     case 'workflow': return <WorkflowCard it={it} workId={w?.id || ''} ro={!!w?.offline} />;
+    case 'prereview': return <TakeCard it={it} w={w} />;
     case 'user':
       return (
         <div class="bubble-row"><div>
@@ -802,7 +810,12 @@ function ChatItem({ it, now, bx, w }: { it: Item; now: number; bx: BoxCtx; w?: W
         </div></div>
       );
     case 'assistant':
-      return <div class="md" onClick={copyCode} dangerouslySetInnerHTML={{ __html: markdown(it.markdown || '') + (it.truncated ? '<p class="faint small">Cut short here; the terminal has the rest.</p>' : '') }} />;
+      return (
+        <div class="md-wrap">
+          <div class="md" onClick={copyCode} dangerouslySetInnerHTML={{ __html: markdown(it.markdown || '') + (it.truncated ? '<p class="faint small">Cut short here; the terminal has the rest.</p>' : '') }} />
+          {w && <MessageTake w={w} it={it} tms={tms || null} />}
+        </div>
+      );
     case 'tools': return <ToolGroup it={it} now={now} bx={bx} />;
     case 'question':
       return (
@@ -819,7 +832,7 @@ function ChatItem({ it, now, bx, w }: { it: Item; now: number; bx: BoxCtx; w?: W
   return null;
 }
 
-function ChatView({ w, thread, boxAct, since: lastActive, onOlder, onDiff, onTerminal }: any) {
+function ChatView({ w, thread, boxAct, since: lastActive, onOlder, onDiff, onTerminal, tms }: any) {
   const box = useRef<HTMLDivElement>(null);
   const bottom = useRef(true);
   const [unseen, setUnseen] = useState(false);
@@ -857,7 +870,7 @@ function ChatView({ w, thread, boxAct, since: lastActive, onOlder, onDiff, onTer
           <div class="empty" style="padding-top:120px"><b>Nothing said yet</b>The agent's conversation shows here as it goes.</div>
         ) : items.map((it) => (
           <Fragment key={it.id}>
-            <ChatItem it={it} now={now} bx={bx} w={w} />
+            <ChatItem it={it} now={now} bx={bx} w={w} tms={tms} />
             {changes[it.id] && <ChangesCard files={changes[it.id]} folder={w.folder} onDiff={onDiff} ro={!!w.offline} />}
           </Fragment>
         ))}
@@ -1399,7 +1412,7 @@ function BuildsChip({ w, machines, act, host }: any) {
 // works open theirs from there.
 const canShip = (w: Work) => !w.node && !w.offline && (w.repos || []).some((r: any) => r.worktree);
 
-function Header({ w, machines, boxAct, host, shipping, term, setTerm, details, setDetails, onBack, onMenu, onShip, onMore }: any) {
+function Header({ w, machines, boxAct, host, shipping, term, setTerm, details, setDetails, onBack, onMenu, onShip, onMore, tms, sideHidden, onShowSide }: any) {
   const [editing, setEditing] = useState(false);
   const [draft, setDraft] = useState(w.summary);
   useEffect(() => { setEditing(false); setDraft(w.summary); }, [w.id, w.summary]);
@@ -1415,6 +1428,7 @@ function Header({ w, machines, boxAct, host, shipping, term, setTerm, details, s
     <header class="head">
       <button class="icon back phone" onClick={onBack} aria-label="Back to works">‹</button>
       <button class="icon back menu-btn" onClick={onMenu} aria-label="Show works">☰</button>
+      {sideHidden && <button class="icon side-show" onClick={onShowSide} title="Show sidebar" aria-label="Show sidebar">◧</button>}
       <div class="crumb">
         {first && <Fragment><Badge name={first} /><span class="repo">{repoLine(w)}</span><span class="faint slash-sep">/</span></Fragment>}
         {editing ? (
@@ -1426,6 +1440,7 @@ function Header({ w, machines, boxAct, host, shipping, term, setTerm, details, s
         {w.node && <span class="pill-node">▣ {w.node}</span>}
         {w.workflows > 0 && <span class="faint small wf-count" title="Workflows that watch this work">{w.workflows} workflow{w.workflows === 1 ? '' : 's'}</span>}
       </div>
+      <TakeMenu w={w} tms={tms} />
       {!w.node && (w.build_box || buildBoxes(machines).length > 0) && <BuildsChip w={w} machines={machines} act={boxAct} host={host} />}
       {!w.node && (w.repos || []).length > 0 && w.status !== 'completed' && (
         <button class="btn quiet ship" onClick={onShip} disabled={shipping || !ship}
@@ -1462,7 +1477,7 @@ function Group({ title, children }: any) {
   return <div class="group"><h4>{title}</h4><div class="surface">{children}</div></div>;
 }
 
-function Details({ w, works, machines, host, diff, onPick, onLink, onDiff }: any) {
+function Details({ w, works, machines, host, diff, onPick, onLink, onDiff, tms }: any) {
   const id = w.id;
   const ro = !!w.offline;
   const done = w.status === 'completed' || ro;
@@ -1503,6 +1518,7 @@ function Details({ w, works, machines, host, diff, onPick, onLink, onDiff }: any
           );
         })}
       </Group>
+      <WhoReviews w={w} tms={tms} />
       {prsByRepo.length > 0 && <Group title="Pull requests">
         {prsByRepo.map(([repo, prs]) => (
           <div key={repo} style="display:flex;flex-direction:column;gap:7px">
@@ -2025,7 +2041,8 @@ function App() {
 }
 
 function Main({ onLogout }: { onLogout: () => void }) {
-  const { works, live, everLive, reconnects, retry, chats, prompts, activity, boxes, nodesTick, updateTick, wfList, setWfList, loadChat, loadOlder, loadPrompt } = useLive(true);
+  const { works, live, everLive, reconnects, retry, chats, prompts, activity, boxes, nodesTick, updateTick, wfList, setWfList, tmEvent, loadChat, loadOlder, loadPrompt } = useLive(true);
+  const tms = useTeammates(live, tmEvent);
   const [sel, setSel] = useState(new URLSearchParams(location.hash.slice(1)).get('w') || '');
   const [screen, setScreen] = useState<'list' | 'work'>(sel ? 'work' : 'list');
   const [term, setTerm] = useState(false);
@@ -2044,6 +2061,14 @@ function Main({ onLogout }: { onLogout: () => void }) {
   const [switcher, setSwitcher] = useState(false);
   const [sideW, setSideW] = useState(() => loadWidth(PANES.side));
   const [detailsW, setDetailsW] = useState(() => loadWidth(PANES.details));
+  // The sidebar hidden on a wide screen, remembered in this browser.
+  const [sideHidden, setSideHiddenState] = useState(() => ls.get('sideHidden') === '1');
+  const [sideAnim, setSideAnim] = useState(false);
+  const setSideHidden = (on: boolean) => {
+    setSideAnim(true); setTimeout(() => setSideAnim(false), 260);
+    setSideHiddenState(on);
+    if (on) ls.set('sideHidden', '1'); else ls.del('sideHidden');
+  };
   useViewport();
 
   const refreshMachines = useCallback(() => api('/machines').then((m: any) => setMachines(Array.isArray(m) ? m : [])).catch(() => {}), []);
@@ -2059,6 +2084,15 @@ function Main({ onLogout }: { onLogout: () => void }) {
     const open = (e: any) => { setDrawer(false); setSheet({ kind: 'workflows', focus: e.detail }); };
     window.addEventListener('lasagna:edit-workflow', open);
     return () => window.removeEventListener('lasagna:edit-workflow', open);
+  }, []);
+  // A take card or a reviewer opens a teammate's profile; a take started
+  // from a profile opens its work.
+  useEffect(() => {
+    const tm = (e: any) => { setDrawer(false); setSheet({ kind: 'teammates', open: e.detail }); };
+    const wk = (e: any) => pick(e.detail);
+    window.addEventListener('lasagna:open-teammate', tm);
+    window.addEventListener('lasagna:open-work', wk);
+    return () => { window.removeEventListener('lasagna:open-teammate', tm); window.removeEventListener('lasagna:open-work', wk); };
   }, []);
   // Build boxes change state on their own (starting, stopping, installing).
   useEffect(() => { const t = setInterval(refreshMachines, sheet?.kind === 'settings' ? 4000 : 30000); return () => clearInterval(t); }, [sheet?.kind]);
@@ -2112,6 +2146,9 @@ function Main({ onLogout }: { onLogout: () => void }) {
       { label: 'Add link…', run: () => setSheet({ kind: 'link', w: x }), disabled: !!x.offline },
       { label: 'Show terminal', run: () => { pick(x.id); setTerm(true); }, disabled: !!x.offline },
       { label: 'Show diff', run: () => setSheet({ kind: 'diff', w: x }), disabled: !!x.offline },
+      ...(!x.node && x.status !== 'completed' && (tms || []).some(builtTm) ? ['-', ...(tms || []).filter(builtTm).slice(0, 6).map((t: any) => ({
+        label: `Get ${firstName(t)}'s take`, run: () => startTake(x, t),
+      }))] : []),
       ...(x.status === 'ended' ? [{ label: 'Resume agent', run: () => api(wpath(x.id) + '/resume', { method: 'POST' }).catch(fail), disabled: !!x.offline }] : []),
       ...(x.status !== 'completed' && moveTargets(x).length ? ['-', ...moveTargets(x).map((m) => ({
         label: `Move to ${m.this ? host : m.name}…`, run: () => setSheet({ kind: 'move', w: x, to: m.name, label: m.this ? host : m.name }), disabled: !movable(x),
@@ -2158,7 +2195,7 @@ function Main({ onLogout }: { onLogout: () => void }) {
   const boxAct = w && w.build_box ? boxes[w.id] : undefined;
 
   return (
-    <div class={`app screen-${screen}` + (drawer ? ' drawer' : '') + (details && w ? '' : ' no-details')} style={`--side-w:${sideW}px;--details-w:${detailsW}px`}>
+    <div class={`app screen-${screen}` + (drawer ? ' drawer' : '') + (details && w ? '' : ' no-details') + (sideHidden ? ' side-hidden' : '') + (sideAnim ? ' side-anim' : '')} style={`--side-w:${sideHidden && isWide() ? 0 : sideW}px;--details-w:${detailsW}px`}>
       {everLive && !live && (
         <div class="conn-banner" role="status">
           <span class="spin" />Lost connection to Lasagna, reconnecting…
@@ -2166,10 +2203,12 @@ function Main({ onLogout }: { onLogout: () => void }) {
         </div>
       )}
       <UpdateNotice live={live} tick={updateTick} />
-      <Resizer pane={PANES.side} width={sideW} dir={1} style="left:var(--side-w)" onWidth={setSideW} />
+      {!sideHidden && <Resizer pane={PANES.side} width={sideW} dir={1} style="left:var(--side-w)" onWidth={setSideW} />}
       {w && details && <Resizer pane={PANES.details} width={detailsW} dir={-1} style="left:calc(100% - var(--details-w))" onWidth={setDetailsW} />}
       <Sidebar works={works} sel={sel} live={live} activity={activity} nodes={nodes} machines={machines} completed={completed}
         wfOn={wfList ? wfList.on || 0 : null} onWorkflows={() => { setDrawer(false); setSheet({ kind: 'workflows' }); }}
+        tmCount={tms ? tms.length : null} onTeammates={() => { setDrawer(false); setSheet({ kind: 'teammates' }); }}
+        onCollapse={isWide() ? () => setSideHidden(true) : undefined}
         onPick={pick} onMenu={workMenu} onNew={() => setSheet({ kind: 'new' })} onHistory={() => setSheet({ kind: 'history' })}
         onMachines={() => openSettings('machines')} onSettings={() => openSettings('')} />
       <div class="scrim" onClick={() => setDrawer(false)} />
@@ -2179,7 +2218,8 @@ function Main({ onLogout }: { onLogout: () => void }) {
             <Header w={w} machines={machines} boxAct={boxAct} host={host} shipping={!!shipping[w.id]}
               term={term} setTerm={setTerm} details={details} setDetails={setDetails}
               onBack={() => setScreen('list')} onMenu={() => setDrawer(true)} onShip={() => setSheet({ kind: 'ship', w })}
-              onMore={(x: number, y: number) => workMenu(w, x, y)} />
+              onMore={(x: number, y: number) => workMenu(w, x, y)}
+              tms={tms} sideHidden={sideHidden && isWide()} onShowSide={() => setSideHidden(false)} />
             {ro ? (
               <div class="empty" style="flex:1;justify-content:center"><b>{w.node} is offline</b>Its works come back, live, when it reconnects.</div>
             ) : term ? (
@@ -2190,7 +2230,7 @@ function Main({ onLogout }: { onLogout: () => void }) {
             ) : (
               <Fragment>
                 <ChatView w={w} thread={chats[w.id]} boxAct={boxAct} since={activity[w.id]} onOlder={(c: string) => loadOlder(w.id, c)}
-                  onDiff={() => setSheet({ kind: 'diff', w })} onTerminal={() => setTerm(true)} />
+                  onDiff={() => setSheet({ kind: 'diff', w })} onTerminal={() => setTerm(true)} tms={tms} />
                 <div class="foot">
                   {prompt && <PromptCard w={w} p={prompt} onTerminal={() => setTerm(true)} onReload={() => loadPrompt(w.id)} />}
                   {(w.approvals || []).map((a: any) => <ApprovalCard key={a.id} a={a} ro={ro} />)}
@@ -2203,13 +2243,14 @@ function Main({ onLogout }: { onLogout: () => void }) {
           </Fragment>
         ) : (
           <Fragment>
-            <header class="head"><button class="icon back menu-btn" onClick={() => setDrawer(true)} aria-label="Show works">☰</button></header>
+            <header class="head"><button class="icon back menu-btn" onClick={() => setDrawer(true)} aria-label="Show works">☰</button>
+              {sideHidden && isWide() && <button class="icon side-show" onClick={() => setSideHidden(false)} title="Show sidebar" aria-label="Show sidebar">◧</button>}</header>
             <div class="empty" style="flex:1;justify-content:center"><b>No work open</b>Pick one on the left, or start one.
               <button class="btn primary" onClick={() => setSheet({ kind: 'new' })}>New work</button></div>
           </Fragment>
         )}
       </main>
-      {w && details && <Details w={w} works={works} machines={machines} host={host} diff={diff} onPick={pick} onLink={() => setSheet({ kind: 'link', w })} onDiff={() => setSheet({ kind: 'diff', w })} />}
+      {w && details && <Details w={w} works={works} machines={machines} host={host} diff={diff} onPick={pick} onLink={() => setSheet({ kind: 'link', w })} onDiff={() => setSheet({ kind: 'diff', w })} tms={tms} />}
       {w && details && !isWide() && <div class="scrim" style="display:block;position:fixed;inset:0;z-index:21;background:rgba(0,0,0,.3)" onClick={() => setDetails(false)} />}
       {menu && <Menu x={menu.x} y={menu.y} items={menu.items} onClose={() => setMenu(null)} />}
       {sheet?.kind === 'new' && <NewWork nodes={nodes} machines={machines} host={host} onClose={() => setSheet(null)} onMade={(id: string) => { setSheet(null); pick(id); }} />}
@@ -2218,6 +2259,7 @@ function Main({ onLogout }: { onLogout: () => void }) {
       {sheet?.kind === 'complete' && <Complete w={sheet.w} onClose={() => setSheet(null)} />}
       {sheet?.kind === 'move' && <MoveSheet w={sheet.w} to={sheet.to} label={sheet.label} onClose={() => setSheet(null)} onMoved={(id: string) => { setSheet(null); pick(id); }} />}
       {sheet?.kind === 'history' && <History onClose={() => setSheet(null)} />}
+      {sheet?.kind === 'teammates' && <TeammatesSheet list={tms} works={works} open={sheet.open} onClose={() => setSheet(null)} />}
       {sheet?.kind === 'workflows' && <WorkflowsSheet list={wfList} focus={sheet.focus} onClose={() => setSheet(null)} />}
       {sheet?.kind === 'diff' && <DiffSheet w={sheet.w} onClose={() => setSheet(null)} />}
       {sheet?.kind === 'ship' && <ShipSheet w={sheet.w} onClose={() => setSheet(null)} onShipping={(on: boolean) => setShipping((s) => ({ ...s, [sheet.w.id]: on }))} />}

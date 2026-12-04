@@ -738,3 +738,102 @@ func (c *Client) DecideRun(workID, runID string, run bool) (api.WorkflowRun, err
 type ProblemsError struct{ Problems []string }
 
 func (e *ProblemsError) Error() string { return strings.Join(e.Problems, "; ") }
+
+// Teammates lists the teammates' profiles, with any build's progress.
+func (c *Client) Teammates() (api.TeammateList, error) {
+	var l api.TeammateList
+	err := c.do("GET", "/teammates", nil, &l)
+	return l, err
+}
+
+// LookUpTeammate says who a GitHub login is and where they're active in
+// the repos Lasagna knows.
+func (c *Client) LookUpTeammate(login, since string) (api.TeammateLookup, error) {
+	var l api.TeammateLookup
+	q := url.Values{"login": {login}}
+	if since != "" {
+		q.Set("since", since)
+	}
+	err := c.do("GET", "/teammates/lookup?"+q.Encode(), nil, &l)
+	return l, err
+}
+
+// AddTeammate saves a new teammate and starts building their profile.
+func (c *Client) AddTeammate(req api.AddTeammate) (api.Teammate, error) {
+	var t api.Teammate
+	err := c.do("POST", "/teammates", req, &t)
+	return t, err
+}
+
+// Teammate is one teammate's profile.
+func (c *Client) Teammate(login string) (api.Teammate, error) {
+	var t api.Teammate
+	err := c.do("GET", "/teammates/"+url.PathEscape(login), nil, &t)
+	return t, err
+}
+
+// RefreshTeammate builds a profile again.
+func (c *Client) RefreshTeammate(login string) (api.Teammate, error) {
+	var t api.Teammate
+	err := c.do("POST", "/teammates/"+url.PathEscape(login)+"/refresh", nil, &t)
+	return t, err
+}
+
+// StopTeammate stops a profile's build.
+func (c *Client) StopTeammate(login string) error {
+	return c.do("POST", "/teammates/"+url.PathEscape(login)+"/stop", nil, nil)
+}
+
+// RemoveTeammate deletes a teammate's profile.
+func (c *Client) RemoveTeammate(login string) error {
+	return c.do("DELETE", "/teammates/"+url.PathEscape(login), nil, nil)
+}
+
+// EditTeammate changes, adds or deletes a line of a profile.
+func (c *Client) EditTeammate(login string, e api.ProfileEdit) (api.Teammate, error) {
+	var t api.Teammate
+	err := c.do("POST", "/teammates/"+url.PathEscape(login)+"/edits", e, &t)
+	return t, err
+}
+
+// WorkReviewers is who will likely review a work.
+func (c *Client) WorkReviewers(id string) (api.WorkReviewers, error) {
+	var r api.WorkReviewers
+	err := c.do("GET", "/works/"+url.PathEscape(id)+"/reviewers", nil, &r)
+	return r, err
+}
+
+// SetWorkReviewer adds a teammate to a work's reviewers, or takes one off.
+func (c *Client) SetWorkReviewer(id string, req api.SetReviewer) (api.WorkReviewers, error) {
+	var r api.WorkReviewers
+	err := c.do("POST", "/works/"+url.PathEscape(id)+"/reviewers", req, &r)
+	return r, err
+}
+
+// StartPreReview starts a teammate's take on a work.
+func (c *Client) StartPreReview(id string, req api.StartPreReview) (api.PreReview, error) {
+	var p api.PreReview
+	err := c.do("POST", "/works/"+url.PathEscape(id)+"/prereview", req, &p)
+	return p, err
+}
+
+// PreReviews lists a work's teammate takes, oldest first.
+func (c *Client) PreReviews(id string) ([]api.PreReview, error) {
+	var l []api.PreReview
+	err := c.do("GET", "/works/"+url.PathEscape(id)+"/prereviews", nil, &l)
+	return l, err
+}
+
+// FixPreReview sends the checked findings of a take to the work's agent.
+func (c *Client) FixPreReview(id, pid string, ids []string) (api.PreReview, error) {
+	var p api.PreReview
+	err := c.do("POST", "/works/"+url.PathEscape(id)+"/prereviews/"+url.PathEscape(pid)+"/fix", api.FixFindings{IDs: ids}, &p)
+	return p, err
+}
+
+// DismissPreReview puts a take's card away.
+func (c *Client) DismissPreReview(id, pid string) (api.PreReview, error) {
+	var p api.PreReview
+	err := c.do("POST", "/works/"+url.PathEscape(id)+"/prereviews/"+url.PathEscape(pid)+"/dismiss", nil, &p)
+	return p, err
+}

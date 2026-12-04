@@ -212,6 +212,38 @@ final class SnapshotTests: XCTestCase {
             ("update-up-to-date", AnyView(UpdateWindow().environment(updateStore(.upToDate, latest: nil))), CGSize(width: 440, height: 140)),
             ("settings-updates", AnyView(Form { UpdateSettingsSection() }.formStyle(.grouped)
                 .environment(updateStore(.idle))), CGSize(width: 620, height: 400)),
+            ("teammates-page", AnyView(RootView().environment({
+                let s = SampleData.withTeammates(SampleData.store())
+                s.showTeammates = true
+                return s
+            }())), CGSize(width: 1360, height: 820)),
+            ("teammates-add", AnyView(AddTeammateSheet(preview: SampleData.lookup).environment(SampleData.withTeammates(SampleData.store()))),
+             CGSize(width: 560, height: 520)),
+            ("teammate-profile", AnyView(RootView().environment({
+                let s = SampleData.withTeammates(SampleData.store())
+                s.showTeammates = true
+                s.openTeammate = "dortiz"
+                return s
+            }())), CGSize(width: 1360, height: 900)),
+            ("teammate-take", AnyView(VStack(alignment: .leading, spacing: 18) {
+                TakeCard(take: SampleData.takeOnPR, work: SampleData.works[1])
+                TakeCard(take: SampleData.takeOnPlan, work: SampleData.works[1])
+                Spacer()
+            }
+            .padding(24)
+            .frame(width: 760, alignment: .leading)
+            .background(Palette.canvas)
+            .environment(SampleData.withTeammates(SampleData.store()))), CGSize(width: 760, height: 720)),
+            ("teammates-work", AnyView(RootView().environment({
+                let s = SampleData.withTeammates(SampleData.store())
+                s.state.chats["w-324c"]?.merge([SampleData.takeItem(SampleData.takeOnPR)])
+                return s
+            }())), CGSize(width: 1440, height: 900)),
+            ("sidebar-collapsed", AnyView(RootView().environment({
+                let s = SampleData.withTeammates(SampleData.store())
+                s.sidebarCollapsed = true
+                return s
+            }())), CGSize(width: 1200, height: 760)),
             ("footer-restart-to-update", AnyView(Sidebar().environment(updateStore(.idle, staged: true))), CGSize(width: 280, height: 560)),
         ]
         for (name, view, size) in sheets {

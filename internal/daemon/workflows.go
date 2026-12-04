@@ -117,6 +117,11 @@ func (s *Server) have(ctx context.Context) workflows.Have {
 	if hs := s.HelpersStatus(); hs.Enabled {
 		h.Helpers = helpers.Allowed(hs.Roster, hs.Allowed)
 	}
+	for _, t := range s.Teammates().Teammates {
+		if len(t.Asks)+len(t.Style)+len(t.Blocks) > 0 {
+			h.Teammates = append(h.Teammates, t.Login)
+		}
+	}
 	h.Machines = []string{MachineName()}
 	if nodes, err := s.Nodes(); err == nil {
 		for _, n := range nodes {
@@ -398,6 +403,8 @@ func describe(a api.WorkflowAction, v workflows.Values) string {
 		return fmt.Sprintf("Tell the agent: %q", workflows.Fill(a.Text, v))
 	case api.ActionReviewHelper:
 		return "Have " + a.Helper + " review the PR → " + workflows.OutcomeLabel(a.Outcome)
+	case api.ActionPreReview:
+		return "Get " + a.Teammate + "'s take → " + takeOutcome(a.Outcome)
 	case api.ActionRequestReviewer:
 		return "Request a review from " + a.Reviewer
 	case api.ActionNotify:
@@ -414,6 +421,23 @@ func describe(a api.WorkflowAction, v workflows.Values) string {
 		return "Switch the build box to " + a.Box
 	}
 	return a.Kind
+}
+
+func takeStage(p api.PreReview) string {
+	switch p.Stage {
+	case api.TakePlan:
+		return "plan"
+	case api.TakePR:
+		return fmt.Sprintf("PR #%d", p.PR)
+	}
+	return "changes"
+}
+
+func takeOutcome(o string) string {
+	if o == api.OutcomeFix {
+		return "fix findings"
+	}
+	return "report"
 }
 
 func orThe(v, the string) string {
@@ -573,6 +597,26 @@ func (s *Server) act(w api.Work, a api.WorkflowAction, ev workflows.Event, r api
 		}
 		msg := workflows.ReviewMessage(a.Helper, target, a.Outcome)
 		return s.tellFor(w, msg, "Asked the agent to have "+a.Helper+" review "+orThe(v.PR, "the PR")+" → "+workflows.OutcomeLabel(a.Outcome)), nil
+	case api.ActionPreReview:
+		p, err := s.TakeNow(w.ID, api.StartPreReview{Login: a.Teammate})
+		if err != nil {
+			return "", err
+		}
+		if p.State == api.PreReviewFailed {
+			return "", errors.New(p.Error)
+		}
+		did := fmt.Sprintf("Got %s's take on the %s: %d findings", a.Teammate, takeStage(p), len(p.Findings))
+		if a.Outcome == api.OutcomeFix && len(p.Findings) > 0 {
+			var ids []string
+			for _, f := range p.Findings {
+				ids = append(ids, f.ID)
+			}
+			if _, err := s.FixPreReview(w.ID, p.ID, ids); err != nil {
+				return did, err
+			}
+			return did + ", sent to the agent", nil
+		}
+		return did + ", in the chat", nil
 	case api.ActionRequestReviewer:
 		if v.PRURL == "" {
 			return "", errors.New("the work has no open pull request")

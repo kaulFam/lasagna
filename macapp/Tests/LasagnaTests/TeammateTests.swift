@@ -1,0 +1,51 @@
+import XCTest
+@testable import Lasagna
+
+final class TeammateTests: XCTestCase {
+    /// "Get <name>'s take on this" on a chat message sends exactly that
+    /// message, and its id.
+    func testMessageTakePayload() throws {
+        var item = ChatItem(id: "u-42", kind: ChatKind.assistant)
+        item.markdown = "Plan: 1. Add a retry table. 2. Resend failed webhooks."
+        let req = StartPreReview.on(item, as: "dortiz")
+        XCTAssertEqual(req, StartPreReview(login: "dortiz", message: item.markdown, messageId: "u-42"))
+        let json = try JSONSerialization.jsonObject(with: JSON.encoder.encode(req)) as? [String: Any]
+        XCTAssertEqual(json?["message_id"] as? String, "u-42")
+        XCTAssertEqual(json?["login"] as? String, "dortiz")
+    }
+
+    /// A take from the daemon reads, and its card names the stage and the
+    /// right button.
+    func testTakeDecodes() throws {
+        let json = """
+        {"id":"pr-3","work":"w-1","stage":"pr","pr":815,"login":"dortiz","name":"Dana Ortiz","state":"done","created":1,
+         "findings":[{"id":"f1","file":"billing/retry.go","line":42,"say":"Cap it.","from":"b-1","from_text":"Retries without a cap"}],
+         "explains":[{"url":"https://github.com/acme/billing-service/pull/815#r1","comment":"Sixth try?","means":"A hard cap."}]}
+        """
+        let p = try JSON.decoder.decode(PreReview.self, from: Data(json.utf8))
+        XCTAssertEqual(p.on, "on PR #815")
+        XCTAssertEqual(p.primaryLabel, "Fix the checked ones")
+        XCTAssertEqual(p.findings?.first?.place, "billing/retry.go:42")
+        XCTAssertEqual(p.findings?.first?.fromText, "Retries without a cap")
+        var plan = p
+        plan.stage = TakeStage.plan
+        XCTAssertEqual(plan.on, "on the plan")
+        XCTAssertEqual(plan.primaryLabel, "Send to the agent")
+    }
+
+    @MainActor
+    func testLikelyReviewersFirst() {
+        let s = SampleData.withTeammates(SampleData.store())
+        s.reviewers["w-324c"] = WorkReviewers(reviewers: [WorkReviewer(login: "pshah", source: "added", why: "you added")])
+        // Marcus has no profile yet, so he isn't offered.
+        XCTAssertEqual(s.likely(for: "w-324c").map(\.login), ["pshah", "dortiz"])
+    }
+}
+
+final class TeammateRepoTests: XCTestCase {
+    /// Only the five most active repos start ticked.
+    func testPreselectTopFive() {
+        let repos = (1...8).map { TeammateRepoHit(name: "r\($0)", repo: "acme/r\($0)", reviewed: $0 == 8 ? 0 : $0, authored: 0) }
+        XCTAssertEqual(AddTeammateSheet.preselect(repos), ["r7", "r6", "r5", "r4", "r3"])
+    }
+}

@@ -202,6 +202,8 @@ struct Event: Codable {
     var workflows: WorkflowList?
     /// A workflow's firing, on a "workflow" event.
     var run: WorkflowRun?
+    /// The teammates' new list, on a "teammates" event.
+    var teammates: TeammateList?
 }
 
 /// What a work's build box is doing for it now: commands running there,
@@ -223,6 +225,7 @@ enum ChatKind {
     static let approval = "approval"
     static let note = "note"
     static let workflow = "workflow"
+    static let prereview = "prereview"
 }
 
 struct ChatItem: Codable, Hashable, Identifiable {
@@ -245,6 +248,8 @@ struct ChatItem: Codable, Hashable, Identifiable {
     var truncated: Bool?
     /// A workflow's firing, on a workflow item.
     var workflow: WorkflowRun?
+    /// A teammate's take, on a prereview item.
+    var prereview: PreReview?
 }
 
 struct ChatCall: Codable, Hashable {

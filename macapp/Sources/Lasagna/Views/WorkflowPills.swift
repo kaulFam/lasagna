@@ -325,6 +325,7 @@ struct ActionMenu: View {
                         if action.kind != it.id {
                             action = WorkflowAction(kind: it.id)
                             if it.id == WorkflowActionKind.reviewHelper { action.outcome = ReviewOutcome.fix }
+                            if it.id == WorkflowActionKind.preReview { action.outcome = "report" }
                         }
                         if it.value == nil { (add ?? close)() }
                     }
@@ -383,6 +384,29 @@ struct ActionValue: View {
             ForEach(catalog.helpers, id: \.self) { h in
                 MenuRow(text: h, checked: action.helper == h) {
                     action.helper = h
+                    done()
+                }
+            }
+        case WorkflowActionKind.preReview:
+            MenuHeading(text: "Then")
+            Picker("Then", selection: Binding(get: { action.outcome ?? "report" }, set: { action.outcome = $0 })) {
+                Text("report").tag("report")
+                Text("fix findings").tag(ReviewOutcome.fix)
+            }
+            .pickerStyle(.segmented)
+            .labelsHidden()
+            .font(.ui(size: 12))
+            .padding(.horizontal, 10)
+            .padding(.vertical, 4)
+            MenuHeading(text: "Teammates")
+            if (catalog.teammates ?? []).isEmpty {
+                Text("No teammates yet. Add one on the Teammates page.")
+                    .font(.ui(size: 12)).foregroundStyle(Palette.muted)
+                    .padding(.horizontal, 10).padding(.vertical, 4)
+            }
+            ForEach(catalog.teammates ?? [], id: \.self) { t in
+                MenuRow(text: t, checked: action.teammate == t) {
+                    action.teammate = t
                     done()
                 }
             }

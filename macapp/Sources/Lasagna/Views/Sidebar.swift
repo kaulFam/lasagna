@@ -17,6 +17,8 @@ struct Sidebar: View {
                     .font(.ui(size: 14, weight: .semibold))
                     .foregroundStyle(Palette.titleFG ?? Palette.text)
                 Spacer()
+                IconButton(symbol: "sidebar.left", help: "Hide Sidebar (⌃⌘S)") { store.toggleSidebar() }
+                    .padding(.trailing, 8)
             }
             .frame(height: Theme.topBar)
             // A theme with a title bar (Windows) colours the header the
@@ -45,7 +47,7 @@ struct Sidebar: View {
             ScrollView {
                 LazyVStack(spacing: 2) {
                     ForEach(store.shownWorks) { w in
-                        WorkRow(work: w, lastActive: store.activity[w.id], selected: w.id == store.selectedID && !store.showWorkflows)
+                        WorkRow(work: w, lastActive: store.activity[w.id], selected: w.id == store.selectedID && !store.showWorkflows && !store.showTeammates)
                             .onTapGesture { store.select(w.id) }
                             .help(w.isOffline ? "\(w.node ?? "That machine") is offline" : "")
                             .contextMenu { WorkMenu(work: w) }
@@ -77,6 +79,10 @@ struct Sidebar: View {
                         help: "Workflows · \(store.workflowsOn) on", active: store.showWorkflows) {
                     Text(store.workflowsOn == 0 ? "" : "\(store.workflowsOn) on").foregroundStyle(Palette.faint)
                 } action: { store.openWorkflows() }
+                FootRow(symbol: TeammateSymbol.name, title: "Teammates",
+                        help: "Teammates · how the people you work with review", active: store.showTeammates) {
+                    Text(store.teammates.isEmpty ? "" : "\(store.teammates.count)").foregroundStyle(Palette.faint)
+                } action: { store.openTeammates() }
                 MachinesButton()
                 SettingsLink {
                     FootLabel(symbol: "gearshape", title: "Settings", active: false) {
@@ -121,6 +127,8 @@ struct WorkMenu: View {
         .disabled(work.isOffline)
         Button("Open Folder in Finder") { store.openFolder(work) }
             .disabled(work.isRemote || (work.folder ?? "").isEmpty)
+        Menu("Get a teammate's take") { TakeMenuItems(work: work) }
+            .disabled(work.isRemote)
         Divider()
         MoveMenuItems(work: work)
         Button("Complete…") { store.sheet = .complete(work.id) }

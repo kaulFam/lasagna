@@ -156,4 +156,5 @@ func (s *Server) refresh() {
 	if now, err := s.Store.List(); err == nil {
 		s.evalWorkflows(now)
 	}
+	s.maybeReviewerNotes()
 }

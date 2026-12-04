@@ -322,6 +322,8 @@ func (m model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 			m.pop(32, "dialog", "machines")
 		case "W":
 			m.pop(30, "dialog", "workflows")
+		case "T":
+			m.pop(30, "dialog", "teammates")
 		case "/":
 			m.searching = true
 		case "esc":
@@ -519,7 +521,7 @@ func Truncate(s string, n int) string {
 // summaryLines is the most a card shows of a summary.
 const summaryLines = 5
 
-const railHelp = "↵ switch (resumes an ended agent) · n new · e edit · a image · l link · p pin · b builds on · x complete · / search · h history · M machines · w web · t theme · W workflows · f fit · q leave · lasagna stop ends everything"
+const railHelp = "↵ switch (resumes an ended agent) · n new · e edit · a image · l link · p pin · b builds on · x complete · / search · h history · M machines · w web · t theme · W workflows · T teammates · f fit · q leave · lasagna stop ends everything"
 
 // frame is the rail as drawn: the header, the blocks under it (cards and
 // "more" markers), which work each block is (-1 for a marker), and the help.

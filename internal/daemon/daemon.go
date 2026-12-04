@@ -136,6 +136,7 @@ func (s *Server) routes(guard func(http.HandlerFunc) http.HandlerFunc) http.Hand
 	mux := http.NewServeMux()
 	s.webRoutes(mux, guard)
 	s.workflowRoutes(mux, guard)
+	s.teammateRoutes(mux, guard)
 	s.updateRoutes(mux, guard)
 	mux.HandleFunc("GET /health", func(w http.ResponseWriter, _ *http.Request) {
 		writeJSON(w, http.StatusOK, map[string]any{"ok": true, "socket": s.Tmux.Socket,

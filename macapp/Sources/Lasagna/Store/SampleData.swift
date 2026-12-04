@@ -433,6 +433,8 @@ enum SampleData {
         let s = AppStore(client: DaemonClient(config: DaemonConfig(
             home: FileManager.default.temporaryDirectory.appendingPathComponent("lasagna-sample"),
             addr: "127.0.0.1:9", token: "sample")))
+        s.remembersSidebar = false
+        s.sidebarCollapsed = false
         s.state.works = works
         for w in works {
             let items = w.id == "w-324c" ? chat : w.id == "mini:w-92fa" ? liveChat : w.id == "w-cac8" ? [routedChat] : []
