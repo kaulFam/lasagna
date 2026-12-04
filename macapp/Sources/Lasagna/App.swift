@@ -20,6 +20,17 @@ struct LasagnaApp: App {
         .defaultSize(width: 1360, height: 860)
         .commands { LasagnaCommands(store: store) }
 
+        // A work in a window of its own. One window per work: opening a
+        // work that has one brings that window forward.
+        WindowGroup("Work", id: "work", for: String.self) { $id in
+            if let id {
+                WorkWindowRoot(workID: id)
+                    .environment(store)
+            }
+        }
+        .windowStyle(.hiddenTitleBar)
+        .defaultSize(width: 920, height: 780)
+
         Settings {
             SettingsView()
                 .environment(store)
@@ -59,6 +70,14 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         Updater.finishStagedUpdate()
     }
 
+    /// Quitting closes the pop-outs; they stay saved to reopen next time.
+    func applicationWillTerminate(_ notification: Notification) {
+        MainActor.assumeIsolated {
+            store?.saveWorkWindows()
+            store?.terminating = true
+        }
+    }
+
     // The menu bar item stays when the window is closed.
     func applicationShouldTerminateAfterLastWindowClosed(_ sender: NSApplication) -> Bool { false }
 
@@ -77,41 +96,67 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
 
 struct LasagnaCommands: Commands {
     let store: AppStore
+    /// The pane of the window in front: a pop-out's, or nil for the main
+    /// window (or none).
+    @FocusedValue(\.workPane) private var focusedPane
+
+    private var pane: WorkPane { focusedPane ?? store.main }
+    /// The work the window in front shows.
+    private var current: Work? { (pane.popout ?? store.selectedID).flatMap { store.work($0) } }
+
+    /// Moving between works happens in the main window: from a pop-out it
+    /// comes forward first.
+    private func inMain(_ run: () -> Void) {
+        if pane.isPopout { store.bringForward() }
+        run()
+    }
 
     var body: some Commands {
         CommandGroup(replacing: .appInfo) {
             AppMenuItems(store: store)
         }
         CommandGroup(replacing: .newItem) {
-            Button("New Work…") { store.sheet = .newWork }
-                .keyboardShortcut("n")
+            // Always in the main window, brought forward.
+            Button("New Work…") {
+                store.bringForward()
+                store.sheet = .newWork
+            }
+            .keyboardShortcut("n")
         }
         CommandMenu("Work") {
-            Button(store.showTerminal ? "Show Chat" : "Show Terminal") { store.showTerminal.toggle() }
+            Button(pane.showTerminal ? "Show Chat" : "Show Terminal") { pane.showTerminal.toggle() }
                 .keyboardShortcut("t")
-                .disabled(store.selected == nil)
-            Button("Edit Summary") { store.editingSummary = true }
+                .disabled(current == nil)
+            Button("Edit Summary") { pane.editingSummary = true }
                 .keyboardShortcut("e")
-                .disabled(store.selected == nil || store.selected?.isOffline == true)
-            Button("Add Link…") { if let id = store.selectedID { store.sheet = .addLink(id) } }
+                .disabled(current == nil || current?.isOffline == true)
+            Button("Add Link…") { if let id = current?.id { store.sheet = .addLink(id) } }
                 .keyboardShortcut("l")
-                .disabled(store.selected == nil || store.selected?.isOffline == true)
-            Button("Complete…") { if let id = store.selectedID { store.sheet = .complete(id) } }
+                .disabled(current == nil || current?.isOffline == true)
+            Button("Complete…") { if let id = current?.id { store.sheet = .complete(id) } }
                 .keyboardShortcut(.delete, modifiers: .command)
-                .disabled(store.selected == nil || store.selected?.isOffline == true)
+                .disabled(current == nil || current?.isOffline == true)
+            if let id = pane.popout {
+                Button("Move Back to Main Window") { store.popIn(id) }
+            } else {
+                Button("Open in New Window") { if let id = current?.id { store.popOut(id) } }
+                    .disabled(current == nil)
+            }
             Divider()
             // ⌥⌘ rather than ⌘ alone: ⌘↑ and ⌘↓ (and ⌥↑ and ⌥↓) move the
             // cursor in the composer. ⌘[ and ⌘] still work too.
-            Button("Previous Work") { store.selectNext(-1) }
+            Button("Previous Work") { inMain { store.selectNext(-1) } }
                 .keyboardShortcut(.upArrow, modifiers: [.command, .option])
-            Button("Next Work") { store.selectNext(1) }
+            Button("Next Work") { inMain { store.selectNext(1) } }
                 .keyboardShortcut(.downArrow, modifiers: [.command, .option])
             ForEach(1..<10) { n in
-                Button("Work \(n)") { store.selectIndex(n - 1) }
+                Button("Work \(n)") { inMain { store.selectIndex(n - 1) } }
                     .keyboardShortcut(KeyEquivalent(Character(String(n))))
             }
             Divider()
-            Button("Go to Work…") { store.showSwitcher = true }
+            // The switcher lives in the main window; picking a work that
+            // has its own window brings that window forward.
+            Button("Go to Work…") { inMain { store.showSwitcher = true } }
                 .keyboardShortcut("k")
             Button("Search Works") { NotificationCenter.default.post(name: .focusSearch, object: nil) }
                 .keyboardShortcut("f")
@@ -124,8 +169,12 @@ struct LasagnaCommands: Commands {
         CommandGroup(after: .sidebar) {
             Button(store.sidebarCollapsed ? "Show Sidebar" : "Hide Sidebar") { store.toggleSidebar() }
                 .keyboardShortcut("s", modifiers: [.command, .control])
-            Button(store.showDetails ? "Hide Details" : "Show Details") { store.showDetails.toggle() }
+                .disabled(pane.isPopout)
+            Button(pane.showDetails ? "Hide Details" : "Show Details") { pane.showDetails.toggle() }
                 .keyboardShortcut("0", modifiers: [.command, .option])
+            Divider()
+            Button("Arrange Work Windows") { store.arrangeWorkWindows() }
+                .disabled(store.popouts.isEmpty)
         }
     }
 }
@@ -161,8 +210,11 @@ struct RootView: View {
         }
         .background(Palette.canvas)
         .ignoresSafeArea(.container, edges: .top)
+        .environment(store.main)
+        .focusedSceneValue(\.workPane, store.main)
         .onAppear {
             store.openMainWindow = { openWindow(id: "main") }
+            store.openWorkWindow = { openWindow(id: "work", value: $0) }
             store.openSettingsWindow = { openSettings() }
             store.updates.openWindow = {
                 openWindow(id: "update")
@@ -170,16 +222,10 @@ struct RootView: View {
             }
             store.updates.closeWindow = { dismissWindow(id: "update") }
         }
-        .sheet(item: $store.sheet) { kind in
-            switch kind {
-            case .newWork: NewWorkSheet()
-            case .complete(let id): CompleteSheet(workID: id)
-            case .history: HistoryView()
-            case .addLink(let id): AddLinkSheet(workID: id)
-            case .diff(let id): DiffSheet(workID: id)
-            case .ship(let id): ShipSheet(workID: id)
-            case .move(let id, let machine): MoveSheet(workID: id, machine: machine)
-            }
+        // Sheets about a work in its own window show there instead.
+        .sheet(item: Binding(get: { store.sheet.flatMap { store.sheetHost($0) == nil ? $0 : nil } },
+                             set: { if $0 == nil { store.sheet = nil } })) { kind in
+            SheetContent(kind: kind)
         }
     }
 

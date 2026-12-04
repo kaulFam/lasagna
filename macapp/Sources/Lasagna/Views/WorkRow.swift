@@ -6,6 +6,8 @@ struct WorkRow: View {
     let work: Work
     var lastActive: Date?
     var selected = false
+    /// The work is open in a window of its own; clicking brings it forward.
+    var inWindow = false
     @State private var hovering = false
 
     /// The selected row's text, when the theme gives it a colour of its
@@ -25,6 +27,13 @@ struct WorkRow: View {
                         .foregroundStyle(selectedText ?? Palette.faint)
                 }
                 Spacer(minLength: 6)
+                if inWindow {
+                    Image(systemName: "macwindow")
+                        .font(.ui(size: 10, weight: .semibold))
+                        .foregroundStyle(selectedText ?? Palette.muted)
+                        .help("In its own window: click to bring it forward")
+                        .accessibilityLabel("In its own window")
+                }
                 if work.isPinned {
                     Image(systemName: "pin.fill")
                         .font(.ui(size: 9, weight: .semibold))

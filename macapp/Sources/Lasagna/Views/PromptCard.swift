@@ -58,7 +58,7 @@ struct PromptCard: View {
                 Text("from the \(s) agent").font(Theme.meta).foregroundStyle(Palette.muted)
             }
             Spacer()
-            Button("Answer in terminal") { store.showTerminal = true }
+            Button("Answer in terminal") { store.pane(for: work.id).showTerminal = true }
                 .buttonStyle(.plain)
                 .font(.ui(size: 12))
                 .foregroundStyle(Palette.muted)

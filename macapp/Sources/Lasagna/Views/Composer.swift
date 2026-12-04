@@ -160,7 +160,7 @@ struct Composer: View {
         .confirmationDialog("Interrupt the agent?", isPresented: $askInterrupt) {
             Button("Interrupt") {
                 interruptConfirmed = true
-                store.interrupt()
+                store.interrupt(work.id)
             }
         } message: {
             Text("Esc stops what the agent is doing, as Esc does in the terminal.")
@@ -225,7 +225,7 @@ struct Composer: View {
     private func submit() {
         let t = text.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !t.isEmpty, !disabled else { return }
-        store.send(t)
+        store.send(t, to: work.id)
         text = ""
         store.drafts.clear(work.id)
     }
@@ -233,7 +233,7 @@ struct Composer: View {
     private func interrupt() {
         guard !work.isOffline else { return }
         if interruptConfirmed {
-            store.interrupt()
+            store.interrupt(work.id)
         } else {
             askInterrupt = true
         }
@@ -244,7 +244,7 @@ struct Composer: View {
         uploading = true
         Task {
             for (name, data) in files {
-                if let path = await store.attach(name: name, data: data) {
+                if let path = await store.attach(work.id, name: name, data: data) {
                     text += (text.isEmpty || text.hasSuffix(" ") || text.hasSuffix("\n") ? "" : " ") + path + " "
                 }
             }

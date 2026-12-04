@@ -201,10 +201,39 @@ final class AppStore {
     var providers: [Provider] = []
     var completedCount = 0
     var search = ""
-    var showTerminal = false
-    var showDetails = true
+    /// The main window's chat-or-terminal, summary editing and details
+    /// panel. Each pop-out has a pane of its own.
+    let main = WorkPane()
+    var showTerminal: Bool {
+        get { main.showTerminal }
+        set { main.showTerminal = newValue }
+    }
+    var showDetails: Bool {
+        get { main.showDetails }
+        set { main.showDetails = newValue }
+    }
+    var editingSummary: Bool {
+        get { main.editingSummary }
+        set { main.editingSummary = newValue }
+    }
     var sheet: SheetKind?
-    var editingSummary = false
+
+    /// Works open in windows of their own, in the order they popped out. A
+    /// work is never in two places: the main window doesn't show these.
+    var popouts: [String] = []
+    /// Each pop-out's pane, by work.
+    @ObservationIgnored var popoutPanes: [String: WorkPane] = [:]
+    /// Each pop-out's window, once it is up, and the frame it opens at.
+    @ObservationIgnored var popoutWindows: [String: WeakWindow] = [:]
+    @ObservationIgnored var popoutFrames: [String: CGRect] = [:]
+    /// Opens a work's own window; set by the main window.
+    @ObservationIgnored var openWorkWindow: ((String) -> Void)?
+    /// Set once the pop-outs saved last time were looked at, so they
+    /// aren't written over before then.
+    @ObservationIgnored var restoredWorkWindows = false
+    /// Set while the app quits: its windows closing don't pop works back in.
+    @ObservationIgnored var terminating = false
+    @ObservationIgnored var savedWindows = SavedWorkWindows()
     /// The last action's error, shown over the chat until dismissed.
     var error: String?
     /// A line of news about the last action, such as the PR it opened.
@@ -323,13 +352,25 @@ final class AppStore {
     @discardableResult
     func registerHotKey() -> Bool { hotKey?.register(settings.hotKey) ?? false }
 
-    /// Brings the window to the front, opening it again if it was closed.
+    /// Brings the main window to the front, opening it again if it was
+    /// closed.
     func bringForward() {
-        NSApp.activate(ignoringOtherApps: true)
-        if let w = NSApp.windows.first(where: { $0.identifier?.rawValue.hasPrefix("main") == true && $0.isVisible }) {
+        NSApp?.activate(ignoringOtherApps: true)
+        if let w = NSApp?.windows.first(where: { $0.identifier?.rawValue.hasPrefix("main") == true && $0.isVisible }) {
             w.makeKeyAndOrderFront(nil)
         } else {
             openMainWindow?()
+        }
+    }
+
+    /// Shows a work wherever it is: its own window when it has one, else
+    /// the main window with it selected (notifications, the menu bar).
+    func reveal(_ id: String) {
+        if popouts.contains(id) {
+            focusWorkWindow(id)
+        } else {
+            bringForward()
+            if !id.isEmpty { select(id) }
         }
     }
 
@@ -380,7 +421,7 @@ final class AppStore {
             // Chats missed events while away: each loads again when opened.
             for id in state.chats.keys { state.chats[id]?.loaded = false }
             Task { await loadAppearance() }
-            if let id = selectedID {
+            for id in [selectedID].compactMap({ $0 }) + popouts {
                 // Missed while away: load the chat again.
                 state.chats[id]?.loaded = false
                 Task { await loadChat(id); await loadPrompt(id) }
@@ -423,27 +464,42 @@ final class AppStore {
         if let id = ev.id ?? ev.work?.id, ["status", "chat", "prompt", "updated"].contains(ev.type) {
             activity[id] = Date()
         }
+        if ev.type == "snapshot" || ev.type == "removed" { closeGoneWorkWindows(before: before) }
+        if ev.type == "snapshot", !restoredWorkWindows { restoreWorkWindows() }
         if ev.type == "snapshot", selectedID == nil || !state.works.contains(where: { $0.id == selectedID }) {
-            selectedID = works.first?.id
+            selectedID = firstInMain
             if let id = selectedID { Task { await opened(id) } }
         }
         if ev.type == "removed", ev.id == selectedID {
-            selectedID = works.first?.id
+            selectedID = firstInMain
         }
         if ev.type == "removed", let id = ev.id { drafts.clear(id) }
         if ev.type == "snapshot" { drafts.keep(only: Set(state.works.map(\.id))) }
-        if ev.type == "status", let id = ev.id, id == selectedID, ev.status == Status.needsInput, state.prompts[id] == nil {
+        if ev.type == "status", let id = ev.id, isShowing(id), ev.status == Status.needsInput, state.prompts[id] == nil {
             Task { await loadPrompt(id) }
         }
-        if ev.type == "status", let id = ev.id, id == selectedID, !changingMode {
+        if ev.type == "status", let id = ev.id, isShowing(id), !changingMode {
             // A turn's start or end can change the model or the mode.
             Task { await loadAgentState(id) }
         }
     }
 
-    /// The work in front of the user: the selected one while the app is
-    /// active. It gets no notification.
-    var front: String? { NSApp.isActive ? selectedID : nil }
+    /// The work in front of the user while the app is active: the key
+    /// pop-out's, else the main window's. It gets no notification.
+    var front: String? {
+        guard let app = NSApp, app.isActive else { return nil }
+        if let key = app.keyWindow, let id = popoutWindows.first(where: { $0.value.window === key })?.key {
+            return id
+        }
+        return selectedID
+    }
+
+    /// The work is on screen somewhere: selected in the main window or in
+    /// a window of its own.
+    func isShowing(_ id: String) -> Bool { id == selectedID || popouts.contains(id) }
+
+    /// The first work the main window can show.
+    private var firstInMain: String? { works.first { !popouts.contains($0.id) }?.id }
 
     func updateDock() {
         let n = waiting.count
@@ -501,12 +557,10 @@ final class AppStore {
     private func perform(_ action: Notifier.Action) {
         switch action {
         case .open(let work):
-            bringForward()
-            if !work.isEmpty { select(work) }
+            reveal(work)
         case .answer(let work, let seen, let key):
             guard !key.isEmpty else {
-                bringForward()
-                select(work)
+                reveal(work)
                 return
             }
             Task {
@@ -514,8 +568,7 @@ final class AppStore {
                     try await client.answer(work, Answer(seen: seen, choose: key))
                 } catch {
                     // Changed or gone since: show it.
-                    bringForward()
-                    select(work)
+                    reveal(work)
                     await loadPrompt(work)
                 }
             }
@@ -526,7 +579,13 @@ final class AppStore {
 
     // MARK: selection and chat
 
+    /// Shows a work in the main window. One in a window of its own has
+    /// that window brought forward instead.
     func select(_ id: String?) {
+        if let id, popouts.contains(id) {
+            focusWorkWindow(id)
+            return
+        }
         if id != nil {
             showWorkflows = false
             showTeammates = false
@@ -543,10 +602,11 @@ final class AppStore {
     }
 
     func selectNext(_ step: Int) {
-        if let id = WorkNav.neighbour(of: selectedID, step: step, in: shownWorks) { select(id) }
+        let inMain = shownWorks.filter { !popouts.contains($0.id) }
+        if let id = WorkNav.neighbour(of: selectedID, step: step, in: inMain) { select(id) }
     }
 
-    private func opened(_ id: String) async {
+    func opened(_ id: String) async {
         await loadChat(id)
         await loadPrompt(id)
         await loadAgentState(id)
@@ -593,16 +653,20 @@ final class AppStore {
         }
     }
 
-    func send(_ text: String) {
-        guard let id = selectedID else { return }
-        // A command that opens its own screen (/model, /mcp, ...) shows up
-        // in the terminal, so go there.
+    /// Sends a message to a work. A command that opens its own screen
+    /// (/model, /mcp, ...) shows up in the terminal, so the window showing
+    /// the work goes there.
+    func send(_ text: String, to id: String) {
         let opens = SlashMenu.opensTerminal(text, commands: commands[id] ?? [])
         run {
             try await self.client.sendText(id, text)
-            if opens { self.showTerminal = true }
+            if opens { self.pane(for: id).showTerminal = true }
         }
     }
+
+    /// The pane of the window showing a work: its pop-out's, else the main
+    /// window's.
+    func pane(for id: String) -> WorkPane { popouts.contains(id) ? popoutPane(id) : main }
 
     /// Each work's slash commands, as its daemon lists them.
     var commands: [String: [SlashCommand]] = [:]
@@ -619,14 +683,14 @@ final class AppStore {
         }
     }
 
-    func interrupt() {
-        guard let id = selectedID else { return }
+    func interrupt(_ id: String) {
         run { try await self.client.keys(id, ["Escape"]) }
     }
 
-    /// Uploads an image and returns the path the agent reads it at.
-    func attach(name: String, data: Data) async -> String? {
-        guard let w = selected else { return nil }
+    /// Uploads an image to a work and returns the path the agent reads it
+    /// at.
+    func attach(_ id: String, name: String, data: Data) async -> String? {
+        guard let w = work(id) else { return nil }
         do {
             let a = try await client.attach(w.id, name: name, data: data)
             if let folder = w.folder, !folder.isEmpty, !w.isRemote {
