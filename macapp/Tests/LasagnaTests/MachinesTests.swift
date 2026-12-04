@@ -115,4 +115,10 @@ final class NewMachineDraftTests: XCTestCase {
         XCTAssertEqual(CloudFormat.price(p, vcpu: 8, memoryGib: 16), 8 * 0.0504 + 16 * 0.0162, accuracy: 0.0001)
         XCTAssertEqual(CloudFormat.hourly(0.6624), "$0.66/h")
     }
+
+    func testDestroyConfirmationNamesTheWorks() {
+        XCTAssertEqual(destroyWorks(0), "")
+        XCTAssertEqual(destroyWorks(1), " 1 work builds here; it'll move back to this Mac.")
+        XCTAssertEqual(destroyWorks(2), " 2 works build here; they'll move back to this Mac.")
+    }
 }

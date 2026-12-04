@@ -317,7 +317,8 @@ func runHours(rec boxMeter, running bool, now time.Time) float64 {
 
 // meterBoxes keeps every cloud box's running-time meter current, whether
 // or not anyone has the app open, so a box that ran and then stopped
-// itself is still charged for the hours it ran.
+// itself is still charged for the hours it ran. It also moves the works of
+// a box deleted at the provider back to this Mac.
 func (s *Server) meterBoxes(ctx context.Context) {
 	t := time.NewTicker(2 * time.Minute)
 	defer t.Stop()
@@ -325,6 +326,7 @@ func (s *Server) meterBoxes(ctx context.Context) {
 		if entries, _ := os.ReadDir(filepath.Join(s.StateDir, "boxes")); len(entries) > 0 {
 			s.cloudMachines(ctx)
 		}
+		s.checkGoneBoxes(ctx)
 		select {
 		case <-ctx.Done():
 			return
@@ -702,6 +704,8 @@ func (s *Server) settle(p cloud.Provider, id, action string) {
 		if action == "delete" && msg == "" {
 			_ = os.Remove(s.boxPath(id))
 			_ = os.Remove(s.meterPath(id))
+			// Works still pointing at it build on this Mac again.
+			s.detachBox(id)
 			s.forgetMachines()
 			return
 		}

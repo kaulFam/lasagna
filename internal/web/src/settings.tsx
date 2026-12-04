@@ -525,6 +525,11 @@ function BoxSyncSection({ sync, works, onPick }: any) {
   );
 }
 
+// destroyWorks is what the Destroy confirmation says about the works
+// building on a box: they move back to this Mac.
+const destroyWorks = (n: number) => n === 1 ? " 1 work builds here; it'll move back to this Mac." :
+  n > 1 ? ` ${n} works build here; they'll move back to this Mac.` : '';
+
 // A build box: provider, size, both prices, what it was made for, what it's
 // doing (a spinner while anything is under way), what it installed, and
 // Start, Stop, Re-run setup and Destroy.
@@ -578,7 +583,7 @@ function CloudBoxCard({ m, box, works, providers, onRefresh, onPick }: any) {
         done={(ok: boolean) => { setResizing(false); if (ok) onRefresh(); }} /> : confirm ? (
         <div class="confirm">
           <b>Destroy {m.name}?</b>
-          <span class="small muted">The box and everything on its disk are deleted at {prov}. Your repos on this Mac aren't touched.</span>
+          <span class="small muted">The box and everything on its disk are deleted at {prov}. Your repos on this Mac aren't touched.{destroyWorks((box.sync?.works || []).length)}</span>
           <div class="row"><button class="btn" onClick={() => setConfirm(false)}>Cancel</button><button class="btn danger" onClick={() => act('delete')}>Destroy</button></div>
         </div>
       ) : (

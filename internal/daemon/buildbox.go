@@ -222,13 +222,18 @@ func (s *Server) PrepareBox(ctx context.Context, workID string, wait bool) (api.
 	err = s.wakeBox(ctx, p, b.ID, wait)
 	// The chat shows "Waking <box>…" while it starts, and stops once it runs.
 	s.announceBox(w.ID)
+	if err == nil {
+		err = s.refreshSSH(ctx, p, b.ID)
+	}
 	if err != nil {
 		if errors.Is(err, errBoxWaking) {
 			return out, err
 		}
-		return s.fallback(out, err)
-	}
-	if err := s.refreshSSH(ctx, p, b.ID); err != nil {
+		if errors.Is(err, cloud.ErrNotFound) {
+			// The box is gone: the work builds on this Mac from now on.
+			s.boxGone(b.ID)
+			return api.BoxPrepare{Local: true, Reason: firstNonEmpty(b.Name, b.ID) + " no longer exists, so this work builds on this Mac now"}, nil
+		}
 		return s.fallback(out, err)
 	}
 	out.SSHConfig = boxsync.ConfigPath(s.StateDir)
@@ -317,7 +322,9 @@ func (s *Server) wakeBox(ctx context.Context, p cloud.Provider, id string, wait 
 	switch m.State {
 	case cloud.Running:
 		return nil
-	case cloud.Failed, cloud.Deleting, cloud.Gone:
+	case cloud.Gone:
+		return fmt.Errorf("%w: it's gone", cloud.ErrNotFound)
+	case cloud.Failed, cloud.Deleting:
 		return fmt.Errorf("it's %s", m.State)
 	}
 	b := s.box(id)

@@ -648,6 +648,16 @@ struct SizeStepper: View {
 
 // MARK: - Cloud machine card
 
+/// What the Destroy confirmation says about the works building on a box:
+/// they move back to this Mac.
+func destroyWorks(_ n: Int) -> String {
+    switch n {
+    case 0: return ""
+    case 1: return " 1 work builds here; it'll move back to this Mac."
+    default: return " \(n) works build here; they'll move back to this Mac."
+    }
+}
+
 /// A cloud machine in Machines: provider, state, how far it got coming up,
 /// size, price and cost so far, and Start, Stop and Destroy.
 /// What a build box is doing, in one place, so the sidebar row and the
@@ -863,7 +873,7 @@ struct CloudMachineCard: View {
         .confirmationDialog("Destroy \(machine.name)?", isPresented: $confirmDestroy) {
             Button("Destroy", role: .destructive) { act("delete") }
         } message: {
-            Text("The box and everything on its disk are deleted at \(box.provider.capitalized). Your repos on this Mac aren't touched.")
+            Text("The box and everything on its disk are deleted at \(box.provider.capitalized). Your repos on this Mac aren't touched." + destroyWorks(box.sync?.works?.count ?? 0))
         }
     }
 
