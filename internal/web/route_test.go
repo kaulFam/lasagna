@@ -19,6 +19,10 @@ func TestWorkHash(t *testing.T) {
 	if err != nil {
 		t.Skip("node isn't installed")
 	}
+	// A version manager's shim can be on PATH with no Node behind it.
+	if exec.Command(node, "--version").Run() != nil {
+		t.Skip("node doesn't run here")
+	}
 	_, file, _, _ := runtime.Caller(0)
 	src := filepath.Join(filepath.Dir(file), "src")
 	checks := `
