@@ -63,3 +63,25 @@ func TestDownloadChecksMatch(t *testing.T) {
 		t.Fatalf("mismatch: err = %v", err)
 	}
 }
+
+// Stable takes the newest full release; beta the newest of all. Drafts
+// and tags that aren't versions are never taken.
+func TestPickChannel(t *testing.T) {
+	rs := []Release{
+		{Tag: "v0.5.0-beta.2", Prerelease: true},
+		{Tag: "v0.6.0", Draft: true},
+		{Tag: "nightly", Prerelease: true},
+		{Tag: "v0.4.1"},
+		{Tag: "v0.5.0-beta.1", Prerelease: true},
+		{Tag: "v0.4.0"},
+	}
+	if r, _ := Pick(rs, ChannelStable); r.Tag != "v0.4.1" {
+		t.Errorf("stable picked %s", r.Tag)
+	}
+	if r, _ := Pick(rs, ChannelBeta); r.Tag != "v0.5.0-beta.2" {
+		t.Errorf("beta picked %s", r.Tag)
+	}
+	if newer, ok := Newer("v0.5.0", "v0.5.0-beta.2"); !newer || !ok {
+		t.Error("a release should be newer than its betas")
+	}
+}

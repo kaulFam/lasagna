@@ -175,6 +175,24 @@ enum SampleData {
                                            PromptOption(key: "2", label: "A new branch", description: "Stacked on main")],
                                  other: "3", seen: "s2")
 
+    /// A newer release on the stable channel, as GET /updates says.
+    static let updateStatus = UpdateStatus(
+        current: "v0.4.2", latest: "v0.5.0", name: "v0.5.0",
+        notes: """
+        ## What's new
+        - **Software Update**: Lasagna > Check for Updates… shows what's new and installs it in place.
+        - Workflows can now ask before they run.
+        - The sidebar foot keeps Completed, Workflows and Machines together.
+
+        ## Fixes
+        - A work's chat no longer jumps when an approval arrives.
+        - `lasagna update` checks every file before it replaces anything.
+        """,
+        url: "https://github.com/vaibhavkaul/lasagna/releases/tag/v0.5.0",
+        checked: Int64(Date().addingTimeInterval(-25 * 60).timeIntervalSince1970),
+        previous: "v0.4.1",
+        settings: UpdateSettings(autoCheck: true, autoInstall: false, channel: UpdateSettings.stable))
+
     static let nodes = [Node(id: "n1", name: "mini", connected: true, version: "v0.3.0", features: ["update", "move"], behind: true),
                         Node(id: "n2", name: "studio", connected: false, version: "v0.2.1")]
 

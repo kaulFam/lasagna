@@ -565,7 +565,7 @@ func (m model) layout() frame {
 		head += dimStyle.Render(Truncate("/"+m.query+" · esc clears", width)) + "\n"
 	}
 	if m.latest != "" {
-		head += dimStyle.Render(Truncate(m.latest+" available · U to update", width)) + "\n"
+		head += dimStyle.Render(Truncate(UpdateNotice(m.latest), width)) + "\n"
 	}
 	help := dimStyle.Render(strings.Join(wrapLines(railHelp, width), "\n"))
 	var cards []string
@@ -1001,6 +1001,11 @@ func Follow(p *tea.Program, onEvent func(api.Event) tea.Msg, onErr func(string) 
 	}
 }
 
+// UpdateNotice is the rail header's line while a newer Lasagna is out.
+func UpdateNotice(version string) string {
+	return "Lasagna " + version + " is out: update from the Mac app or run `lasagna update`"
+}
+
 // Run runs the rail until it is killed with its pane.
 func Run() error {
 	exe, err := os.Executable()
@@ -1011,8 +1016,8 @@ func Run() error {
 	// The daemon checks for a newer release once a day; ask what it knows.
 	go func() {
 		if c, err := client.Local(); err == nil {
-			if info, err := c.Info(); err == nil && info.LatestVersion != "" {
-				p.Send(eventMsg(api.Event{Type: "update", Status: info.LatestVersion}))
+			if info, err := c.Info(); err == nil && info.UpdateNotice != "" {
+				p.Send(eventMsg(api.Event{Type: "update", Status: info.UpdateNotice}))
 			}
 			if st, err := c.WebStatus(); err == nil && st.Listening != "" {
 				p.Send(eventMsg(api.Event{Type: "web", Status: "on"}))

@@ -67,7 +67,13 @@ A bare `lasagna` on a machine with no config runs setup first, in the current fo
 lasagna update
 ```
 
-It checks the latest release, verifies the binary against the release's checksums, and swaps it in. Then it restarts the daemon and Lasagna's own panes (the rail, the work pane and the welcome screen); every agent keeps running. While a ticket or PR approval is waiting it refuses, so answer it first or pass `--force`. The daemon checks for a new release once a day, and the rail then says "vX available · U to update"; `U` runs the update in a popup.
+It finds the newest release on the machine's channel (Stable, or Beta for pre-releases too; Settings > General > Updates in the Mac app), downloads the binary and the Mac app into `~/.lasagna/updates/<version>/` and checks them against the release's checksums. Only then does it swap them in, each in one rename, keeping the versions it replaces in `~/.lasagna/previous/`. Then it restarts the daemon and Lasagna's own panes (the rail, the work pane and the welcome screen); every agent keeps running. A download that fails or doesn't match leaves everything as it was. While a ticket or PR approval is waiting it refuses, so answer it first or pass `--force`.
+
+- `--revert` goes back to the version the last update replaced, the same way.
+- `--json` reports each stage (checking, downloading with bytes done and total, verifying, installing, restarting, done, or error) as one JSON object per line. The Mac app's update window reads it.
+- `--download-only` stops once the release is downloaded and checked. The daemon runs it in the background when automatic installs are on.
+
+The daemon checks for a new release once a day (unless that's turned off). The Mac app then opens its update window once for that version; the rail and the web UI say "Lasagna vX is out: update from the Mac app or run `lasagna update`". `U` on the rail runs the update in a popup.
 
 ## What each agent gets
 

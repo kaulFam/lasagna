@@ -329,9 +329,7 @@ The user runs these on the real machines after release:
 
 **Icon:** a simple layered-lasagna glyph, as `.icns` built from one SVG in the repo.
 
-**Update prompt:**
-- Reads `~/.lasagna/latest-release.json`, which the daemon already keeps.
-- When a newer release exists, shows "Lasagna vX is out · Update", which runs `lasagna update` and then relaunches.
+**Update prompt:** (replaced since by the update window: see Software update below.)
 
 ### PR B by-hand checklist
 
@@ -373,3 +371,13 @@ Built on PR A and PR B, with the same no-regression rules.
 - **Claude Code changes its dialog layout.** The dialog parser lives in one file and has screen fixtures. If it fails, the card shows "Answer in the terminal", with a ⌘T button. Nothing is pressed blind.
 - **Transcript format changes.** The parser skips unknown lines, and tests pin the formats we know. A work whose transcript can't be read shows the terminal view by default.
 - **The app can't be checked by eye from automation.** No GUI apps run in the background on Vaibhav's machine. Each PR ends with the checklist above, run by hand.
+
+## Software update
+
+- **Lasagna > Check for Updates…** and **About Lasagna** sit in the app menu. The About window shows the version and build, Check for Updates and a link to the releases.
+- The update window follows Sparkle's layout, built natively: the icon, "A new version of Lasagna is available!", "**vX** is available; you have vY", the release notes rendered from the GitHub release's Markdown, Skip This Version, Remind Me Later and Install and Relaunch, and "Automatically download and install updates in the future".
+- It opens on a manual check, and by itself once per new version (GET /updates says when). Remind Me Later waits a day; Skip This Version waits for a newer version. A manual check with nothing newer says "You're up to date: Lasagna vX".
+- Install and Relaunch runs `lasagna update --json` and shows its stages in the same window: Downloading (MB of MB), Verifying, Installing, Relaunching. On a failure it shows the error and Try Again; nothing was replaced. The new app waits beside the running one as `.Lasagna-next.app`, and a small helper swaps it in once the app quits, then opens it. Quitting instead leaves the swap for the next start.
+- With automatic installs on, the daemon downloads and checks new versions in the background; the sidebar foot shows **Restart to update** and the app menu **Restart to Update**. Nothing restarts by itself.
+- Joined machines older than the version being installed are listed with **Update it too** (or "update it on that machine" for ones too old to ask). After this Mac updates, the window offers to update the ones still behind.
+- Settings > General > Updates: check automatically, download and install automatically, the channel (Stable or Beta), Last checked with Check Now, and Revert to the previous version. They live in the daemon's config, so the web UI and the TUI agree.

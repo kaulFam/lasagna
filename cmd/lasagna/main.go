@@ -63,8 +63,10 @@ const usage = `lasagna
   lasagna join <host[:port]> <code> [--name N] | --leave
                                            join this machine to a main; it keeps a connection open
   lasagna app                              open the Mac app (~/Applications/Lasagna.app)
-  lasagna update [--force]                 install the latest release and restart Lasagna's own
-                                           daemon and panes on it; agents keep running
+  lasagna update [--force] [--revert] [--json]
+                                           install the latest release and restart Lasagna's own
+                                           daemon and panes on it; agents keep running. --revert
+                                           goes back to the version the last update replaced
   lasagna bench [--cols 273 --rows 123 --reps 5]
                                            compare repaint cost with the old nested design
 

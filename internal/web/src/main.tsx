@@ -269,6 +269,8 @@ function useLive(enabled: boolean) {
   const [boxes, setBoxes] = useState<Record<string, any>>({});
   // Bumped on a "nodes" event: the machines changed.
   const [nodesTick, setNodesTick] = useState(0);
+  // Bumped on an "update" event: what GET /updates says changed.
+  const [updateTick, setUpdateTick] = useState(0);
   // The workflows' list, from "workflows" events (null until one comes).
   const [wfList, setWfList] = useState<any>(null);
   // Set once the stream has been live; reconnects counts the times it came
@@ -323,6 +325,7 @@ function useLive(enabled: boolean) {
           return;
         }
         if (ev.type === 'nodes') { setNodesTick((n) => n + 1); return; }
+        if (ev.type === 'update') { setUpdateTick((n) => n + 1); return; }
         if (ev.type === 'workflows') { setWfList(ev.workflows); return; }
         if (ev.type === 'notify') { const n = ev.notice || {}; showToast((n.title || 'Workflow') + (n.body ? ': ' + n.body : '')); return; }
         if (ev.type === 'workflow') return;
@@ -381,7 +384,28 @@ function useLive(enabled: boolean) {
     try { const p = await api(wpath(id) + '/prompt'); setPrompts((x) => ({ ...x, [id]: p && p.kind ? p : null })); } catch { /* an older daemon */ }
   }, []);
   const retry = useCallback(() => retryNow.current(), []);
-  return { works, live, everLive, reconnects, retry, chats, prompts, activity, boxes, nodesTick, wfList, setWfList, loadChat, loadOlder, loadPrompt };
+  return { works, live, everLive, reconnects, retry, chats, prompts, activity, boxes, nodesTick, updateTick, wfList, setWfList, loadChat, loadOlder, loadPrompt };
+}
+
+// "Lasagna vX is out", while the daemon knows of a newer version that
+// wasn't skipped. The update itself runs from the Mac app or the CLI;
+// dismissing hides it in this browser until the next version.
+const DISMISSED = 'lasagna.updateDismissed';
+function UpdateNotice({ live, tick }: { live: boolean; tick: number }) {
+  const [v, setV] = useState('');
+  const [gone, setGone] = useState(() => { try { return localStorage.getItem(DISMISSED) || ''; } catch { return ''; } });
+  useEffect(() => {
+    if (!live) return;
+    api('/updates').then((st: any) => setV(st && st.notice ? st.latest : '')).catch(() => setV(''));
+  }, [live, tick]);
+  if (!v || v === gone) return null;
+  const dismiss = () => { setGone(v); try { localStorage.setItem(DISMISSED, v); } catch { /* private window */ } };
+  return (
+    <div class="update-note" role="status">
+      <span class="grow">Lasagna {v} is out: update from the Mac app or run <code>lasagna update</code></span>
+      <button class="x" aria-label="Dismiss" title="Dismiss" onClick={dismiss}>×</button>
+    </div>
+  );
 }
 
 // ---- the sidebar ---------------------------------------------------------
@@ -2001,7 +2025,7 @@ function App() {
 }
 
 function Main({ onLogout }: { onLogout: () => void }) {
-  const { works, live, everLive, reconnects, retry, chats, prompts, activity, boxes, nodesTick, wfList, setWfList, loadChat, loadOlder, loadPrompt } = useLive(true);
+  const { works, live, everLive, reconnects, retry, chats, prompts, activity, boxes, nodesTick, updateTick, wfList, setWfList, loadChat, loadOlder, loadPrompt } = useLive(true);
   const [sel, setSel] = useState(new URLSearchParams(location.hash.slice(1)).get('w') || '');
   const [screen, setScreen] = useState<'list' | 'work'>(sel ? 'work' : 'list');
   const [term, setTerm] = useState(false);
@@ -2141,6 +2165,7 @@ function Main({ onLogout }: { onLogout: () => void }) {
           <button class="btn" onClick={retry}>Retry</button>
         </div>
       )}
+      <UpdateNotice live={live} tick={updateTick} />
       <Resizer pane={PANES.side} width={sideW} dir={1} style="left:var(--side-w)" onWidth={setSideW} />
       {w && details && <Resizer pane={PANES.details} width={detailsW} dir={-1} style="left:calc(100% - var(--details-w))" onWidth={setDetailsW} />}
       <Sidebar works={works} sel={sel} live={live} activity={activity} nodes={nodes} machines={machines} completed={completed}

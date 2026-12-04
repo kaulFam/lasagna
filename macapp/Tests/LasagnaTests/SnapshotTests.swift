@@ -202,6 +202,17 @@ final class SnapshotTests: XCTestCase {
             .environment(SampleData.store())), CGSize(width: 760, height: 420)),
             ("new-work-helpers", AnyView(NewWorkSheet(previewHelpers: SampleData.helpers).environment(SampleData.store())),
              CGSize(width: 520, height: 540)),
+            ("update-available", AnyView(UpdateWindow().environment(updateStore(.available))), CGSize(width: 640, height: 500)),
+            ("update-downloading", AnyView(UpdateWindow().environment(updateStore(.working(UpdateProgress(
+                step: .downloading, done: 13_002_342, total: 32_505_856, detail: "Lasagna.app.zip", version: "v0.5.0"))))),
+             CGSize(width: 520, height: 210)),
+            ("update-error", AnyView(UpdateWindow().environment(updateStore(.failed(
+                "Lasagna.app.zip doesn't match the release's checksum; nothing was installed", retry: .install)))),
+             CGSize(width: 520, height: 260)),
+            ("update-up-to-date", AnyView(UpdateWindow().environment(updateStore(.upToDate, latest: nil))), CGSize(width: 440, height: 140)),
+            ("settings-updates", AnyView(Form { UpdateSettingsSection() }.formStyle(.grouped)
+                .environment(updateStore(.idle))), CGSize(width: 620, height: 400)),
+            ("footer-restart-to-update", AnyView(Sidebar().environment(updateStore(.idle, staged: true))), CGSize(width: 280, height: 560)),
         ]
         for (name, view, size) in sheets {
             for dark in [true, false] {
@@ -267,6 +278,22 @@ final class SnapshotTests: XCTestCase {
         let rgb = try XCTUnwrap(UInt32(try canvas(), radix: 16))
         XCTAssertLessThan(rgb >> 16, 0x20)
         XCTAssertGreaterThan(rgb & 0xff, 0x90)
+    }
+
+    /// The sample store with an update in the given state.
+    private func updateStore(_ phase: UpdatePhase, latest: String? = "v0.5.0", staged: Bool = false) -> AppStore {
+        let s = SampleData.store()
+        var st = SampleData.updateStatus
+        st.latest = latest
+        if latest == nil { st.current = "v0.5.0" }
+        st.notice = latest != nil
+        if staged {
+            st.staged = latest
+            st.settings.autoInstall = true
+        }
+        s.updates.status = st
+        s.updates.phase = phase
+        return s
     }
 
     private func keep(_ png: Data, _ name: String) throws {

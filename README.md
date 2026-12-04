@@ -316,7 +316,9 @@ Scripts and other agents can drive the same thing from the command line: `lasagn
 
 | To | Do |
 | --- | --- |
-| Update | `lasagna update`, or `U` on the rail when it says there's a new version. Agents keep running. Then quit the Mac app (⌘Q; closing the window leaves it in the menu bar) and open it again. With more than one Mac, **Update all** in Settings > Machines updates the joined ones from the main. |
+| Update | In the Mac app, **Lasagna > Check for Updates…**. It shows the release notes and installs with **Install and Relaunch**: download, check against the release's checksums, install, relaunch. Agents keep running; only the app and the daemon restart. Without the app, `lasagna update` (or `U` on the rail). Joined machines that are behind are listed with **Update it too**, and **Update all** in Settings > Machines updates them from the main. |
+| Choose how | Settings > General > Updates: check automatically (on by default), download and install automatically (then the sidebar shows **Restart to update** and nothing restarts by itself), and the channel: Stable, or Beta for pre-releases too. |
+| Go back | Settings > General > Updates > **Revert to vX**, or `lasagna update --revert`. The last update keeps the version it replaced in `~/.lasagna/previous/`. |
 | Stop everything | `lasagna stop`. It lists what it will end and asks first. Your works are kept, and opening one resumes it. |
 | Remove everything | `lasagna uninstall`. It lists what goes, and won't run while a work holds changes that exist nowhere else. |
 

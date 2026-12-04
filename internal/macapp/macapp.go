@@ -83,23 +83,50 @@ func Install(tag, dir string) (Result, error) {
 	if _, err := os.Stat(filepath.Join(got, "Contents", "Info.plist")); err != nil {
 		return 0, fmt.Errorf("%s holds no %s", Asset, Name)
 	}
+	return Place(got, dir)
+}
+
+// Place moves a checked app (in a folder on dir's volume) into dir:
+// replacing the app there in two renames, putting the old one back if the
+// second fails, or, while that app runs, beside it as .Lasagna-next.app.
+func Place(got, dir string) (Result, error) {
 	app := filepath.Join(dir, Name)
 	if Running(app) {
 		next := filepath.Join(dir, Staged)
 		_ = os.RemoveAll(next)
 		return Waiting, os.Rename(got, next)
 	}
-	old := filepath.Join(tmp, "old.app")
-	if err := os.Rename(app, old); err != nil && !errors.Is(err, os.ErrNotExist) {
+	old, err := os.MkdirTemp(dir, ".lasagna-old-")
+	if err != nil {
+		return 0, err
+	}
+	defer os.RemoveAll(old)
+	if err := os.Rename(app, filepath.Join(old, Name)); err != nil && !errors.Is(err, os.ErrNotExist) {
 		return 0, err
 	}
 	if err := os.Rename(got, app); err != nil {
-		_ = os.Rename(old, app)
+		_ = os.Rename(filepath.Join(old, Name), app)
 		return 0, err
 	}
 	_ = os.RemoveAll(filepath.Join(dir, Staged))
 	return Installed, nil
 }
+
+// Copy copies an app bundle, keeping its links, modes and signature: with
+// ditto on a Mac, cp -R elsewhere.
+func Copy(src, dst string) error {
+	cmd := exec.Command("cp", "-R", src, dst)
+	if p, err := exec.LookPath("ditto"); err == nil {
+		cmd = exec.Command(p, src, dst)
+	}
+	if out, err := cmd.CombinedOutput(); err != nil {
+		return fmt.Errorf("copying %s: %v: %s", filepath.Base(src), err, strings.TrimSpace(string(out)))
+	}
+	return nil
+}
+
+// Unzip unpacks Lasagna.app.zip into dir.
+func Unzip(zip, dir string) error { return unzip(zip, dir) }
 
 // unzip unpacks a zip made by ditto: with ditto on a Mac, unzip elsewhere.
 func unzip(zip, dir string) error {

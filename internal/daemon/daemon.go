@@ -136,9 +136,11 @@ func (s *Server) routes(guard func(http.HandlerFunc) http.HandlerFunc) http.Hand
 	mux := http.NewServeMux()
 	s.webRoutes(mux, guard)
 	s.workflowRoutes(mux, guard)
+	s.updateRoutes(mux, guard)
 	mux.HandleFunc("GET /health", func(w http.ResponseWriter, _ *http.Request) {
 		writeJSON(w, http.StatusOK, map[string]any{"ok": true, "socket": s.Tmux.Socket,
-			"version": s.Version, "latest_version": s.LatestVersion()})
+			"version": s.Version, "latest_version": s.LatestVersion(),
+			"update_notice": s.UpdateNotice()})
 	})
 	mux.HandleFunc("GET /works", guard(s.listHandler))
 	mux.HandleFunc("POST /works", guard(s.createHandler))

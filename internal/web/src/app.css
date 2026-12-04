@@ -127,6 +127,10 @@ label.lbl { font-size: 12px; font-weight: 500; color: var(--muted); }
 /* Lost the daemon's live updates: says so over the window until they're back. */
 .conn-banner { position: fixed; z-index: 30; top: calc(10px + var(--safe-t)); left: 50%; transform: translateX(-50%); display: flex; align-items: center; gap: 10px; padding: 6px 8px 6px 14px; border-radius: 12px; background: var(--card); border: 1px solid color-mix(in srgb, var(--warning) 60%, transparent); box-shadow: var(--shadow); font-size: 13px; font-weight: 600; white-space: nowrap; max-width: calc(100vw - 32px); }
 .conn-banner .btn { height: 28px; }
+.update-note { position: fixed; z-index: 29; right: 16px; bottom: calc(16px + var(--safe-b)); display: flex; align-items: center; gap: 8px; padding: 6px 6px 6px 12px; border-radius: 10px; background: var(--card); border: 1px solid var(--border); box-shadow: var(--shadow); font-size: 12px; color: var(--text2); max-width: calc(100vw - 32px); }
+.update-note code { font-size: 11px; }
+.update-note .x { border: 0; background: none; color: var(--muted); font-size: 16px; line-height: 1; width: 24px; height: 24px; border-radius: 6px; cursor: pointer; }
+.update-note .x:hover { background: var(--hover); color: var(--text); }
 /* The quick switcher. */
 .backdrop.switcher-bg { align-items: flex-start; }
 .switcher { margin: 12vh auto 0; width: min(580px, calc(100vw - 32px)); background: var(--card); border: 1px solid var(--border); border-radius: 14px; box-shadow: var(--shadow); overflow: hidden; display: flex; flex-direction: column; }
