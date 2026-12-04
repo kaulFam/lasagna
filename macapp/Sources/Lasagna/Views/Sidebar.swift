@@ -1,3 +1,4 @@
+import AppKit
 import SwiftUI
 
 /// The left column: the app's name under the window buttons, search and
@@ -47,8 +48,19 @@ struct Sidebar: View {
             ScrollView {
                 LazyVStack(spacing: 2) {
                     ForEach(store.shownWorks) { w in
-                        WorkRow(work: w, lastActive: store.activity[w.id], selected: w.id == store.selectedID && !store.showWorkflows && !store.showTeammates)
-                            .onTapGesture { store.select(w.id) }
+                        let inWindow = store.isPoppedOut(w.id)
+                        WorkRow(work: w, lastActive: store.activity[w.id],
+                                selected: !inWindow && w.id == store.selectedID && !store.showWorkflows && !store.showTeammates,
+                                inWindow: inWindow)
+                            .onTapGesture {
+                                // ⌘-click opens it in a window of its own;
+                                // one already in its own window comes forward.
+                                if NSEvent.modifierFlags.contains(.command) {
+                                    store.popOut(w.id)
+                                } else {
+                                    store.select(w.id)
+                                }
+                            }
                             .help(w.isOffline ? "\(w.node ?? "That machine") is offline" : "")
                             .contextMenu { WorkMenu(work: w) }
                     }
@@ -106,23 +118,31 @@ struct WorkMenu: View {
     let work: Work
 
     var body: some View {
+        if store.isPoppedOut(work.id) {
+            Button("Show Window") { store.focusWorkWindow(work.id) }
+            Button("Move Back to Main Window") { store.popIn(work.id) }
+        } else {
+            Button("Open in New Window") { store.popOut(work.id) }
+        }
+        Divider()
         Button(work.isPinned ? "Unpin" : "Pin to Top") { store.pin(work.id, !work.isPinned) }
             .disabled(work.isOffline)
         Divider()
         Button("Edit Summary") {
-            store.select(work.id)
-            store.showTerminal = false
-            store.editingSummary = true
+            store.reveal(work.id)
+            let pane = store.pane(for: work.id)
+            pane.showTerminal = false
+            pane.editingSummary = true
         }
         .disabled(work.isOffline)
         Button("Add Link…") {
-            store.select(work.id)
+            store.reveal(work.id)
             store.sheet = .addLink(work.id)
         }
         .disabled(work.isOffline)
         Button("Show Terminal") {
-            store.select(work.id)
-            store.showTerminal = true
+            store.reveal(work.id)
+            store.pane(for: work.id).showTerminal = true
         }
         .disabled(work.isOffline)
         Button("Open Folder in Finder") { store.openFolder(work) }

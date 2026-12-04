@@ -149,7 +149,8 @@ struct QuickSwitcher: View {
     private func open(_ found: [Work], _ i: Int) {
         guard i < found.count else { return }
         store.showSwitcher = false
-        store.showTerminal = false
+        // A work in its own window has that window brought forward.
+        if !store.isPoppedOut(found[i].id) { store.showTerminal = false }
         store.select(found[i].id)
     }
 }

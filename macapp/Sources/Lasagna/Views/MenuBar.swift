@@ -25,8 +25,7 @@ struct MenuBarContent: View {
         } else {
             ForEach(waiting) { w in
                 Button {
-                    store.bringForward()
-                    store.select(w.id)
+                    store.reveal(w.id)
                 } label: {
                     Text("\(MenuBarContent.pill(w))  \(w.summary)")
                 }

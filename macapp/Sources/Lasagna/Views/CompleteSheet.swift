@@ -88,8 +88,9 @@ struct CompleteSheet: View {
         Task {
             do {
                 _ = try await store.client.complete(workID, discard: discard)
-                store.state.apply(Event(type: "removed", id: workID))
-                if store.selectedID == workID { store.select(store.works.first?.id) }
+                // As the daemon's event would: the main window moves on,
+                // and the work's own window closes.
+                store.receive(Event(type: "removed", id: workID))
                 await store.refreshSide()
                 dismiss()
             } catch let e as DaemonError where e.status == 409 {

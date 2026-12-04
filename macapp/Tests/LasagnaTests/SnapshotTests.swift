@@ -245,6 +245,12 @@ final class SnapshotTests: XCTestCase {
                 return s
             }())), CGSize(width: 1200, height: 760)),
             ("footer-restart-to-update", AnyView(Sidebar().environment(updateStore(.idle, staged: true))), CGSize(width: 280, height: 560)),
+            ("work-window", AnyView(WorkWindowContent(workID: "w-324c", pane: WorkPane(popout: "w-324c", showDetails: false))
+                .environment(popped(["w-324c"]))), CGSize(width: 920, height: 780)),
+            ("work-window-details", AnyView(WorkWindowContent(workID: "w-cac8", pane: WorkPane(popout: "w-cac8", showDetails: true))
+                .environment(popped(["w-cac8"]))), CGSize(width: 1100, height: 780)),
+            ("sidebar-in-window", AnyView(Sidebar().environment(popped(["w-324c", "mini:w-92fa"]))), CGSize(width: 300, height: 620)),
+            ("settings-general", AnyView(GeneralSettings().environment(SampleData.store())), CGSize(width: 620, height: 640)),
         ]
         for (name, view, size) in sheets {
             for dark in [true, false] {
@@ -265,6 +271,13 @@ final class SnapshotTests: XCTestCase {
                 }
             }
         }
+    }
+
+    /// The sample store with works open in windows of their own.
+    private func popped(_ ids: [String]) -> AppStore {
+        let s = SampleData.store()
+        s.popouts = ids
+        return s
     }
 
     /// The main window in a few themes, and the theme picker.

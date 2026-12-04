@@ -5,12 +5,16 @@ import SwiftUI
 /// in one centred column.
 struct WorkView: View {
     @Environment(AppStore.self) private var store
+    @Environment(WorkPane.self) private var injectedPane: WorkPane?
     let work: Work
+
+    /// This window's pane: a pop-out's own, else the main window's.
+    private var pane: WorkPane { injectedPane ?? store.main }
 
     var body: some View {
         VStack(spacing: 0) {
             WorkHeader(work: work)
-            if store.showTerminal {
+            if pane.showTerminal {
                 TerminalPane(work: work)
                     .padding(.horizontal, 12)
                     .padding(.bottom, 12)
@@ -47,13 +51,19 @@ struct WorkView: View {
 /// details toggle and the work's menu on the right.
 struct WorkHeader: View {
     @Environment(AppStore.self) private var store
+    @Environment(WorkPane.self) private var injectedPane: WorkPane?
     let work: Work
     @State private var draft = ""
     @FocusState private var editing: Bool
 
+    private var pane: WorkPane { injectedPane ?? store.main }
+
     var body: some View {
         HStack(spacing: 8) {
-            if store.sidebarCollapsed {
+            if pane.isPopout {
+                // The window's own buttons sit at the top left.
+                Spacer().frame(width: 60)
+            } else if store.sidebarCollapsed {
                 Spacer().frame(width: 60)
                 IconButton(symbol: "sidebar.left", help: "Show Sidebar (⌃⌘S)") { store.toggleSidebar() }
             }
@@ -70,7 +80,7 @@ struct WorkHeader: View {
                     .layoutPriority(-1)
                 Text("/").foregroundStyle(Palette.faint)
             }
-            if store.editingSummary {
+            if pane.editingSummary {
                 TextField("Summary", text: $draft)
                     .textFieldStyle(.plain)
                     .font(Theme.title)
@@ -78,8 +88,11 @@ struct WorkHeader: View {
                     .frame(height: 26)
                     .surface(Palette.card, radius: 6, stroke: Palette.input)
                     .focused($editing)
-                    .onSubmit { store.setSummary(work.id, draft) }
-                    .onExitCommand { store.editingSummary = false }
+                    .onSubmit {
+                        pane.editingSummary = false
+                        store.setSummary(work.id, draft)
+                    }
+                    .onExitCommand { pane.editingSummary = false }
                     .onAppear {
                         draft = work.summary
                         editing = true
@@ -89,7 +102,7 @@ struct WorkHeader: View {
                     .font(Theme.title)
                     .foregroundStyle(Palette.text)
                     .lineLimit(1)
-                    .onTapGesture(count: 2) { if !work.isOffline { store.editingSummary = true } }
+                    .onTapGesture(count: 2) { if !work.isOffline { pane.editingSummary = true } }
                     .help("Double-click or ⌘E to edit")
             }
             if work.isRemote {
@@ -115,17 +128,24 @@ struct WorkHeader: View {
             }
             ShipButton(work: work)
             HStack(spacing: 2) {
-                IconButton(symbol: "bubble.left.and.text.bubble.right", help: "Chat", active: !store.showTerminal) {
-                    store.showTerminal = false
+                IconButton(symbol: "bubble.left.and.text.bubble.right", help: "Chat", active: !pane.showTerminal) {
+                    pane.showTerminal = false
                 }
-                IconButton(symbol: "terminal", help: "Terminal (⌘T)", active: store.showTerminal) {
-                    store.showTerminal = true
+                IconButton(symbol: "terminal", help: "Terminal (⌘T)", active: pane.showTerminal) {
+                    pane.showTerminal = true
                 }
             }
             .padding(2)
             .surface(Palette.sidebar, radius: 9)
-            IconButton(symbol: "sidebar.right", help: "Details (⌥⌘0)", active: store.showDetails) {
-                store.showDetails.toggle()
+            IconButton(symbol: "sidebar.right", help: "Details (⌥⌘0)", active: pane.showDetails) {
+                pane.showDetails.toggle()
+            }
+            if pane.isPopout {
+                IconButton(symbol: "arrow.down.left.square", help: "Move Back to Main Window") { store.popIn(work.id) }
+            } else {
+                IconButton(symbol: "arrow.up.right.square", help: "Open in New Window (or ⌘-click it in the sidebar)") {
+                    store.popOut(work.id)
+                }
             }
             Menu {
                 Button("Resume") { store.resume(work.id) }
@@ -142,6 +162,12 @@ struct WorkHeader: View {
                 MoveMenuItems(work: work)
                 Button("Complete…") { store.sheet = .complete(work.id) }
                     .disabled(work.isOffline)
+                Divider()
+                if pane.isPopout {
+                    Button("Move Back to Main Window") { store.popIn(work.id) }
+                } else {
+                    Button("Open in New Window") { store.popOut(work.id) }
+                }
             } label: {
                 Image(systemName: "ellipsis")
                     .font(.ui(size: 13, weight: .medium))
@@ -161,6 +187,7 @@ struct WorkHeader: View {
 
 struct ChatView: View {
     @Environment(AppStore.self) private var store
+    @Environment(WorkPane.self) private var injectedPane: WorkPane?
     let work: Work
     @State private var atBottom = true
     @State private var unseen = false
@@ -191,7 +218,7 @@ struct ChatView: View {
                         if let e = thread.error {
                             VStack(spacing: 12) {
                                 EmptyNote(symbol: "exclamationmark.bubble", title: "Can't read this chat", detail: e)
-                                Button("Show the terminal") { store.showTerminal = true }
+                                Button("Show the terminal") { (injectedPane ?? store.main).showTerminal = true }
                                     .buttonStyle(LasagnaButton())
                             }
                             .frame(maxWidth: .infinity)

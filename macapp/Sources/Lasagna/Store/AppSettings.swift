@@ -10,10 +10,12 @@ final class AppSettings {
         self.defaults = defaults
         defaults.register(defaults: [
             Key.startDaemon: true,
+            Key.reopenWorkWindows: true,
             Key.hotKeyCode: HotKey.Combo.default.keyCode,
             Key.hotKeyModifiers: HotKey.Combo.default.modifiers,
         ] + Dictionary(uniqueKeysWithValues: NoteKind.allCases.map { (Key.notify($0), true) }))
         startDaemon = defaults.bool(forKey: Key.startDaemon)
+        reopenWorkWindows = defaults.bool(forKey: Key.reopenWorkWindows)
         hotKey = HotKey.Combo(keyCode: UInt32(defaults.integer(forKey: Key.hotKeyCode)),
                               modifiers: UInt32(defaults.integer(forKey: Key.hotKeyModifiers)))
         notify = Dictionary(uniqueKeysWithValues: NoteKind.allCases.map { ($0, defaults.bool(forKey: Key.notify($0))) })
@@ -21,6 +23,7 @@ final class AppSettings {
 
     enum Key {
         static let startDaemon = "startDaemon"
+        static let reopenWorkWindows = "reopenWorkWindows"
         static let hotKeyCode = "hotKeyCode"
         static let hotKeyModifiers = "hotKeyModifiers"
         static func notify(_ k: NoteKind) -> String { "notify." + k.rawValue }
@@ -29,6 +32,12 @@ final class AppSettings {
     /// Start the daemon when the app opens and it isn't running.
     var startDaemon: Bool {
         didSet { defaults.set(startDaemon, forKey: Key.startDaemon) }
+    }
+
+    /// Reopen the works that were in windows of their own when the app
+    /// last quit, where they were.
+    var reopenWorkWindows: Bool {
+        didSet { defaults.set(reopenWorkWindows, forKey: Key.reopenWorkWindows) }
     }
 
     /// The global hotkey that brings the window forward.

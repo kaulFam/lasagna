@@ -53,6 +53,10 @@ struct GeneralSettings: View {
                 }
                 if let loginError { Text(loginError).font(Theme.meta).foregroundStyle(Palette.danger) }
                 Toggle("Start Lasagna's daemon when the app opens", isOn: $settings.startDaemon)
+                Toggle(isOn: $settings.reopenWorkWindows) {
+                    Text("Reopen work windows at launch")
+                    Text("Works you opened in their own window come back where they were.")
+                }
             }
             Section {
                 LabeledContent("Bring Lasagna forward") {
