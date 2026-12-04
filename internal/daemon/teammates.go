@@ -71,9 +71,8 @@ func (s *Server) tmDir() string { return teammates.Dir(s.StateDir) }
 
 // Errors the teammates API answers with.
 var (
-	errBuilding   = errors.New("that profile is being built already")
-	errRemoteTake = errors.New("a teammate's take runs on works on this Mac for now")
-	errNoProfile  = errors.New("that teammate's profile isn't built yet")
+	errBuilding  = errors.New("that profile is being built already")
+	errNoProfile = errors.New("that teammate's profile isn't built yet")
 )
 
 // Teammates lists the profiles, with any build's progress.
@@ -448,6 +447,9 @@ func friendly(what string, err error) error {
 
 // changed is what a work changed in each repo, as owner/name and paths.
 func (s *Server) changedFor(w api.Work) []teammates.Changed {
+	if isRemote(w.ID) {
+		return s.remoteChanged(w)
+	}
 	var out []teammates.Changed
 	for _, r := range w.Repos {
 		repo := s.ownerName(r.Path)
@@ -558,7 +560,7 @@ func (s *Server) WorkReviewers(w api.Work, fresh bool) api.WorkReviewers {
 
 // SetWorkReviewer adds a teammate to a work's reviewers, or takes one off.
 func (s *Server) SetWorkReviewer(id string, req api.SetReviewer) (api.WorkReviewers, error) {
-	w, err := s.Store.Get(id)
+	w, err := s.takeWork(context.Background(), id)
 	if err != nil {
 		return api.WorkReviewers{}, err
 	}
@@ -577,18 +579,32 @@ func (s *Server) SetWorkReviewer(id string, req api.SetReviewer) (api.WorkReview
 }
 
 // writeReviewersNote brings a work's "Who will review this" up to date in
-// its CLAUDE.md, when it changed.
+// its CLAUDE.md, when it changed. A joined machine's work gets it from
+// here, where the teammates are, and writes it there.
 func (s *Server) writeReviewersNote(w api.Work) {
-	if isRemote(w.ID) || w.Status == api.StatusCompleted || w.Folder == "" {
+	if w.Status == api.StatusCompleted || (w.Folder == "" && !isRemote(w.ID)) {
 		return
 	}
-	path := filepath.Join(w.Folder, work.ReviewersNote)
-	old, _ := os.ReadFile(path)
 	tms := s.Teammates().Teammates
 	md := ""
 	if len(tms) > 0 {
 		md = teammates.ClaudeSection(tms, s.WorkReviewers(w, false))
 	}
+	if isRemote(w.ID) {
+		s.sendReviewersNote(w.ID, md)
+		return
+	}
+	putReviewersNote(w, md)
+}
+
+// putReviewersNote writes a work's "Who will review this" into its folder
+// and its CLAUDE.md, when it changed; empty removes it.
+func putReviewersNote(w api.Work, md string) {
+	if w.Status == api.StatusCompleted || w.Folder == "" {
+		return
+	}
+	path := filepath.Join(w.Folder, work.ReviewersNote)
+	old, _ := os.ReadFile(path)
 	if md == string(old) {
 		return
 	}
@@ -600,7 +616,8 @@ func (s *Server) writeReviewersNote(w api.Work) {
 	_ = work.WriteClaudeMD(w)
 }
 
-// reviewerNotes brings every open work's note up to date.
+// reviewerNotes brings every open work's note up to date, the joined
+// machines' too.
 func (s *Server) reviewerNotes() {
 	works, err := s.Store.List()
 	if err != nil {
@@ -608,6 +625,11 @@ func (s *Server) reviewerNotes() {
 	}
 	for _, w := range works {
 		s.writeReviewersNote(w)
+	}
+	for _, w := range s.RemoteWorks() {
+		if _, err := s.takesNode(w.ID); err == nil && !w.Offline {
+			s.writeReviewersNote(w)
+		}
 	}
 }
 
@@ -698,19 +720,28 @@ func (s *Server) TakeNow(id string, req api.StartPreReview) (api.PreReview, erro
 }
 
 func (s *Server) newTake(id string, req api.StartPreReview) (api.PreReview, api.Teammate, api.Work, error) {
-	if isRemote(id) {
-		return api.PreReview{}, api.Teammate{}, api.Work{}, errRemoteTake
-	}
-	w, err := s.Store.Get(id)
+	w, err := s.takeWork(context.Background(), id)
 	if err != nil {
 		return api.PreReview{}, api.Teammate{}, w, err
 	}
 	t, err := s.teammate(req.Login)
 	if err != nil {
+		if errors.Is(err, teammates.ErrNoTeammate) && s.config().Remote.Main != "" {
+			// A workflow fired on a joined machine: the teammates live on
+			// its main.
+			return api.PreReview{}, t, w, fmt.Errorf("%s isn't a teammate on this machine; teammates and their takes live on the main machine, %s", req.Login, s.config().Remote.Main)
+		}
 		return api.PreReview{}, t, w, err
 	}
 	if len(t.Asks)+len(t.Style)+len(t.Blocks) == 0 {
 		return api.PreReview{}, t, w, errNoProfile
+	}
+	if pres, _ := s.Store.PreReviews(w.ID); len(pres) > 0 {
+		for _, p := range pres {
+			if p.State == api.PreReviewRunning && strings.EqualFold(p.Login, t.Login) {
+				return api.PreReview{}, t, w, fmt.Errorf("%s's take on this work is still running", teammates.FirstName(t))
+			}
+		}
 	}
 	if req.Helper != "" {
 		hs := s.HelpersStatus()
@@ -737,14 +768,14 @@ func (s *Server) newTake(id string, req api.StartPreReview) (api.PreReview, api.
 	return p, t, w, nil
 }
 
-// takeInput reads what a take reviews, from the work's state.
-func (s *Server) takeInput(ctx context.Context, w api.Work, t api.Teammate, message string) teammates.TakeInput {
+// takeInput reads what a take reviews, from the work's state: on this
+// machine, or over the link to the joined machine it is on.
+func (s *Server) takeInput(ctx context.Context, w api.Work, t api.Teammate, message string) (teammates.TakeInput, error) {
 	d := api.Diff{Repos: []api.RepoDiff{}}
 	if message == "" {
-		for _, r := range w.Repos {
-			if r.Worktree != "" {
-				d.Repos = append(d.Repos, gitdiff.Repo(r.Name, r.Worktree, r.Branch))
-			}
+		var err error
+		if d, err = s.workDiff(ctx, w); err != nil {
+			return teammates.TakeInput{}, err
 		}
 	}
 	text, files := teammates.DiffText(d)
@@ -757,7 +788,7 @@ func (s *Server) takeInput(ctx context.Context, w api.Work, t api.Teammate, mess
 	case api.TakeMessage:
 		in.Plan = message
 	case api.TakePlan:
-		if _, all, _, err := s.readChat(w); err == nil {
+		if all, err := s.workChat(ctx, w); err == nil {
 			in.Plan = teammates.PlanFrom(all)
 		}
 		if in.Plan == "" {
@@ -769,7 +800,7 @@ func (s *Server) takeInput(ctx context.Context, w api.Work, t api.Teammate, mess
 			in.Theirs, _ = teammates.TheirComments(ctx, t.Login, repo, n)
 		}
 	}
-	return in
+	return in, nil
 }
 
 var prURLRE = regexp.MustCompile(`github\.com/([^/]+/[^/]+)/pull/(\d+)`)
@@ -786,7 +817,14 @@ func prRef(u string) (string, int, bool) {
 
 func (s *Server) runTake(p api.PreReview, t api.Teammate, w api.Work, req api.StartPreReview) api.PreReview {
 	ctx := context.Background()
-	in := s.takeInput(ctx, w, t, req.Message)
+	in, err := s.takeInput(ctx, w, t, req.Message)
+	if err != nil {
+		p.State, p.Error, p.Updated = api.PreReviewFailed, "Couldn't read the work: "+err.Error(), time.Now().Unix()
+		p.Findings = []api.PreReviewFinding{}
+		_ = s.Store.UpdatePreReview(p)
+		s.preChanged(p)
+		return s.decoratePre(p)
+	}
 	p.Stage = in.Stage
 	if in.Stage == api.TakePlan {
 		p.Excerpt = teammates.Excerpt(in.Plan)
@@ -797,9 +835,14 @@ func (s *Server) runTake(p api.PreReview, t api.Teammate, w api.Work, req api.St
 			p.PRURL = open.URL
 		}
 	}
-	var err error
 	if req.Helper != "" {
-		p.Findings, p.Explains, err = teammates.TakeWith(ctx, req.Helper, w.Folder, t, in)
+		dir := w.Folder
+		if isRemote(w.ID) {
+			// The work's folder is on the other machine: the helper reads
+			// the diff it is given.
+			dir, _ = os.UserHomeDir()
+		}
+		p.Findings, p.Explains, err = teammates.TakeWith(ctx, req.Helper, dir, t, in)
 	} else {
 		p.Findings, p.Explains, err = teammates.Take(ctx, t, in)
 	}
@@ -836,7 +879,9 @@ func (s *Server) FixPreReview(id, pid string, ids []string) (api.PreReview, erro
 	if err != nil {
 		t = api.Teammate{Login: p.Login, Name: p.Name}
 	}
-	s.tell(id, teammates.FixMessage(t, p.Stage, picked))
+	if err := s.tellWork(id, teammates.FixMessage(t, p.Stage, picked)); err != nil {
+		return p, err
+	}
 	p.State, p.Updated = api.PreReviewFixing, time.Now().Unix()
 	for _, f := range picked {
 		p.Fixed = append(p.Fixed, f.ID)
@@ -939,11 +984,13 @@ func (s *Server) teammateRoutes(mux *http.ServeMux, guard func(http.HandlerFunc)
 	}))
 	mux.HandleFunc("GET /works/{id}/reviewers", guard(func(w http.ResponseWriter, r *http.Request) {
 		id := r.PathValue("id")
-		if isRemote(id) {
-			writeJSON(w, http.StatusOK, api.WorkReviewers{Reviewers: []api.WorkReviewer{}})
+		wk, err := s.takeWork(r.Context(), id)
+		if err != nil && isRemote(id) && !errors.Is(err, store.ErrNotFound) {
+			// Offline, or on a machine to update: say so instead of
+			// failing.
+			writeJSON(w, http.StatusOK, api.WorkReviewers{Reviewers: []api.WorkReviewer{}, Note: err.Error()})
 			return
 		}
-		wk, err := s.Store.Get(id)
 		if err != nil {
 			tmReply(w, 0, nil, err)
 			return
@@ -954,10 +1001,6 @@ func (s *Server) teammateRoutes(mux *http.ServeMux, guard func(http.HandlerFunc)
 		var req api.SetReviewer
 		if err := decode(r, &req); err != nil {
 			http.Error(w, err.Error(), http.StatusBadRequest)
-			return
-		}
-		if isRemote(r.PathValue("id")) {
-			http.Error(w, "reviewers are kept for works on this Mac for now", http.StatusBadRequest)
 			return
 		}
 		rv, err := s.SetWorkReviewer(r.PathValue("id"), req)

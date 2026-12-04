@@ -99,6 +99,30 @@ extension AppStore {
 
     // MARK: a teammate's take
 
+    /// Why a work can't get a teammate's take now, or nil when it can. A
+    /// joined machine's work can, while it's online and runs a Lasagna
+    /// with takes.
+    func takeBlocker(_ w: Work) -> String? {
+        let machine = w.node ?? "That machine"
+        if w.isOffline { return "\(machine) is offline" }
+        if w.isRemote, let n = nodes.first(where: { $0.name == w.node }) {
+            if !n.connected { return "\(machine) is offline" }
+            if !n.has("takes") { return "Update \(machine) to use teammates' takes on its works" }
+        }
+        return nil
+    }
+
+    /// Why a teammate's take can't start on a work now, or nil: the work's
+    /// own reason, or their take on it still running.
+    func takeBlocker(_ w: Work, _ t: Teammate) -> String? {
+        if let why = takeBlocker(w) { return why }
+        let running = thread(w.id).items.contains { item in
+            guard let p = item.prereview else { return false }
+            return p.state == TakeState.running && p.login.caseInsensitiveCompare(t.login) == .orderedSame
+        }
+        return running ? "\(t.firstName)'s take on this work is still running" : nil
+    }
+
     /// Starts a teammate's take; its card comes in on the chat.
     func take(_ id: String, _ req: StartPreReview) {
         run {

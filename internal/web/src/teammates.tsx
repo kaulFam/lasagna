@@ -253,7 +253,8 @@ function Profile({ t, works, onBack, onClose }: { t: Teammate; works: any[]; onB
   const remove = async () => {
     try { await api(tpath(t.login), { method: 'DELETE' }); onBack(); } catch (e) { fail(e); }
   };
-  const open = works.filter((w) => w.status !== 'completed' && !w.node);
+  const open = works.filter((w) => w.status !== 'completed');
+  const nodes = useNodes(open.some((w) => w.node));
   const take = async (w: any) => {
     setPicking(false);
     try {
@@ -279,8 +280,15 @@ function Profile({ t, works, onBack, onClose }: { t: Teammate; works: any[]; onB
           <button class="btn primary" disabled={!built(t)} onClick={() => setPicking(!picking)}>Get {first}'s take on a work…</button>
           {picking && (
             <div class="pop tm-pop" style="right:0;top:36px">
-              {open.length === 0 && <div class="small muted" style="padding:8px">No open works on this Mac.</div>}
-              {open.map((w) => <button key={w.id} class="tm-pop-i" onClick={() => take(w)}>{w.summary || w.id}</button>)}
+              {open.length === 0 && <div class="small muted" style="padding:8px">No open works.</div>}
+              {open.map((w) => {
+                const why = takeBlocker(w, nodes);
+                return (
+                  <button key={w.id} class="tm-pop-i" disabled={!!why} title={why || undefined} onClick={() => take(w)}>
+                    {w.summary || w.id}{w.node && <span class="small faint">&nbsp;· {why || w.node}</span>}
+                  </button>
+                );
+              })}
             </div>
           )}
         </span>
@@ -372,6 +380,24 @@ async function helperNames(): Promise<string[]> {
   } catch { return []; }
 }
 
+// Why a work can't get a teammate's take now, or '' when it can. A joined
+// machine's work can while it is online and runs a Lasagna with takes.
+export function takeBlocker(w: any, nodes: any[] | null): string {
+  if (!w?.node) return '';
+  if (w.offline) return `${w.node} is offline`;
+  const n = (nodes || []).find((x: any) => x.name === w.node);
+  if (n && !n.connected) return `${w.node} is offline`;
+  if (n && !(n.features || []).includes('takes')) return `Update ${w.node} to use teammates' takes on its works`;
+  return '';
+}
+
+// The joined machines, read once when on: what takeBlocker needs.
+function useNodes(on: boolean): any[] | null {
+  const [nodes, setNodes] = useState<any[] | null>(null);
+  useEffect(() => { if (on) api('/nodes').then((n: any) => setNodes(n || [])).catch(() => setNodes([])); }, [on]);
+  return nodes;
+}
+
 export async function startTake(w: any, t: any, extra: any = {}) {
   try {
     await api(wpath(w.id) + '/prereview', { method: 'POST', body: { login: t.login, ...extra } });
@@ -393,6 +419,7 @@ export function TakeMenu({ w, tms }: { w: any; tms: Teammate[] | null }) {
   const [open, setOpen] = useState(false);
   const [got, setGot] = useState<{ likely: Teammate[]; rest: Teammate[]; helpers: string[] } | null>(null);
   const ref = useRef<HTMLSpanElement>(null);
+  const why = takeBlocker(w, useNodes(!!w.node));
   useEffect(() => {
     if (!open) return;
     likelyFor(w, tms || []).then(async (l) => setGot({ ...l, helpers: await helperNames() }));
@@ -400,14 +427,14 @@ export function TakeMenu({ w, tms }: { w: any; tms: Teammate[] | null }) {
     window.addEventListener('mousedown', off);
     return () => window.removeEventListener('mousedown', off);
   }, [open, w.id]);
-  if (!tms || tms.filter(built).length === 0 || w.node || w.status === 'completed') return null;
+  if (!tms || tms.filter(built).length === 0 || w.status === 'completed') return null;
   const go = (t: any, helper?: string) => { setOpen(false); startTake(w, t, helper ? { helper } : {}); };
   const first = got ? (got.likely[0] || got.rest[0]) : null;
   const row = (t: any) => <button key={t.login} class="tm-pop-i" role="menuitem" onClick={() => go(t)}><Avatar t={t} size={20} />{display(t)}</button>;
   return (
     <span ref={ref} style="position:relative">
-      <button class="btn quiet take-btn" onClick={() => setOpen(!open)} aria-haspopup="menu" aria-expanded={open}
-        title="Have a teammate look at this work's plan, changes or PR, the way they would">✦ <span class="ship-label">Get a teammate's take</span> ▾</button>
+      <button class="btn quiet take-btn" onClick={() => setOpen(!open)} aria-haspopup="menu" aria-expanded={open} disabled={!!why}
+        title={why || "Have a teammate look at this work's plan, changes or PR, the way they would"}>✦ <span class="ship-label">Get a teammate's take</span> ▾</button>
       {open && (
         <div class="pop tm-pop" role="menu" style="right:0;top:34px;min-width:240px">
           {!got ? <div style="padding:8px"><span class="spin" /></div> : (
@@ -434,11 +461,12 @@ export function TakeMenu({ w, tms }: { w: any; tms: Teammate[] | null }) {
 export function MessageTake({ w, it, tms }: { w: any; it: any; tms: Teammate[] | null }) {
   const [open, setOpen] = useState(false);
   const [got, setGot] = useState<Teammate[] | null>(null);
+  const why = takeBlocker(w, useNodes(!!w.node));
   useEffect(() => { if (open) likelyFor(w, tms || []).then((l) => setGot([...l.likely, ...l.rest])); }, [open]);
-  if (!tms || tms.filter(built).length === 0 || w.node || w.status === 'completed') return null;
+  if (!tms || tms.filter(built).length === 0 || w.status === 'completed') return null;
   return (
     <span class="msg-take">
-      <button class="copy" onClick={() => setOpen(!open)} title="Get a teammate's take on this message">✦ Take</button>
+      <button class="copy" onClick={() => setOpen(!open)} disabled={!!why} title={why || "Get a teammate's take on this message"}>✦ Take</button>
       {open && (
         <div class="pop tm-pop" style="left:0;top:24px;min-width:220px" onMouseLeave={() => setOpen(false)}>
           {!got ? <div style="padding:8px"><span class="spin" /></div> : got.map((t) => (
@@ -464,6 +492,7 @@ export function TakeCard({ it, w }: { it: any; w: any }) {
   const name = display(who);
   const first = firstName(who);
   const ro = !!w?.offline;
+  const roWhy = ro ? `${w.node || 'That machine'} is offline` : '';
   const post = async (what: string, body?: any) => {
     setBusy(true);
     try { await api(wpath(w.id) + '/prereviews/' + enc(p.id) + '/' + what, { method: 'POST', body }); } catch (e) { fail(e); } finally { setBusy(false); }
@@ -510,10 +539,11 @@ export function TakeCard({ it, w }: { it: any; w: any }) {
       {(p.state === 'done' || p.state === 'failed') && (
         <div class="wf-foot">
           {p.state === 'done' && findings.length > 0 && (
-            <button class="btn primary" disabled={busy || ro || ids.length === 0} onClick={() => post('fix', { ids })}>
+            <button class="btn primary" disabled={busy || ro || ids.length === 0} onClick={() => post('fix', { ids })}
+              title={roWhy || (ids.length === 0 ? 'Check at least one finding' : undefined)}>
               {codeStage(p.stage) ? 'Fix the checked ones' : 'Send to the agent'}</button>
           )}
-          <button class="btn" disabled={busy || ro} onClick={() => post('dismiss')}>Dismiss</button>
+          <button class="btn" disabled={busy || ro} title={roWhy || undefined} onClick={() => post('dismiss')}>Dismiss</button>
           <span class="grow" />
           <button class="btn quiet" onClick={() => window.dispatchEvent(new CustomEvent('lasagna:open-teammate', { detail: p.login }))}>{first}'s profile</button>
         </div>
@@ -527,18 +557,19 @@ export function WhoReviews({ w, tms }: { w: any; tms: Teammate[] | null }) {
   const [rv, setRv] = useState<any>(null);
   const [adding, setAdding] = useState(false);
   const load = () => api(wpath(w.id) + '/reviewers').then(setRv).catch(() => setRv(null));
-  useEffect(() => { if (tms && tms.length && !w.node) load(); }, [w.id, (tms || []).length, (tms || []).map((t) => t.updated).join()]);
-  if (!tms || tms.length === 0 || w.node) return null;
+  useEffect(() => { if (tms && tms.length) load(); }, [w.id, w.offline, (tms || []).length, (tms || []).map((t) => t.updated).join()]);
+  if (!tms || tms.length === 0) return null;
   const set = async (login: string, remove: boolean) => {
     try { setRv(await api(wpath(w.id) + '/reviewers', { method: 'POST', body: { login, remove } })); setAdding(false); } catch (e) { fail(e); }
   };
   const have = new Set((rv?.reviewers || []).map((r: any) => r.login.toLowerCase()));
   const others = tms.filter((t) => !have.has(t.login.toLowerCase()));
-  const done = w.status === 'completed';
+  const done = w.status === 'completed' || !!rv?.note;
   return (
     <div class="group"><h4>Who will review this</h4><div class="surface">
       {rv === null && <span class="faint">…</span>}
-      {rv && rv.reviewers.length === 0 && <span class="faint small">No one yet. Teammates whose areas this work changes show here.</span>}
+      {rv?.note && <span class="faint small">{rv.note}</span>}
+      {rv && !rv.note && rv.reviewers.length === 0 && <span class="faint small">No one yet. Teammates whose areas this work changes show here.</span>}
       {(rv?.reviewers || []).map((r: any) => {
         const t = tms.find((x) => x.login.toLowerCase() === r.login.toLowerCase()) || r;
         return (

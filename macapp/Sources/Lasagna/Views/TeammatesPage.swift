@@ -461,7 +461,8 @@ struct PickWorkSheet: View {
                 .font(.ui(size: 12)).foregroundStyle(Palette.muted).fixedSize(horizontal: false, vertical: true)
             ScrollView {
                 VStack(spacing: 2) {
-                    ForEach(store.works.filter { !$0.isRemote }) { w in
+                    ForEach(store.works) { w in
+                        let why = store.takeBlocker(w, teammate)
                         Button {
                             store.take(w.id, StartPreReview(login: teammate.login))
                             dismiss()
@@ -471,11 +472,15 @@ struct PickWorkSheet: View {
                                 if let r = w.repoNames.first { RepoBadge(name: r) }
                                 Text(w.summary).font(.ui(size: 13)).foregroundStyle(Palette.text).lineLimit(1)
                                 Spacer()
+                                if let why { Text(why).font(.ui(size: 11)).foregroundStyle(Palette.faint).lineLimit(1) }
+                                else if let n = w.node { Text(n).font(.ui(size: 11)).foregroundStyle(Palette.node) }
                             }
                             .padding(.horizontal, 10).frame(height: 30)
                             .contentShape(Rectangle())
                         }
                         .buttonStyle(.plain)
+                        .disabled(why != nil)
+                        .help(why ?? "")
                     }
                 }
             }

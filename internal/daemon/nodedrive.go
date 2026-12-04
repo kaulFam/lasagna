@@ -78,6 +78,7 @@ const (
 	answerRaw       proxyKind = iota // nothing with ids in it
 	answerWork                       // an api.Work
 	answerApprovals                  // []api.Approval
+	answerChat                       // an api.ChatPage: the main adds its takes
 )
 
 // remoteOr hands calls about a joined machine's work to that machine, and
@@ -127,8 +128,11 @@ func (s *Server) forward(w http.ResponseWriter, ctx context.Context, n api.Node,
 		return
 	}
 	out := res.Body
+	if res.Status < 300 && kind == answerChat {
+		out = s.chatWithTakes(n.Name, req, out)
+	}
 	if res.Status < 300 {
-		out = remoteAnswer(n.Name, kind, res.Body)
+		out = remoteAnswer(n.Name, kind, out)
 		if kind == answerWork {
 			// The node's list of its works comes a moment later; keep this
 			// one now, so a work just made there can be opened at once.
@@ -405,6 +409,7 @@ func (s *Server) mainMux() *http.ServeMux {
 	mux.HandleFunc("POST /works/{id}/prompt", s.answerHandler)
 	mux.HandleFunc("GET /works/{id}/workflow-runs", s.runsHandler)
 	mux.HandleFunc("POST /works/{id}/workflow-runs/{run}/{do}", s.runActionHandler)
+	mux.HandleFunc("PUT /works/{id}/reviewers-note", s.reviewersNoteHandler)
 	return mux
 }
 
