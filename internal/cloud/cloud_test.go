@@ -4,10 +4,12 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"net/http"
 	"net/http/httptest"
 	"os"
 	"path/filepath"
+	"sort"
 	"strings"
 	"sync"
 	"testing"
@@ -61,7 +63,9 @@ type fakeDaytona struct {
 	sandboxes map[string]map[string]any
 	created   map[string]any
 	calls     []string
-	srv       *httptest.Server
+	// pageSize is how many sandboxes a search page holds (100 when 0).
+	pageSize int
+	srv      *httptest.Server
 }
 
 func newFake(t *testing.T) *fakeDaytona {
@@ -105,17 +109,47 @@ func (f *fakeDaytona) serve(w http.ResponseWriter, r *http.Request) {
 			"created_at": "2026-12-02T09:00:00Z", "started_at": "2026-12-02T09:00:05Z",
 			"toolbox_proxy_url": f.srv.URL + "/toolbox", "lifecycle_policy": map[string]any{"idle_expiry_seconds": 3600}}
 		reply(202, map[string]any{"id": id, "status": "queued"})
+	case path == "/sandboxes" && r.Method == http.MethodGet:
+		// Retired on Daytona V2.
+		reply(410, map[string]any{"code": "GONE", "message": "GET /sandboxes is not served on this deployment; use GET /sandboxes/search", "replacement": "/sandboxes/search"})
 	case path == "/sandboxes/search":
+		// Label containment, sorted by id, pageSize at a time; the cursor is
+		// the last id of the page before, and next_cursor is null on the
+		// last page.
+		q := r.URL.Query()
 		var want map[string]string
-		json.Unmarshal([]byte(r.URL.Query().Get("labels")), &want)
-		var list []any
-		for _, sb := range f.sandboxes {
+		if err := json.Unmarshal([]byte(q.Get("labels")), &want); q.Get("labels") != "" && err != nil {
+			reply(400, map[string]any{"code": "BAD_REQUEST", "message": "labels is not a JSON object"})
+			return
+		}
+		var ids []string
+		for id, sb := range f.sandboxes {
 			labels, _ := sb["labels"].(map[string]any)
-			if labels[Label] == want[Label] {
-				list = append(list, sb)
+			ok := true
+			for k, v := range want {
+				if labels[k] != v {
+					ok = false
+				}
+			}
+			if ok && id > q.Get("cursor") {
+				ids = append(ids, id)
 			}
 		}
-		reply(200, map[string]any{"sandboxes": list, "next_cursor": ""})
+		sort.Strings(ids)
+		size := f.pageSize
+		if size == 0 {
+			size = 100
+		}
+		var next any
+		if len(ids) > size {
+			ids = ids[:size]
+			next = ids[size-1]
+		}
+		list := []any{}
+		for _, id := range ids {
+			list = append(list, f.sandboxes[id])
+		}
+		reply(200, map[string]any{"sandboxes": list, "next_cursor": next, "total": len(list), "total_relation": "eq"})
 	case strings.HasPrefix(path, "/sandboxes/"):
 		rest := strings.TrimPrefix(path, "/sandboxes/")
 		id, action, _ := strings.Cut(rest, "/")
@@ -297,5 +331,46 @@ func TestSetupProtocol(t *testing.T) {
 	}
 	if st := ParseSetup("STEP:5/5 checking versions\nEXIT:100\n"); !st.Done || st.ExitCode != 100 {
 		t.Fatalf("ended: %+v", st)
+	}
+}
+
+// List searches (GET /sandboxes is retired) for Lasagna's label only,
+// follows next_cursor to the last page, and leaves out deleted boxes.
+func TestDaytonaListPages(t *testing.T) {
+	f := newFake(t)
+	f.pageSize = 2
+	box := func(id, status string, labels map[string]any) {
+		f.sandboxes[id] = map[string]any{"id": id, "name": id, "status": status, "cpu": 1.0,
+			"memory_mib": 2048, "disk_mib": 20480, "labels": labels, "created_at": "2026-12-01T10:00:00Z"}
+	}
+	for i, name := range []string{"toasty-macaroni", "crispy-gnocchi", "saucy-orzo", "zesty-farfalle"} {
+		box(fmt.Sprintf("sb-%d", i+1), "running", map[string]any{Label: "1", LabelName: name})
+	}
+	box("sb-5", "running", map[string]any{"team": "data"})
+	box("sb-6", "deleted", map[string]any{Label: "1", LabelName: "stale-rigatoni"})
+	d := &Daytona{Key: "dtn_sample_123", BaseURL: f.srv.URL}
+
+	list, err := d.List(context.Background())
+	if err != nil {
+		t.Fatal(err)
+	}
+	var names []string
+	for _, m := range list {
+		names = append(names, m.Name)
+	}
+	if strings.Join(names, ",") != "toasty-macaroni,crispy-gnocchi,saucy-orzo,zesty-farfalle" {
+		t.Fatalf("listed %v", names)
+	}
+	searches := 0
+	for _, c := range f.calls {
+		if c == "GET /sandboxes" {
+			t.Fatal("listed with the retired GET /sandboxes")
+		}
+		if c == "GET /sandboxes/search" {
+			searches++
+		}
+	}
+	if searches != 3 {
+		t.Fatalf("%d search pages, want 3", searches)
 	}
 }
