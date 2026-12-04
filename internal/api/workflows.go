@@ -1,0 +1,211 @@
+package api
+
+// Workflows are the user's own rules: "when X happens to a work, do Y".
+// They are kept in ~/.lasagna/workflows.yaml on the main machine, and each
+// firing is kept in the store.
+
+// Triggers: each is a change seen between two polls of a work's PRs and
+// tickets.
+const (
+	TriggerPROpened         = "pr_opened"
+	TriggerReadyForReview   = "pr_ready"
+	TriggerReviewComments   = "review_comments"
+	TriggerChangesRequested = "changes_requested"
+	TriggerApproved         = "approved"
+	TriggerMerged           = "merged"
+	TriggerClosed           = "closed"
+	TriggerChecksFailed     = "checks_failed"
+	TriggerChecksPassed     = "checks_passed"
+	TriggerTicketStatus     = "ticket_status"
+	TriggerTicketLinked     = "ticket_linked"
+)
+
+// Scopes: which works a rule watches.
+const (
+	ScopeAny          = "any"
+	ScopeRepo         = "repo"
+	ScopeTicketPrefix = "ticket_prefix"
+	ScopeMachine      = "machine"
+)
+
+// Actions a rule runs, in order.
+const (
+	ActionTellAgent       = "tell_agent"
+	ActionReviewHelper    = "review_helper"
+	ActionRequestReviewer = "request_reviewer"
+	ActionNotify          = "notify"
+	ActionMoveTicket      = "move_ticket"
+	ActionPin             = "pin"
+	ActionUnpin           = "unpin"
+	ActionComplete        = "complete"
+	ActionBuildBox        = "build_box"
+)
+
+// ThisMac is the build box value that runs a work's commands on its own
+// machine again.
+const ThisMac = "This Mac"
+
+// Workflow is one rule.
+type Workflow struct {
+	ID   string `json:"id" yaml:"id"`
+	Name string `json:"name" yaml:"name"`
+	On   bool   `json:"on" yaml:"on"`
+	// Sentence is what the user typed, when the rule was made free-form.
+	Sentence string           `json:"sentence,omitempty" yaml:"sentence,omitempty"`
+	Trigger  WorkflowTrigger  `json:"trigger" yaml:"trigger"`
+	Scope    WorkflowScope    `json:"scope" yaml:"scope"`
+	Actions  []WorkflowAction `json:"actions" yaml:"actions"`
+	// AskFirst puts a "wants to run" card on the work instead of running.
+	AskFirst bool `json:"ask_first,omitempty" yaml:"ask_first,omitempty"`
+	// OncePerPR fires the rule at most once per (rule, PR, trigger).
+	OncePerPR bool  `json:"once_per_pr" yaml:"once_per_pr"`
+	Created   int64 `json:"created,omitempty" yaml:"created,omitempty"`
+	// LastRun is the rule's latest firing, set by GET /workflows.
+	LastRun *WorkflowRun `json:"last_run,omitempty" yaml:"-"`
+}
+
+// WorkflowTrigger is what a rule waits for. Status, for ticket_status, is
+// the status to wait for; empty means any change.
+type WorkflowTrigger struct {
+	Kind   string `json:"kind" yaml:"kind"`
+	Status string `json:"status,omitempty" yaml:"status,omitempty"`
+}
+
+// WorkflowScope is which works a rule watches: any, those touching a repo,
+// those with a ticket starting with a prefix ("BIL-"), or those on a
+// machine (by name).
+type WorkflowScope struct {
+	Kind  string `json:"kind" yaml:"kind"`
+	Value string `json:"value,omitempty" yaml:"value,omitempty"`
+}
+
+// WorkflowAction is one thing a rule does. Text is the message of
+// tell_agent and notify; Helper, Reviewer, Status and Box are the values of
+// review_helper, request_reviewer, move_ticket and build_box.
+type WorkflowAction struct {
+	Kind     string `json:"kind" yaml:"kind"`
+	Text     string `json:"text,omitempty" yaml:"text,omitempty"`
+	Helper   string `json:"helper,omitempty" yaml:"helper,omitempty"`
+	Reviewer string `json:"reviewer,omitempty" yaml:"reviewer,omitempty"`
+	Status   string `json:"status,omitempty" yaml:"status,omitempty"`
+	Box      string `json:"box,omitempty" yaml:"box,omitempty"`
+	// Outcome is what review_helper does with the findings: fix (the
+	// default, also when empty), report or comment.
+	Outcome string `json:"outcome,omitempty" yaml:"outcome,omitempty"`
+}
+
+// What a review by another agent ends with.
+const (
+	OutcomeFix     = "fix"     // apply the fixes and reply on the PR
+	OutcomeReport  = "report"  // post the findings in the chat, change nothing
+	OutcomeComment = "comment" // post the findings as a PR comment, change no code
+)
+
+// States of a firing.
+const (
+	RunPending = "pending" // ask-first: waits for Run now or Skip
+	RunRunning = "running"
+	RunDone    = "done"
+	RunFailed  = "failed"
+	RunSkipped = "skipped"
+)
+
+// WorkflowRun is one firing of a rule on a work: why it fired, and what it
+// did or (while it waits for the user) will do.
+type WorkflowRun struct {
+	ID       string `json:"id"`
+	Rule     string `json:"rule"`
+	RuleName string `json:"rule_name"`
+	Work     string `json:"work"`
+	// WorkSummary names the work, for "last ran … on …".
+	WorkSummary string `json:"work_summary,omitempty"`
+	Trigger     string `json:"trigger"`
+	// Why is "a PR was opened (#815)".
+	Why string `json:"why"`
+	// PR is the pull request it fired for, if any, and Ref "api #815".
+	PR    string `json:"pr,omitempty"`
+	Ref   string `json:"ref,omitempty"`
+	State string `json:"state"`
+	// Plan is what it will do (each action, filled in); Did what it did.
+	Plan    []string `json:"plan,omitempty"`
+	Did     []string `json:"did,omitempty"`
+	Error   string   `json:"error,omitempty"`
+	Created int64    `json:"created"`
+	Updated int64    `json:"updated,omitempty"`
+}
+
+// ChatWorkflow is a chat item synthesized from a firing.
+const ChatWorkflow = "workflow"
+
+// WorkflowList is GET /workflows.
+type WorkflowList struct {
+	Workflows []Workflow `json:"workflows"`
+	On        int        `json:"on"`
+}
+
+// WorkflowCatalog is GET /workflows/catalog: every trigger, scope and
+// action there is, and the values this machine has for them.
+type WorkflowCatalog struct {
+	Triggers []CatalogItem `json:"triggers"`
+	Scopes   []CatalogItem `json:"scopes"`
+	Actions  []CatalogItem `json:"actions"`
+	Helpers  []string      `json:"helpers"`
+	Repos    []string      `json:"repos"`
+	Machines []string      `json:"machines"`
+	Boxes    []string      `json:"boxes"`
+	// Outcomes are what a review by another agent can end with.
+	Outcomes []CatalogItem `json:"outcomes"`
+}
+
+// CatalogItem is one trigger, scope or action: its id, how the UI names it,
+// its menu group, and the kind of value it takes (text, status, helper,
+// reviewer, box, repo, prefix, machine), if any.
+type CatalogItem struct {
+	ID    string `json:"id"`
+	Label string `json:"label"`
+	Group string `json:"group,omitempty"`
+	Value string `json:"value,omitempty"`
+}
+
+// ParseWorkflow is POST /workflows/parse.
+type ParseWorkflow struct {
+	Sentence string `json:"sentence"`
+}
+
+// WorkflowDraft is a rule made from a sentence: the rule, how each part of
+// the sentence mapped, and what keeps it from being saved (Problems). OK
+// is set when it can be saved as it is.
+type WorkflowDraft struct {
+	Workflow Workflow       `json:"workflow"`
+	Parts    []WorkflowPart `json:"parts"`
+	Problems []string       `json:"problems,omitempty"`
+	OK       bool           `json:"ok"`
+}
+
+// WorkflowPart is one part of the sentence: whether Lasagna can do it, as
+// what, and when it can't, why and the closest things it can.
+type WorkflowPart struct {
+	Text    string   `json:"text"`
+	Role    string   `json:"role"` // trigger, scope, action
+	Mapped  bool     `json:"mapped"`
+	As      string   `json:"as,omitempty"`
+	Reason  string   `json:"reason,omitempty"`
+	Closest []string `json:"closest,omitempty"`
+}
+
+// WorkflowProblems is the 400 answer to a rule that can't be saved.
+type WorkflowProblems struct {
+	Problems []string `json:"problems"`
+}
+
+// SetWorkflowOn is PATCH /workflows/{id}.
+type SetWorkflowOn struct {
+	On bool `json:"on"`
+}
+
+// Notice is a "notify" event: something a rule wants the user to see.
+type Notice struct {
+	Work  string `json:"work,omitempty"`
+	Title string `json:"title"`
+	Body  string `json:"body,omitempty"`
+}

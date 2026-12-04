@@ -132,6 +132,7 @@ func (s *Server) pendingLocked(workID string) []api.Approval {
 // decorate adds what lives only in the daemon's memory to a stored work.
 func (s *Server) decorate(w api.Work) api.Work {
 	w.Approvals = s.pendingFor(w.ID)
+	s.wfDecorate(&w)
 	return w
 }
 

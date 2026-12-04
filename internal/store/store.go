@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"strings"
 	"time"
 
 	_ "modernc.org/sqlite" // pure Go, so the binary stays static
@@ -153,6 +154,19 @@ func Open(path string) (*Store, error) {
 		db.Close()
 		return nil, fmt.Errorf("adding work_tickets.checked_at: %w", err)
 	}
+	// A linked PR's comments and reviews, counted for workflows.
+	if err := addColumn(db, "work_prs", "comments", "INTEGER NOT NULL DEFAULT 0"); err != nil {
+		db.Close()
+		return nil, fmt.Errorf("adding work_prs.comments: %w", err)
+	}
+	if err := addColumn(db, "work_prs", "failing", "TEXT NOT NULL DEFAULT ''"); err != nil {
+		db.Close()
+		return nil, fmt.Errorf("adding work_prs.failing: %w", err)
+	}
+	if _, err := db.Exec(runsSchema); err != nil {
+		db.Close()
+		return nil, fmt.Errorf("creating workflow_runs: %w", err)
+	}
 	st := &Store{db: db}
 	if err := st.moveLinks(); err != nil {
 		db.Close()
@@ -245,7 +259,7 @@ func (s *Store) UnhidePR(id, url string) error {
 // every work that links it, and returns the ids of the works that changed.
 func (s *Store) UpdateLinkedPR(p api.PR) ([]string, error) {
 	rows, err := s.db.Query(`SELECT work_id FROM work_prs WHERE url = ? AND
-		(title != ? OR state != ? OR draft != ? OR ci != ? OR review != ?)`, p.URL, p.Title, p.State, p.Draft, p.CI, p.Review)
+		(title != ? OR state != ? OR draft != ? OR ci != ? OR review != ? OR comments != ? OR failing != ?)`, p.URL, p.Title, p.State, p.Draft, p.CI, p.Review, p.Comments, strings.Join(p.Failing, "\n"))
 	if err != nil {
 		return nil, err
 	}
@@ -262,8 +276,8 @@ func (s *Store) UpdateLinkedPR(p api.PR) ([]string, error) {
 	if len(ids) == 0 {
 		return nil, nil
 	}
-	_, err = s.db.Exec(`UPDATE work_prs SET title = ?, state = ?, draft = ?, ci = ?, review = ? WHERE url = ?`,
-		p.Title, p.State, p.Draft, p.CI, p.Review, p.URL)
+	_, err = s.db.Exec(`UPDATE work_prs SET title = ?, state = ?, draft = ?, ci = ?, review = ?, comments = ?, failing = ? WHERE url = ?`,
+		p.Title, p.State, p.Draft, p.CI, p.Review, p.Comments, strings.Join(p.Failing, "\n"), p.URL)
 	return ids, err
 }
 
@@ -357,15 +371,19 @@ func (s *Store) fill(w *api.Work) error {
 	if err != nil {
 		return err
 	}
-	prs, err := s.db.Query(`SELECT url, repo, number, title, state, draft, ci, review FROM work_prs WHERE work_id = ? ORDER BY seq`, w.ID)
+	prs, err := s.db.Query(`SELECT url, repo, number, title, state, draft, ci, review, comments, failing FROM work_prs WHERE work_id = ? ORDER BY seq`, w.ID)
 	if err != nil {
 		return err
 	}
 	for prs.Next() {
 		var p api.PR
-		if err := prs.Scan(&p.URL, &p.Repo, &p.Number, &p.Title, &p.State, &p.Draft, &p.CI, &p.Review); err != nil {
+		var failing string
+		if err := prs.Scan(&p.URL, &p.Repo, &p.Number, &p.Title, &p.State, &p.Draft, &p.CI, &p.Review, &p.Comments, &failing); err != nil {
 			prs.Close()
 			return err
+		}
+		if failing != "" {
+			p.Failing = strings.Split(failing, "\n")
 		}
 		if !hidden[canonicalPR(p.URL)] {
 			w.LinkedPRs = append(w.LinkedPRs, p)

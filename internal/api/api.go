@@ -75,6 +75,10 @@ type Work struct {
 	// BuildBox is the build box the work's heavy commands run on; nil runs
 	// them on this Mac.
 	BuildBox *BuildBox `json:"build_box,omitempty"`
+	// Workflows counts the rules that are on and watch this work, and
+	// WorkflowAsks are ask-first firings waiting for Run now or Skip.
+	Workflows    int           `json:"workflows,omitempty"`
+	WorkflowAsks []WorkflowRun `json:"workflow_asks,omitempty"`
 }
 
 // BuildBox is where a work's heavy commands run: a cloud machine at a
@@ -253,6 +257,11 @@ type PR struct {
 	URL    string `json:"url"`
 	CI     string `json:"ci,omitempty"`     // passing, failing, pending, or empty
 	Review string `json:"review,omitempty"` // APPROVED, CHANGES_REQUESTED, REVIEW_REQUIRED
+	// Comments counts the PR's comments and reviews, so new ones can be
+	// told apart.
+	Comments int `json:"comments,omitempty"`
+	// Failing names the checks that failed, while CI is failing.
+	Failing []string `json:"failing,omitempty"`
 }
 
 // Attachment is an image added to a work, kept in its folder.
@@ -384,6 +393,12 @@ type Event struct {
 	// Appearance is the machine's new look, on an "appearance" event. It
 	// carries no themes; a client has them from GET /appearance.
 	Appearance *Appearance `json:"appearance,omitempty"`
+	// Notice is what a workflow tells the user, on a "notify" event.
+	Notice *Notice `json:"notice,omitempty"`
+	// Workflows is the rules' new list, on a "workflows" event.
+	Workflows *WorkflowList `json:"workflows,omitempty"`
+	// Run is a workflow's firing, new or changed, on a "workflow" event.
+	Run *WorkflowRun `json:"run,omitempty"`
 }
 
 // Kinds of chat item.
@@ -424,6 +439,8 @@ type ChatItem struct {
 	Pending bool   `json:"pending,omitempty"`
 	// Truncated says the item was cut to fit MaxChatItem.
 	Truncated bool `json:"truncated,omitempty"`
+	// Workflow is a workflow's firing, on a workflow item.
+	Workflow *WorkflowRun `json:"workflow,omitempty"`
 }
 
 // MaxChatItem is the most one chat item takes, in bytes of JSON.

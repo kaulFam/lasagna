@@ -60,6 +60,21 @@ final class Notifier: NSObject, UNUserNotificationCenterDelegate, @unchecked Sen
         }
     }
 
+    /// Posts what a workflow wants the user to see: a "notify" event,
+    /// which changes nothing the store keeps, so it isn't a NoteDiff.
+    func post(_ n: Notice, workTitle: String?, front: String?, settings: AppSettings) {
+        guard let center, settings.notifies(.workflow) else { return }
+        if let w = n.work, w == front, NSApp.isActive { return }
+        let c = UNMutableNotificationContent()
+        c.title = n.title
+        c.subtitle = workTitle ?? ""
+        c.body = n.body ?? ""
+        c.categoryIdentifier = NoteCategory.open
+        c.threadIdentifier = n.work ?? "workflows"
+        c.userInfo = ["work": n.work ?? ""]
+        center.add(UNNotificationRequest(identifier: "workflow-" + UUID().uuidString, content: c, trigger: nil))
+    }
+
     // Shown as a banner even while the app is active: the store already
     // leaves out the work in front.
     func userNotificationCenter(_ center: UNUserNotificationCenter, willPresent notification: UNNotification,

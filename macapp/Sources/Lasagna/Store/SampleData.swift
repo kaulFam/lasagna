@@ -26,7 +26,7 @@ enum SampleData {
                  PR(number: 821, title: "Invoice PDF footer", state: "OPEN", draft: true, url: "https://github.com/acme/billing-service/pull/821"),
              ])],
              links: [Link(n: 1, url: "https://docs.google.com/spreadsheets/d/x", title: "Release checklist", kind: "doc")],
-             pinned: true),
+             pinned: true, workflows: 2),
         Work(id: "mini:w-92fa", summary: "BIL-81: address review comments on #815", status: Status.working,
              created: Int64(now - 2460),
              tickets: [Ticket(key: "BIL-81", title: "Invoice retries", status: "In Progress")],
@@ -302,6 +302,112 @@ enum SampleData {
         HeavyCommand(name: "pytest", on: true),
     ], extra: ["just"], macOnly: ["aws", "brew", "claude", "curl", "docker", "gh", "git", "open", "ssh"])
 
+    // MARK: workflows
+
+    static let catalog: WorkflowCatalog = {
+        var c = WorkflowCatalog.standard
+        c.helpers = ["codex", "sol"]
+        c.repos = ["api", "billing-service", "web"]
+        c.machines = ["studio", "mini"]
+        c.boxes = ["This Mac", "crispy-rigatoni"]
+        return c
+    }()
+
+    static func run(_ id: String, rule: String, name: String, why: String, ref: String, state: String,
+                    plan: [String] = [], did: [String] = [], ago seconds: Double) -> WorkflowRun {
+        WorkflowRun(id: id, rule: rule, ruleName: name, work: "w-324c", workSummary: "Land the four PRs for the billing release",
+                    trigger: "pr_opened", why: why, ref: ref, state: state, plan: plan, did: did,
+                    created: Int64(now - seconds))
+    }
+
+    static let workflows: [Workflow] = {
+        func rule(_ id: String, _ name: String, _ trigger: String, status: String? = nil, scope: WorkflowScope = WorkflowScope(),
+                  _ actions: [WorkflowAction], ask: Bool = false, on: Bool = true, last: WorkflowRun? = nil) -> Workflow {
+            var w = Workflow()
+            w.id = id
+            w.name = name
+            w.on = on
+            w.trigger = WorkflowTrigger(kind: trigger, status: status)
+            w.scope = scope
+            w.actions = actions
+            w.askFirst = ask
+            w.lastRun = last
+            return w
+        }
+        return [
+            rule("wf-1", "Codex review", "pr_opened", [
+                WorkflowAction(kind: "review_helper", helper: "codex", outcome: "fix"),
+                WorkflowAction(kind: "tell_agent", text: "Fix what Codex found"),
+                WorkflowAction(kind: "notify", text: "Codex reviewed {pr}"),
+            ], last: run("wr-1", rule: "wf-1", name: "Codex review", why: "a PR was opened (#815)", ref: "billing-service #815",
+                         state: "done", ago: 720)),
+            rule("wf-5", "Second opinion on ready", "pr_ready", [
+                WorkflowAction(kind: "review_helper", helper: "sol", outcome: "comment"),
+            ]),
+            rule("wf-2", "Fix CI", "checks_failed", [
+                WorkflowAction(kind: "tell_agent", text: "Read the failing checks ({ci_failures}) and fix them"),
+            ], last: run("wr-2", rule: "wf-2", name: "Fix CI", why: "checks failed (#412)", ref: "web #412", state: "done", ago: 26 * 3600)),
+            rule("wf-3", "Ticket to Done on merge", "merged", scope: WorkflowScope(kind: "ticket_prefix", value: "BIL-"), [
+                WorkflowAction(kind: "move_ticket", status: "Done"),
+                WorkflowAction(kind: "notify", text: "{ticket} is done"),
+                WorkflowAction(kind: "unpin"),
+            ], on: false),
+            rule("wf-4", "Address review comments", "review_comments", scope: WorkflowScope(kind: "repo", value: "billing-service"), [
+                WorkflowAction(kind: "tell_agent", text: "Address each review comment and reply on the PR"),
+            ], ask: true),
+        ]
+    }()
+
+    /// A new rule read from a sentence Lasagna can do.
+    static let draftOK: NewRuleDraft = {
+        var w = workflows[0]
+        w.id = ""
+        w.lastRun = nil
+        w.sentence = "when a PR opens, have codex review it, tell the agent to fix what it found and let me know"
+        return NewRuleDraft(workflow: w, parts: [
+            WorkflowPart(text: "when a PR opens", role: "trigger", mapped: true, as: "PR opened"),
+            WorkflowPart(text: "have codex review it", role: "action", mapped: true, as: "Review with another agent"),
+        ])
+    }()
+
+    /// A sentence with a part Lasagna can't do.
+    static let draftInvalid: NewRuleDraft = {
+        var w = Workflow()
+        w.name = "Summarize on mention"
+        w.sentence = "when someone mentions me in slack, have the agent summarize the PR thread"
+        w.actions = [WorkflowAction(kind: "tell_agent", text: "Summarize the PR thread")]
+        return NewRuleDraft(workflow: w, parts: [
+            WorkflowPart(text: "when someone mentions me in slack", role: "trigger", mapped: false,
+                         reason: "Lasagna doesn't watch Slack.", closest: ["New review comments", "Changes requested"]),
+            WorkflowPart(text: "have the agent summarize the PR thread", role: "action", mapped: true, as: "Tell the agent"),
+        ], problems: ["part of it isn't something Lasagna can do", "choose a trigger"])
+    }()
+
+    static let workflowChat: [ChatItem] = {
+        func item(_ r: WorkflowRun) -> ChatItem {
+            var i = ChatItem(id: "wf-" + r.id, kind: ChatKind.workflow, at: ago(Double(Int64(now) - r.created)))
+            i.workflow = r
+            return i
+        }
+        return [
+            ChatItem(id: "a1", kind: ChatKind.assistant, at: ago(70), markdown: "Tests pass and the PR is up: billing-service #815."),
+            item(run("wr-7", rule: "wf-1", name: "Codex review", why: "a PR was opened (#815)", ref: "billing-service #815",
+                     state: "done", did: ["Asked the agent to have codex review #815",
+                                          "Told the agent: \"Fix what Codex found and reply on the PR.\""], ago: 50)),
+            ChatItem(id: "a2", kind: ChatKind.assistant, at: ago(30),
+                     markdown: "Codex flagged 3 things on #815. Fixing the missing retry header first, then the two test gaps."),
+            item({
+                var r = run("wr-9", rule: "wf-3", name: "Ticket to Done on merge", why: "the PR was merged (#810)",
+                            ref: "billing-service #810", state: "failed", did: [], ago: 40)
+                r.error = "Move BIL-77 to Done: acli: no transition to Done from In Review"
+                return r
+            }()),
+            item(run("wr-8", rule: "wf-4", name: "Address review comments", why: "3 new review comments (#815)",
+                     ref: "billing-service #815", state: "pending",
+                     plan: ["Tell the agent: \"Address each review comment and reply on the PR.\""], ago: 5)),
+        ]
+    }()
+
     @MainActor
     static func store(selected: String = "w-324c", prompt: Prompt? = nil, terminal: Bool = false,
                       providers: [Provider] = providersConnected, extraMachines: [Machine] = []) -> AppStore {
@@ -328,6 +434,9 @@ enum SampleData {
         s.machines = machines + extraMachines
         s.providers = providers
         s.completedCount = 12
+        s.workflows = workflows
+        s.workflowsOn = workflows.filter(\.on).count
+        s.catalog = catalog
         s.showTerminal = terminal
         for w in works { s.commands[w.id] = commands }
         return s

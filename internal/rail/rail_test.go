@@ -456,3 +456,21 @@ func TestCardFollowsTheTheme(t *testing.T) {
 		t.Fatalf("Lasagna's card changed:\n%q", shown)
 	}
 }
+
+// W opens the Workflows popup, and a workflow's notice shows until the
+// next key.
+func TestWorkflowsKeyAndNotice(t *testing.T) {
+	var popped [][]string
+	m := model{works: []api.Work{{ID: "w-1", Summary: "Here"}},
+		popup: func(_ int, args ...string) { popped = append(popped, args) }}
+	next, _ := m.Update(tea.KeyMsg{Type: tea.KeyRunes, Runes: []rune("W")})
+	m = next.(model)
+	if len(popped) != 1 || strings.Join(popped[0], " ") != "dialog workflows" {
+		t.Fatalf("popups %v", popped)
+	}
+	next, _ = m.Update(eventMsg(api.Event{Type: "notify", ID: "w-1", Notice: &api.Notice{Title: "Codex review", Body: "3 findings on api #815"}}))
+	m = next.(model)
+	if plain := ansi.Strip(m.View()); !strings.Contains(plain, "Codex review: 3 findings") {
+		t.Fatalf("no notice:\n%s", plain)
+	}
+}

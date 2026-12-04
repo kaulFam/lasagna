@@ -403,6 +403,8 @@ func (s *Server) mainMux() *http.ServeMux {
 	mux.HandleFunc("GET /works/{id}/mode", s.modeHandler)
 	mux.HandleFunc("GET /works/{id}/diff", s.diffHandler)
 	mux.HandleFunc("POST /works/{id}/prompt", s.answerHandler)
+	mux.HandleFunc("GET /works/{id}/workflow-runs", s.runsHandler)
+	mux.HandleFunc("POST /works/{id}/workflow-runs/{run}/{do}", s.runActionHandler)
 	return mux
 }
 

@@ -27,6 +27,7 @@ You've got five things on the go: a bug, two PRs waiting on review, a ticket nob
 | **Agents as a chat** | The Mac app shows each agent as a live chat, with approval cards, a `/` command menu, model and mode pickers and diffs. [More](#the-mac-app) |
 | **More machines, more agents** | Add your other Macs and send work to whichever has room. Settings > Machines shows each one's CPU, memory and room for more agents. [More](#more-machines) |
 | **Links itself** | Tickets, PRs, docs and screenshots attach to the right work as the agent goes. [More](#works) |
+| **Workflows** | "When checks fail, tell the agent to fix them." Your own rules for what happens when a PR or ticket changes. [More](#workflows) |
 | **You approve what leaves** | Tickets, PRs and pushes wait for your yes, whatever mode Claude runs in. [More](#works) |
 | **Anywhere** | A terminal UI on tmux, a Mac app, and a web UI for your phone and other devices, all showing the same works. [More](#web-and-phone) |
 
@@ -47,6 +48,7 @@ Then open **Lasagna** from your Applications folder (or run `lasagna app`), pres
 - [Getting started](#getting-started)
 - [The Mac app](#the-mac-app): [chat](#a-live-chat-with-each-agent) · [commands and pickers](#commands-models-and-modes) · [other models](#other-models-brigade) · [diffs and PRs](#diffs-and-pull-requests) · [shortcuts](#notifications-and-shortcuts)
 - [Works](#works): tickets, links, approvals, hand-offs, finishing
+- [Workflows](#workflows)
 - [More machines](#more-machines)
 - [Build boxes](#build-boxes)
 - [The terminal UI](#the-terminal-ui)
@@ -149,6 +151,21 @@ A *work* is one piece of work: a summary you can edit, a folder with one Claude 
 - **Hand-offs.** Tell Claude "make a new lasagna work for the flaky test" and it spins off a queued work with a hand-off note.
 - **Finishing.** Complete a work and its agent stops, its worktrees and local branches go, and its summary, tickets, PRs and docs stay in History. If a branch holds work that isn't pushed anywhere, Lasagna says so and doesn't complete it.
 - **Nothing lost.** Quit the UI and the agents keep going. After a reboot, open a work and its Claude picks up the same conversation.
+
+## Workflows
+
+<p align="center">
+  <img src="docs/images/workflows-page-dark.png" alt="The Workflows page: each rule as a sentence of dropdown pills" width="100%">
+</p>
+
+A workflow is a rule of your own: "when X happens to a work, do Y". Open **Workflows** at the foot of the sidebar, type what you want ("when a PR is opened in api, have codex review it, then notify me") and press Return. Lasagna turns the sentence into a rule of dropdown pills, checks every part against what it can really do, and says what it can't ("Lasagna doesn't watch Slack. Closest: New review comments, Changes requested"). Or build it step by step from the pills.
+
+- **When:** PR opened, ready for review, new review comments, changes requested, approved, merged, closed without merging, checks failed or passed, a ticket's status changed (to any status, or a named one), or a ticket linked. Lasagna sees these between two polls of a work's PRs and tickets, so a work it has only just seen, or the first poll after a restart, fires nothing.
+- **In:** any work, a repo, tickets with a prefix (`BIL-`), or a machine.
+- **Do, in order:** tell the agent (with `{pr}` `{pr_url}` `{repo}` `{branch}` `{ticket}` `{ticket_status}` `{work}` `{ci_failures}`; it waits until the agent is free), have another model review the PR, request a reviewer, notify you, move the ticket, pin or unpin the work, mark it complete (never with unsaved changes), or switch its build box.
+- **Ask me first** puts a "wants to run" card in the work's chat with **Run now** and **Skip**. **Once per PR** (on by default) fires a rule at most once per PR and trigger, and no rule fires more than five times an hour on one work.
+- Each firing shows in the work's chat as a card saying why it ran and what it did. The web UI has the same page and cards; the terminal UI lists the rules with `W` and shows waiting ones on the work with keys to run or skip.
+- Rules live in `~/.lasagna/workflows.yaml` on your main machine, and joined machines fire them for their own works. From a terminal: `lasagna workflow list|add "<sentence>"|on <name>|off <name>|rm <name>`.
 
 ## More machines
 

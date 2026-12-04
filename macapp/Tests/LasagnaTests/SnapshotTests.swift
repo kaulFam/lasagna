@@ -136,7 +136,7 @@ final class SnapshotTests: XCTestCase {
             }
             .padding(24)
             .background(Palette.canvas)
-            .environment(SampleData.store())), CGSize(width: 760, height: 420)),
+            .environment(SampleData.store())), CGSize(width: 760, height: 560)),
             ("box-running", AnyView(VStack(alignment: .leading, spacing: 14) {
                 ToolGroup(item: SampleData.runningOnBox)
                 WorkingLine(since: Date().addingTimeInterval(-568))
@@ -174,6 +174,32 @@ final class SnapshotTests: XCTestCase {
             .background(Palette.canvas)
             .environment(\.buildBoxName, "crispy-rigatoni")
             .environment(SampleData.store(selected: "w-cac8"))), CGSize(width: 760, height: 300)),
+            ("workflows-page", AnyView(RootView().environment({
+                let s = SampleData.store()
+                s.showWorkflows = true
+                s.revealRule = "wf-2"
+                return s
+            }())), CGSize(width: 1360, height: 820)),
+            ("workflows-empty", AnyView(RootView().environment({
+                let s = SampleData.store()
+                s.showWorkflows = true
+                s.workflows = []
+                s.workflowsOn = 0
+                return s
+            }())), CGSize(width: 1360, height: 820)),
+            ("workflows-draft-ok", AnyView(WorkflowsPage(previewDraft: SampleData.draftOK, previewSentence: SampleData.draftOK.workflow.sentence ?? "")
+                .environment(SampleData.store())), CGSize(width: 1000, height: 640)),
+            ("workflows-draft-invalid", AnyView(WorkflowsPage(previewDraft: SampleData.draftInvalid,
+                                                              previewSentence: SampleData.draftInvalid.workflow.sentence ?? "")
+                .environment(SampleData.store())), CGSize(width: 1000, height: 640)),
+            ("workflows-chat", AnyView(VStack(alignment: .leading, spacing: 18) {
+                ForEach(SampleData.workflowChat) { ChatItemView(item: $0, work: SampleData.works[1]) }
+                Spacer()
+            }
+            .padding(24)
+            .frame(width: 760, alignment: .leading)
+            .background(Palette.canvas)
+            .environment(SampleData.store())), CGSize(width: 760, height: 420)),
             ("new-work-helpers", AnyView(NewWorkSheet(previewHelpers: SampleData.helpers).environment(SampleData.store())),
              CGSize(width: 520, height: 540)),
         ]

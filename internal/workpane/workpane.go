@@ -66,6 +66,9 @@ type Model struct {
 	switchTo func(id string, start bool) error
 	// decide answers an approval; nil means the daemon's API.
 	decide func(approvalID string, approve bool) error
+	// decideRun runs an ask-first workflow now or skips it; nil means the
+	// daemon's API.
+	decideRun func(workID, runID string, run bool) error
 	// openURL opens a link in the browser or app for it; nil means the
 	// system's open command. Tests replace it.
 	openURL func(url string)
@@ -557,6 +560,13 @@ func (m Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 			return m, nil
 		}
 		switch msg.String() {
+		case "r", "s":
+			// The oldest workflow waiting to run: r runs it now, s skips it.
+			if len(w.WorkflowAsks) > 0 {
+				if err := m.runWorkflow(w.ID, w.WorkflowAsks[0].ID, msg.String() == "r"); err != nil {
+					m.err = err.Error()
+				}
+			}
 		case "y", "n":
 			// The selected approval, else the oldest one waiting.
 			id := ""
@@ -651,6 +661,18 @@ func (m Model) readOnly(w api.Work, msg tea.KeyMsg) Model {
 		}
 	}
 	return m
+}
+
+func (m Model) runWorkflow(workID, runID string, run bool) error {
+	if m.decideRun != nil {
+		return m.decideRun(workID, runID, run)
+	}
+	c, err := client.Local()
+	if err != nil {
+		return err
+	}
+	_, err = c.DecideRun(workID, runID, run)
+	return err
 }
 
 func (m Model) answer(approvalID string, approve bool) error {
@@ -852,6 +874,21 @@ func (m Model) render() rendered {
 			b.WriteString(waitStyle.Render("  answer it once "+w.Node+" is back") + "\n")
 		} else {
 			b.WriteString(waitStyle.Render("  y approve · n decline") + "\n")
+		}
+	}
+
+	if len(w.WorkflowAsks) > 0 {
+		b.WriteString("\n" + askStyle.Render(" Workflow wants to run ") + "\n")
+		for _, r := range w.WorkflowAsks {
+			b.WriteString(wrap("  "+r.RuleName+": "+r.Why, width) + "\n")
+			for _, p := range r.Plan {
+				b.WriteString(dimStyle.Render(indentWrap("will "+lowerFirst(p), width, "    ")) + "\n")
+			}
+		}
+		if w.Offline {
+			b.WriteString(waitStyle.Render("  answer it once "+w.Node+" is back") + "\n")
+		} else {
+			b.WriteString(waitStyle.Render("  r run now · s skip") + "\n")
 		}
 	}
 
@@ -1253,4 +1290,13 @@ func indentWrap(s string, width int, indent string) string {
 		lines[i] = indent + strings.TrimRight(lines[i], " ")
 	}
 	return strings.Join(lines, "\n")
+}
+
+// lowerFirst lowers a plan line's first letter: "Tell the agent" reads
+// "will tell the agent".
+func lowerFirst(s string) string {
+	if s == "" {
+		return s
+	}
+	return strings.ToLower(s[:1]) + s[1:]
 }

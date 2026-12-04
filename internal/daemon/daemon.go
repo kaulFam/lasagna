@@ -135,6 +135,7 @@ func (s *Server) LocalHandler() http.Handler {
 func (s *Server) routes(guard func(http.HandlerFunc) http.HandlerFunc) http.Handler {
 	mux := http.NewServeMux()
 	s.webRoutes(mux, guard)
+	s.workflowRoutes(mux, guard)
 	mux.HandleFunc("GET /health", func(w http.ResponseWriter, _ *http.Request) {
 		writeJSON(w, http.StatusOK, map[string]any{"ok": true, "socket": s.Tmux.Socket,
 			"version": s.Version, "latest_version": s.LatestVersion()})
@@ -264,6 +265,7 @@ func (s *Server) Works() ([]api.Work, error) {
 	works, err := s.Store.List()
 	for i := range works {
 		works[i].Approvals = s.pendingLocked(works[i].ID)
+		s.wfDecorate(&works[i])
 	}
 	return works, err
 }
@@ -805,6 +807,7 @@ func (s *Server) Get(id string) (api.Work, error) {
 		return w, err
 	}
 	w.Approvals = s.pendingLocked(id)
+	s.wfDecorate(&w)
 	return w, nil
 }
 

@@ -293,6 +293,43 @@ final class DaemonClient: @unchecked Sendable {
 
     // MARK: streams
 
+    // MARK: workflows
+
+    func workflows() async throws -> WorkflowList { try await get("/workflows") }
+    func workflowCatalog() async throws -> WorkflowCatalog { try await get("/workflows/catalog") }
+    func parseWorkflow(_ sentence: String) async throws -> WorkflowDraft {
+        var req = request("POST", "/workflows/parse", body: try JSON.encoder.encode(["sentence": sentence]))
+        // Claude Code reads the sentence; it can take a while.
+        req.timeoutInterval = 120
+        return try JSON.decoder.decode(WorkflowDraft.self, from: try await send(req))
+    }
+    func checkWorkflow(_ w: Workflow) async throws -> [String] {
+        (try await call("POST", "/workflows/check", w.forSaving) as WorkflowProblems).problems
+    }
+    /// Saves a new rule (no id) or changes one. A rule the daemon won't
+    /// save throws its problems.
+    func saveWorkflow(_ w: Workflow) async throws -> Workflow {
+        do {
+            if w.id.isEmpty { return try await call("POST", "/workflows", w.forSaving) }
+            return try await call("PUT", "/workflows/" + Self.escape(w.id), w.forSaving)
+        } catch DaemonError.http(400, let msg) {
+            if let p = try? JSON.decoder.decode(WorkflowProblems.self, from: Data(msg.utf8)) {
+                throw DaemonError.http(400, p.problems.joined(separator: " "))
+            }
+            throw DaemonError.http(400, msg)
+        }
+    }
+    func setWorkflowOn(_ id: String, _ on: Bool) async throws -> Workflow {
+        try await call("PATCH", "/workflows/" + Self.escape(id), ["on": on])
+    }
+    func deleteWorkflow(_ id: String) async throws {
+        _ = try await send(request("DELETE", "/workflows/" + Self.escape(id)))
+    }
+    /// Runs an ask-first firing now, or skips it.
+    func decideRun(_ workID: String, _ runID: String, run: Bool) async throws -> WorkflowRun {
+        try await call("POST", work(workID) + "/workflow-runs/" + Self.escape(runID) + (run ? "/run" : "/skip"), [String: String]())
+    }
+
     func webSocket(_ path: String) -> URLSessionWebSocketTask {
         var comps = URLComponents()
         comps.scheme = "ws"

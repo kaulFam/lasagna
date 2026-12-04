@@ -164,20 +164,29 @@ type prJSON struct {
 		Status     string `json:"status"`
 		Conclusion string `json:"conclusion"`
 		State      string `json:"state"`
+		Name       string `json:"name"`
+		Context    string `json:"context"`
 	} `json:"statusCheckRollup"`
+	// Only counted: a workflow fires when there are more than last time.
+	Comments []json.RawMessage `json:"comments"`
+	Reviews  []json.RawMessage `json:"reviews"`
 }
 
-const prFields = "number,title,state,isDraft,url,reviewDecision,statusCheckRollup"
+const prFields = "number,title,state,isDraft,url,reviewDecision,statusCheckRollup,comments,reviews"
 
 // pr turns gh's answer into a PR, its checks summed up as passing,
 // failing or pending.
 func (it prJSON) pr() api.PR {
 	ci := ""
+	var failing []string
 	for _, c := range it.Checks {
 		result := strings.ToUpper(c.Conclusion + c.State)
 		switch {
 		case strings.Contains(result, "FAIL") || strings.Contains(result, "ERROR") || result == "CANCELLED" || result == "TIMED_OUT":
 			ci = "failing"
+			if name := c.Name + c.Context; name != "" && len(failing) < 10 {
+				failing = append(failing, name)
+			}
 		case ci != "failing" && (c.Status != "" && c.Status != "COMPLETED" || result == "PENDING" || result == "EXPECTED"):
 			ci = "pending"
 		case ci == "":
@@ -185,7 +194,7 @@ func (it prJSON) pr() api.PR {
 		}
 	}
 	return api.PR{Number: it.Number, Title: it.Title, State: it.State, Draft: it.IsDraft,
-		URL: it.URL, CI: ci, Review: it.ReviewDecision}
+		URL: it.URL, CI: ci, Review: it.ReviewDecision, Comments: len(it.Comments) + len(it.Reviews), Failing: failing}
 }
 
 // PRs lists the pull requests from branch in repo (owner/name).
@@ -221,4 +230,17 @@ func PR(url string) (api.PR, error) {
 		p.URL = url
 	}
 	return p, nil
+}
+
+// RequestReviewer asks a GitHub user or team (org/team) to review a pull
+// request.
+func RequestReviewer(prURL, who string) error {
+	_, err := run("", "gh", "pr", "edit", prURL, "--add-reviewer", who)
+	return err
+}
+
+// MoveTicket moves a ticket to a status.
+func MoveTicket(key, status string) error {
+	_, err := run("", "acli", "jira", "workitem", "transition", "--key", key, "--status", status, "--yes")
+	return err
 }

@@ -10,6 +10,7 @@ import {
   showToast, Toast, fail, Mark, Badge, Sheet, Switch, copyText,
 } from './common';
 import { Settings } from './settings';
+import { WorkflowsSheet, WorkflowCard } from './workflows';
 import * as Look from './theme';
 
 type Work = any;
@@ -268,6 +269,8 @@ function useLive(enabled: boolean) {
   const [boxes, setBoxes] = useState<Record<string, any>>({});
   // Bumped on a "nodes" event: the machines changed.
   const [nodesTick, setNodesTick] = useState(0);
+  // The workflows' list, from "workflows" events (null until one comes).
+  const [wfList, setWfList] = useState<any>(null);
   // Set once the stream has been live; reconnects counts the times it came
   // back after that, so what was missed loads again.
   const [everLive, setEverLive] = useState(false);
@@ -320,6 +323,9 @@ function useLive(enabled: boolean) {
           return;
         }
         if (ev.type === 'nodes') { setNodesTick((n) => n + 1); return; }
+        if (ev.type === 'workflows') { setWfList(ev.workflows); return; }
+        if (ev.type === 'notify') { const n = ev.notice || {}; showToast((n.title || 'Workflow') + (n.body ? ': ' + n.body : '')); return; }
+        if (ev.type === 'workflow') return;
         if (ev.type === 'status') touch(ev.id);
         if (ev.type === 'updated' && ev.work) touch(ev.work.id);
         if (ev.type === 'removed') setBoxes((b) => { const next = { ...b }; delete next[ev.id]; return next; });
@@ -375,7 +381,7 @@ function useLive(enabled: boolean) {
     try { const p = await api(wpath(id) + '/prompt'); setPrompts((x) => ({ ...x, [id]: p && p.kind ? p : null })); } catch { /* an older daemon */ }
   }, []);
   const retry = useCallback(() => retryNow.current(), []);
-  return { works, live, everLive, reconnects, retry, chats, prompts, activity, boxes, nodesTick, loadChat, loadOlder, loadPrompt };
+  return { works, live, everLive, reconnects, retry, chats, prompts, activity, boxes, nodesTick, wfList, setWfList, loadChat, loadOlder, loadPrompt };
 }
 
 // ---- the sidebar ---------------------------------------------------------
@@ -443,7 +449,7 @@ function MachinesButton({ machines, nodes, onOpen }: any) {
   );
 }
 
-function Sidebar({ works, sel, live, activity, nodes, machines, completed, onPick, onMenu, onNew, onHistory, onMachines, onSettings }: any) {
+function Sidebar({ works, sel, live, activity, nodes, machines, completed, wfOn, onPick, onMenu, onNew, onHistory, onWorkflows, onMachines, onSettings }: any) {
   const [q, setQ] = useState('');
   const now = useNow(true);
   const shown = useMemo(() => matchWorks(sidebarOrder(works), q), [works, q]);
@@ -465,6 +471,7 @@ function Sidebar({ works, sel, live, activity, nodes, machines, completed, onPic
         ))}
       </div>
       <div class="side-foot">
+        <button class="btn quiet" onClick={onWorkflows} title="Workflows">Workflows{wfOn !== null && <span class="faint" style="font-weight:400">{wfOn}</span>}</button>
         <button class="btn quiet" onClick={onHistory}>Completed{completed !== null && <span class="faint" style="font-weight:400">{completed}</span>} <span class="faint">›</span></button>
         <span class="grow" />
         <MachinesButton machines={machines} nodes={nodes} onOpen={onMachines} />
@@ -759,8 +766,9 @@ async function copyCode(e: any) {
   setTimeout(() => { b.textContent = 'Copy'; b.classList.remove('done'); }, 1400);
 }
 
-function ChatItem({ it, now, bx }: { it: Item; now: number; bx: BoxCtx }) {
+function ChatItem({ it, now, bx, w }: { it: Item; now: number; bx: BoxCtx; w?: Work }) {
   switch (it.kind) {
+    case 'workflow': return <WorkflowCard it={it} workId={w?.id || ''} ro={!!w?.offline} />;
     case 'user':
       return (
         <div class="bubble-row"><div>
@@ -825,7 +833,7 @@ function ChatView({ w, thread, boxAct, since: lastActive, onOlder, onDiff, onTer
           <div class="empty" style="padding-top:120px"><b>Nothing said yet</b>The agent's conversation shows here as it goes.</div>
         ) : items.map((it) => (
           <Fragment key={it.id}>
-            <ChatItem it={it} now={now} bx={bx} />
+            <ChatItem it={it} now={now} bx={bx} w={w} />
             {changes[it.id] && <ChangesCard files={changes[it.id]} folder={w.folder} onDiff={onDiff} ro={!!w.offline} />}
           </Fragment>
         ))}
@@ -1392,6 +1400,7 @@ function Header({ w, machines, boxAct, host, shipping, term, setTerm, details, s
           <span class="sum" title={canEdit ? 'Double-click to edit' : ''} onDblClick={() => canEdit && setEditing(true)}>{w.summary || w.id}</span>
         )}
         {w.node && <span class="pill-node">▣ {w.node}</span>}
+        {w.workflows > 0 && <span class="faint small wf-count" title="Workflows that watch this work">{w.workflows} workflow{w.workflows === 1 ? '' : 's'}</span>}
       </div>
       {!w.node && (w.build_box || buildBoxes(machines).length > 0) && <BuildsChip w={w} machines={machines} act={boxAct} host={host} />}
       {!w.node && (w.repos || []).length > 0 && w.status !== 'completed' && (
@@ -1992,7 +2001,7 @@ function App() {
 }
 
 function Main({ onLogout }: { onLogout: () => void }) {
-  const { works, live, everLive, reconnects, retry, chats, prompts, activity, boxes, nodesTick, loadChat, loadOlder, loadPrompt } = useLive(true);
+  const { works, live, everLive, reconnects, retry, chats, prompts, activity, boxes, nodesTick, wfList, setWfList, loadChat, loadOlder, loadPrompt } = useLive(true);
   const [sel, setSel] = useState(new URLSearchParams(location.hash.slice(1)).get('w') || '');
   const [screen, setScreen] = useState<'list' | 'work'>(sel ? 'work' : 'list');
   const [term, setTerm] = useState(false);
@@ -2020,6 +2029,13 @@ function Main({ onLogout }: { onLogout: () => void }) {
     refreshMachines();
   }, []);
   useEffect(() => { if (live) refreshSide(); }, [live, nodesTick]);
+  useEffect(() => { if (live) api('/workflows').then(setWfList).catch(() => {}); }, [live]);
+  // "Edit workflow" on a chat card opens the page on that rule.
+  useEffect(() => {
+    const open = (e: any) => { setDrawer(false); setSheet({ kind: 'workflows', focus: e.detail }); };
+    window.addEventListener('lasagna:edit-workflow', open);
+    return () => window.removeEventListener('lasagna:edit-workflow', open);
+  }, []);
   // Build boxes change state on their own (starting, stopping, installing).
   useEffect(() => { const t = setInterval(refreshMachines, sheet?.kind === 'settings' ? 4000 : 30000); return () => clearInterval(t); }, [sheet?.kind]);
   useEffect(() => { api('/web/claude-models').then(setModels).catch(() => {}); }, []);
@@ -2128,6 +2144,7 @@ function Main({ onLogout }: { onLogout: () => void }) {
       <Resizer pane={PANES.side} width={sideW} dir={1} style="left:var(--side-w)" onWidth={setSideW} />
       {w && details && <Resizer pane={PANES.details} width={detailsW} dir={-1} style="left:calc(100% - var(--details-w))" onWidth={setDetailsW} />}
       <Sidebar works={works} sel={sel} live={live} activity={activity} nodes={nodes} machines={machines} completed={completed}
+        wfOn={wfList ? wfList.on || 0 : null} onWorkflows={() => { setDrawer(false); setSheet({ kind: 'workflows' }); }}
         onPick={pick} onMenu={workMenu} onNew={() => setSheet({ kind: 'new' })} onHistory={() => setSheet({ kind: 'history' })}
         onMachines={() => openSettings('machines')} onSettings={() => openSettings('')} />
       <div class="scrim" onClick={() => setDrawer(false)} />
@@ -2176,6 +2193,7 @@ function Main({ onLogout }: { onLogout: () => void }) {
       {sheet?.kind === 'complete' && <Complete w={sheet.w} onClose={() => setSheet(null)} />}
       {sheet?.kind === 'move' && <MoveSheet w={sheet.w} to={sheet.to} label={sheet.label} onClose={() => setSheet(null)} onMoved={(id: string) => { setSheet(null); pick(id); }} />}
       {sheet?.kind === 'history' && <History onClose={() => setSheet(null)} />}
+      {sheet?.kind === 'workflows' && <WorkflowsSheet list={wfList} focus={sheet.focus} onClose={() => setSheet(null)} />}
       {sheet?.kind === 'diff' && <DiffSheet w={sheet.w} onClose={() => setSheet(null)} />}
       {sheet?.kind === 'ship' && <ShipSheet w={sheet.w} onClose={() => setSheet(null)} onShipping={(on: boolean) => setShipping((s) => ({ ...s, [sheet.w.id]: on }))} />}
       {sheet?.kind === 'settings' && <Settings tab={sheet.tab} machines={machines} nodes={nodes} works={works} host={host}

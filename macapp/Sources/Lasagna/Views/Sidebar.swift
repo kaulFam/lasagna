@@ -45,7 +45,7 @@ struct Sidebar: View {
             ScrollView {
                 LazyVStack(spacing: 2) {
                     ForEach(store.shownWorks) { w in
-                        WorkRow(work: w, lastActive: store.activity[w.id], selected: w.id == store.selectedID)
+                        WorkRow(work: w, lastActive: store.activity[w.id], selected: w.id == store.selectedID && !store.showWorkflows)
                             .onTapGesture { store.select(w.id) }
                             .help(w.isOffline ? "\(w.node ?? "That machine") is offline" : "")
                             .contextMenu { WorkMenu(work: w) }
@@ -71,32 +71,25 @@ struct Sidebar: View {
                 UpdateBanner(version: v)
             }
             Rectangle().fill(Palette.border).frame(height: 1)
-            HStack(spacing: 4) {
-                Button { store.sheet = .history } label: {
-                    HStack(spacing: 6) {
-                        Text("Completed").foregroundStyle(Palette.muted)
-                        Text("\(store.completedCount)").foregroundStyle(Palette.faint)
-                        Image(systemName: "chevron.right").font(.ui(size: 9, weight: .semibold)).foregroundStyle(Palette.faint)
-                    }
-                    .font(.ui(size: 13))
-                    .padding(.horizontal, 8)
-                    .frame(height: 28)
-                    .contentShape(Rectangle())
-                }
-                .buttonStyle(.plain)
-                Spacer()
+            VStack(spacing: 1) {
+                FootRow(symbol: "checkmark.circle", title: "Completed", help: "Completed works") {
+                    Text("\(store.completedCount)").foregroundStyle(Palette.faint)
+                } action: { store.sheet = .history }
+                FootRow(symbol: WorkflowSymbol.name, title: "Workflows",
+                        help: "Workflows · \(store.workflowsOn) on", active: store.showWorkflows) {
+                    Text(store.workflowsOn == 0 ? "" : "\(store.workflowsOn) on").foregroundStyle(Palette.faint)
+                } action: { store.openWorkflows() }
                 MachinesButton()
                 SettingsLink {
-                    Image(systemName: "gearshape")
-                        .font(.ui(size: 13, weight: .medium))
-                        .foregroundStyle(Palette.muted)
-                        .frame(width: 28, height: 28)
+                    FootLabel(symbol: "gearshape", title: "Settings", active: false) {
+                        Text("⌘,").foregroundStyle(Palette.faint)
+                    }
                 }
                 .buttonStyle(.plain)
                 .help("Settings (⌘,)")
             }
             .padding(.horizontal, 8)
-            .padding(.vertical, 6)
+            .padding(.vertical, 8)
         }
         .background(Palette.sidebar)
         .onReceive(NotificationCenter.default.publisher(for: .focusSearch)) { _ in searching = true }
@@ -180,21 +173,68 @@ struct MachinesButton: View {
         let count = max(store.machines.count, store.nodes.count + 1)
         let lowest = store.machines.compactMap(\.stats).min { $0.room < $1.room }
         let warn = store.nodes.contains { $0.connected && !($0.logins ?? []).isEmpty }
-        Button { store.showMachines() } label: {
+        FootRow(symbol: "desktopcomputer", title: "Machines", help: "", active: false) {
             HStack(spacing: 5) {
                 Circle()
                     .fill(warn ? Palette.warning : RoomHint(lowest).color)
                     .frame(width: 6, height: 6)
-                Text(count == 1 ? "1 machine" : "\(count) machines")
+                Text("\(count)").foregroundStyle(Palette.faint)
             }
-            .font(.ui(size: 12))
-            .foregroundStyle(Palette.muted)
-            .padding(.horizontal, 6)
-            .frame(height: 28)
-            .contentShape(Rectangle())
-        }
-        .buttonStyle(.plain)
+        } action: { store.showMachines() }
         .help("Machines (⇧⌘M)" + (warn ? ": a machine's login ran out" : ""))
         .task { await store.refreshMachines() }
+    }
+}
+
+/// The symbol Workflows uses everywhere: steps joined into a flow.
+enum WorkflowSymbol {
+    static let name = "point.3.connected.trianglepath.dotted"
+}
+
+/// One row of the sidebar's foot: an icon, its name, and a detail at the
+/// end (a count, a status dot or a shortcut).
+struct FootLabel<Trailing: View>: View {
+    let symbol: String
+    let title: String
+    let active: Bool
+    @ViewBuilder let trailing: () -> Trailing
+    @State private var hover = false
+
+    var body: some View {
+        HStack(spacing: 9) {
+            Image(systemName: symbol)
+                .font(.ui(size: 13, weight: .medium))
+                .foregroundStyle(active ? Palette.text : Palette.muted)
+                .frame(width: 18)
+            Text(title)
+                .foregroundStyle(active ? Palette.text : Palette.text2)
+            Spacer(minLength: 6)
+            trailing().font(.ui(size: 12))
+        }
+        .font(.ui(size: 13, weight: active ? .semibold : .regular))
+        .padding(.horizontal, 10)
+        .frame(height: 30)
+        .background(RoundedRectangle(cornerRadius: Theme.r(8)).fill(active ? Palette.raised : (hover ? Palette.hover : Color.clear)))
+        .contentShape(Rectangle())
+        .onHover { hover = $0 }
+    }
+}
+
+/// A clickable FootLabel.
+struct FootRow<Trailing: View>: View {
+    let symbol: String
+    let title: String
+    var help: String = ""
+    var active: Bool = false
+    @ViewBuilder let trailing: () -> Trailing
+    let action: () -> Void
+
+    var body: some View {
+        Button(action: action) {
+            FootLabel(symbol: symbol, title: title, active: active, trailing: trailing)
+        }
+        .buttonStyle(.plain)
+        .help(help)
+        .accessibilityLabel(title)
     }
 }

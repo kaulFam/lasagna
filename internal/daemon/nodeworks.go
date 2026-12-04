@@ -307,6 +307,12 @@ func (s *Server) pushWorks(ctx context.Context, c *websocket.Conn, chatOn <-chan
 				if fire == nil {
 					fire = time.After(worksChangedDelay)
 				}
+			case "notify", "workflow":
+				// What its workflows did, for the main's UIs.
+				body, _ := json.Marshal(ev)
+				if err := wsjson.Write(ctx, c, api.NodeMsg{Type: "event", Method: "work.event", Body: body}); err != nil {
+					return
+				}
 			}
 		case <-chatOn:
 			chatOn = nil

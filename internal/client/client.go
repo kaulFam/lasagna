@@ -88,6 +88,12 @@ func (c *Client) do(method, path string, body any, out any) error {
 				return &UnsavedError{Unsaved: refused.Unsaved}
 			}
 		}
+		if resp.StatusCode == http.StatusBadRequest {
+			var p api.WorkflowProblems
+			if json.Unmarshal(msg, &p) == nil && len(p.Problems) > 0 {
+				return &ProblemsError{Problems: p.Problems}
+			}
+		}
 		if resp.StatusCode == http.StatusForbidden {
 			// The user's no (or no answer): the reason alone is the message.
 			return errors.New(strings.TrimSpace(string(msg)))
@@ -661,3 +667,71 @@ func (c *Client) MoveWork(id, machine string) (api.Work, error) {
 	err := c.do(http.MethodPost, "/works/"+url.PathEscape(id)+"/move", api.MoveWork{Machine: machine}, &out)
 	return out, err
 }
+
+// Workflows lists the rules, each with its latest firing.
+func (c *Client) Workflows() (api.WorkflowList, error) {
+	var l api.WorkflowList
+	err := c.do("GET", "/workflows", nil, &l)
+	return l, err
+}
+
+// WorkflowCatalog is every trigger, scope and action, and this machine's
+// values for them.
+func (c *Client) WorkflowCatalog() (api.WorkflowCatalog, error) {
+	var cat api.WorkflowCatalog
+	err := c.do("GET", "/workflows/catalog", nil, &cat)
+	return cat, err
+}
+
+// ParseWorkflow turns a sentence into a draft rule.
+func (c *Client) ParseWorkflow(sentence string) (api.WorkflowDraft, error) {
+	var d api.WorkflowDraft
+	err := c.do("POST", "/workflows/parse", api.ParseWorkflow{Sentence: sentence}, &d)
+	return d, err
+}
+
+// SaveWorkflow saves a new rule (no id) or changes one.
+func (c *Client) SaveWorkflow(w api.Workflow) (api.Workflow, error) {
+	var out api.Workflow
+	if w.ID == "" {
+		err := c.do("POST", "/workflows", w, &out)
+		return out, err
+	}
+	err := c.do("PUT", "/workflows/"+url.PathEscape(w.ID), w, &out)
+	return out, err
+}
+
+// SetWorkflowOn turns a rule on or off, by id or name.
+func (c *Client) SetWorkflowOn(idOrName string, on bool) (api.Workflow, error) {
+	var out api.Workflow
+	err := c.do("PATCH", "/workflows/"+url.PathEscape(idOrName), api.SetWorkflowOn{On: on}, &out)
+	return out, err
+}
+
+// DeleteWorkflow removes a rule, by id or name.
+func (c *Client) DeleteWorkflow(idOrName string) error {
+	return c.do("DELETE", "/workflows/"+url.PathEscape(idOrName), nil, nil)
+}
+
+// WorkflowRuns lists a work's firings, oldest first.
+func (c *Client) WorkflowRuns(id string) ([]api.WorkflowRun, error) {
+	var runs []api.WorkflowRun
+	err := c.do("GET", "/works/"+url.PathEscape(id)+"/workflow-runs", nil, &runs)
+	return runs, err
+}
+
+// DecideRun runs an ask-first firing now, or skips it.
+func (c *Client) DecideRun(workID, runID string, run bool) (api.WorkflowRun, error) {
+	do := "skip"
+	if run {
+		do = "run"
+	}
+	var out api.WorkflowRun
+	err := c.do("POST", "/works/"+url.PathEscape(workID)+"/workflow-runs/"+url.PathEscape(runID)+"/"+do, nil, &out)
+	return out, err
+}
+
+// ProblemsError is a workflow the daemon wouldn't save, and why.
+type ProblemsError struct{ Problems []string }
+
+func (e *ProblemsError) Error() string { return strings.Join(e.Problems, "; ") }
