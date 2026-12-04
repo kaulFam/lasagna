@@ -101,7 +101,8 @@ func runTeammate(args []string) error {
 		if len(req.Repos) == 0 {
 			if hits, err := c.LookUpTeammate(login, req.Since); err == nil {
 				for _, h := range hits.Repos {
-					if h.Repo != "" && h.Reviewed+h.Authored > 0 {
+					// The lookup lists the most active first; take the top five.
+					if h.Repo != "" && h.Reviewed+h.Authored > 0 && len(req.Repos) < 5 {
 						req.Repos = append(req.Repos, h.Repo)
 					}
 				}

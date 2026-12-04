@@ -201,32 +201,34 @@ func (s *Server) LookUpTeammate(ctx context.Context, login, since string) (api.T
 	since = teammates.CleanSince(since)
 	u, err := teammates.LookUp(ctx, login)
 	if err != nil {
-		return api.TeammateLookup{}, err
+		return api.TeammateLookup{}, friendly("looking up "+login, err)
 	}
 	out := api.TeammateLookup{Login: u.Login, Name: u.Name, AvatarURL: u.AvatarURL, Since: since, Repos: []api.TeammateRepoHit{}}
 	from := teammates.SinceTime(since, time.Now())
 	hits := s.knownRepos()
-	var wg sync.WaitGroup
-	sem := make(chan struct{}, 3)
+	var repos []string
 	for i := range hits {
 		if hits[i].Repo == "" {
 			hits[i].Error = "not on GitHub"
 			continue
 		}
-		wg.Add(1)
-		go func(h *api.TeammateRepoHit) {
-			defer wg.Done()
-			sem <- struct{}{}
-			defer func() { <-sem }()
-			r, a, err := teammates.RepoCounts(ctx, u.Login, h.Repo, from)
-			if err != nil {
-				h.Error = err.Error()
-				return
-			}
-			h.Reviewed, h.Authored = r, a
-		}(&hits[i])
+		repos = append(repos, hits[i].Repo)
 	}
-	wg.Wait()
+	// One GraphQL request counts every repo: the search API allows only
+	// 30 a minute.
+	counts, err := teammates.RepoCounts(ctx, u.Login, repos, from)
+	if err != nil {
+		return api.TeammateLookup{}, friendly("counting "+login+"'s activity", err)
+	}
+	for i := range hits {
+		if c, ok := counts[hits[i].Repo]; ok {
+			hits[i].Reviewed, hits[i].Authored = c.Reviewed, c.Authored
+		}
+	}
+	// Most active first: the add sheet ticks the top few.
+	sort.SliceStable(hits, func(i, j int) bool {
+		return hits[i].Reviewed+hits[i].Authored > hits[j].Reviewed+hits[j].Authored
+	})
 	for _, h := range hits {
 		out.Reviewed += h.Reviewed
 		out.Authored += h.Authored
@@ -250,7 +252,7 @@ func (s *Server) AddTeammate(ctx context.Context, req api.AddTeammate) (api.Team
 	}
 	u, err := teammates.LookUp(ctx, login)
 	if err != nil {
-		return api.Teammate{}, err
+		return api.Teammate{}, friendly("looking up "+login, err)
 	}
 	t := api.Teammate{Login: u.Login, Name: u.Name, AvatarURL: u.AvatarURL, Repos: repos,
 		Since: teammates.CleanSince(req.Since), Comments: req.Comments == nil || *req.Comments,
@@ -355,7 +357,8 @@ func (s *Server) build(ctx context.Context, login string, j *tmJob) {
 		s.teammatesChanged()
 	}
 	fail := func(err error) {
-		msg := err.Error()
+		log.Printf("teammates: building %s: %v", login, err)
+		msg := teammates.Friendly(err)
 		st.mu.Lock()
 		if j.stopped {
 			msg = "Stopped. Refresh to build it again."
@@ -433,6 +436,12 @@ func (s *Server) KeepTeammates(ctx context.Context) {
 		case <-t.C:
 		}
 	}
+}
+
+// friendly logs the raw error and answers with plain words.
+func friendly(what string, err error) error {
+	log.Printf("teammates: %s: %v", what, err)
+	return errors.New(teammates.Friendly(err))
 }
 
 // ---- who will review a work ----

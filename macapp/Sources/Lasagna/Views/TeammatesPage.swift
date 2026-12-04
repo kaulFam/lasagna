@@ -144,6 +144,9 @@ struct TeammateCard: View {
                 if let e = t.error, !e.isEmpty {
                     Text(e).font(.ui(size: 12)).foregroundStyle(Palette.danger).lineLimit(3)
                         .fixedSize(horizontal: false, vertical: true)
+                    Button("Retry") { store.refreshTeammate(t.login) }
+                        .buttonStyle(LasagnaButton(kind: .secondary))
+                        .controlSize(.small)
                 }
                 let asks = Array((t.asks ?? []).prefix(3))
                 if !asks.isEmpty {
@@ -250,9 +253,14 @@ struct TeammateProfile: View {
                     ProgressBar(fraction: b.fraction)
                 }
             }
-            if let e = t.error, !e.isEmpty {
-                Label(e, systemImage: "exclamationmark.circle.fill").font(.ui(size: 12)).foregroundStyle(Palette.danger)
-                    .fixedSize(horizontal: false, vertical: true)
+            if let e = t.error, !e.isEmpty, !t.isBuilding {
+                HStack(spacing: 10) {
+                    Label(e, systemImage: "exclamationmark.circle.fill").font(.ui(size: 12)).foregroundStyle(Palette.danger)
+                        .fixedSize(horizontal: false, vertical: true)
+                    Button("Retry") { store.refreshTeammate(t.login) }
+                        .buttonStyle(LasagnaButton(kind: .secondary))
+                        .controlSize(.small)
+                }
             }
             ProfileSectionView(teammate: t, section: ProfileSection.asks, title: "What \(t.firstName) asks for in reviews", ranked: true)
             HStack(alignment: .top, spacing: 12) {
@@ -507,7 +515,7 @@ struct AddTeammateSheet: View {
     init(preview: TeammateLookup? = nil, login: String = "") {
         _login = State(initialValue: preview?.login ?? login)
         _lookup = State(initialValue: preview)
-        _picked = State(initialValue: Set((preview?.repos ?? []).filter(\.active).map(\.name)))
+        _picked = State(initialValue: Self.preselect(preview?.repos ?? []))
         live = preview == nil
     }
 
@@ -625,6 +633,14 @@ struct AddTeammateSheet: View {
         }
     }
 
+    /// The repos ticked at first: the five where they were most active.
+    /// The rest stay on offer, unticked.
+    static func preselect(_ repos: [TeammateRepoHit]) -> Set<String> {
+        let active = repos.filter { $0.active && !$0.repo.isEmpty }
+            .sorted { ($0.reviewed ?? 0) + ($0.authored ?? 0) > ($1.reviewed ?? 0) + ($1.authored ?? 0) }
+        return Set(active.prefix(5).map(\.name))
+    }
+
     static func range(_ s: String) -> String {
         switch s {
         case "3m": return "the last 3 months"
@@ -682,7 +698,7 @@ struct AddTeammateSheet: View {
                 let l = try await store.client.lookUpTeammate(v, since: since)
                 if Task.isCancelled { return }
                 lookup = l
-                picked = Set(l.repos.filter(\.active).map(\.name)).union(others)
+                picked = Self.preselect(l.repos).union(others)
             } catch {
                 if !Task.isCancelled { lookError = error.localizedDescription }
             }

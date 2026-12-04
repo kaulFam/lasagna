@@ -108,6 +108,7 @@ function Card({ t, onOpen }: { t: Teammate; onOpen: () => void }) {
   const b = t.build;
   const pct = b && b.total > 0 ? Math.round((b.done / b.total) * 100) : b?.stage === 'claude' ? 95 : 8;
   const stop = (e: any) => { e.stopPropagation(); api(tpath(t.login) + '/stop', { method: 'POST' }).catch(fail); };
+  const retry = (e: any) => { e.stopPropagation(); api(tpath(t.login) + '/refresh', { method: 'POST' }).catch(fail); };
   return (
     <div class="surface tm-card" role="button" tabIndex={0} onClick={onOpen} onKeyDown={(e: any) => e.key === 'Enter' && onOpen()}>
       <div class="tm-card-head">
@@ -128,6 +129,7 @@ function Card({ t, onOpen }: { t: Teammate; onOpen: () => void }) {
         <Fragment>
           {t.updated > 0 && <div class="small muted">From {counts(t)}</div>}
           {t.error && <div class="small c-danger">{t.error}</div>}
+          {t.error && <button class="btn" style="align-self:flex-start;height:28px" onClick={retry}>Retry</button>}
           {(t.asks || []).length > 0 && <div class="tm-chips">{t.asks.slice(0, 3).map((a: any) => <span key={a.id}>{a.text}</span>)}</div>}
         </Fragment>
       )}
@@ -163,7 +165,10 @@ function AddTeammate({ onCancel, onDone }: { onCancel: () => void; onDone: () =>
         if (n !== seq.current) return;
         setLook(r);
         const p: Record<string, boolean> = {};
-        for (const x of r.repos || []) if (x.repo && (x.reviewed || 0) + (x.authored || 0) > 0) p[x.repo] = true;
+        // Tick only the five most active repos; the rest stay offered.
+        const active = (r.repos || []).filter((x: any) => x.repo && (x.reviewed || 0) + (x.authored || 0) > 0)
+          .sort((a: any, b: any) => (b.reviewed || 0) + (b.authored || 0) - (a.reviewed || 0) - (a.authored || 0));
+        for (const x of active.slice(0, 5)) p[x.repo] = true;
         setPicked(p);
       } catch (e: any) {
         if (n === seq.current) { setLook(null); setLookErr(e?.message || String(e)); }
@@ -297,7 +302,7 @@ function Profile({ t, works, onBack, onClose }: { t: Teammate; works: any[]; onB
         </div>
       )}
       {t.build && <div class="small c-warning">Building profile: {t.build.message}</div>}
-      {t.error && !t.build && <div class="small c-danger">{t.error}</div>}
+      {t.error && !t.build && <div class="small c-danger">{t.error} <button class="btn" style="height:26px;margin-left:8px" onClick={refresh}>Retry</button></div>}
       <div class="tm-cols">
         <Section t={t} section="asks" title={`What ${first} asks for in reviews`} lines={t.asks || []} ranked />
         <div style="display:flex;flex-direction:column;gap:14px">

@@ -3,10 +3,14 @@ package teammates
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"os"
 	"path/filepath"
+	"regexp"
+	"strconv"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 
@@ -14,13 +18,19 @@ import (
 )
 
 // fakeGH serves canned GitHub answers by endpoint and page, and records
-// the searches it was asked.
+// the searches it was asked and every call.
 type fakeGH struct {
+	mu       sync.Mutex
 	searches []string
+	calls    [][]string
 	// reviewed and authored are how many PRs each search finds.
 	reviewed, authored int
 	// perPR is how many comments by the person each reviewed PR has.
 	perPR int
+	// limitOnce makes the first call to an endpoint ending so answer with
+	// a rate limit.
+	limitOnce string
+	limited   bool
 }
 
 func field(args []string, key string) string {
@@ -32,27 +42,59 @@ func field(args []string, key string) string {
 	return ""
 }
 
+var gqlSearchRE = regexp.MustCompile(`(\w+): search\(type: ISSUE, query: ("(?:[^"\\]|\\.)*"), first: (\d+)(?:, after: ("[^"]*"))?\)`)
+
+func (f *fakeGH) graphql(query string) ([]byte, error) {
+	data := map[string]any{"rateLimit": map[string]any{"remaining": 4000, "resetAt": "2026-12-04T20:00:00Z"}}
+	for _, m := range gqlSearchRE.FindAllStringSubmatch(query, -1) {
+		q, _ := strconv.Unquote(m[2])
+		first, _ := strconv.Atoi(m[3])
+		offset := 0
+		if m[4] != "" {
+			c, _ := strconv.Unquote(m[4])
+			offset, _ = strconv.Atoi(c)
+		}
+		f.searches = append(f.searches, q)
+		n := f.reviewed
+		if strings.Contains(q, "author:dortiz created") {
+			n = f.authored
+		}
+		var nodes []map[string]any
+		for i := offset; i < min(offset+first, n); i++ {
+			nodes = append(nodes, map[string]any{"number": i + 1, "url": fmt.Sprintf("https://github.com/acme/api/pull/%d", i+1),
+				"repository": map[string]any{"nameWithOwner": "acme/api"}})
+		}
+		end := offset + len(nodes)
+		data[m[1]] = map[string]any{"issueCount": n, "nodes": nodes,
+			"pageInfo": map[string]any{"hasNextPage": end < n, "endCursor": strconv.Itoa(end)}}
+	}
+	return json.Marshal(map[string]any{"data": data})
+}
+
 func (f *fakeGH) run(_ context.Context, args ...string) ([]byte, error) {
+	f.mu.Lock()
+	f.calls = append(f.calls, args)
+	if f.limitOnce != "" && !f.limited && strings.HasSuffix(args[len(args)-1], "page=1") && strings.Contains(strings.Join(args, " "), f.limitOnce) {
+		f.limited = true
+		f.mu.Unlock()
+		return nil, errors.New("gh: gh: API rate limit exceeded for user ID 1234. (HTTP 403) request ID AB12:CD34 timestamp 2026-12-04 19:00:00 UTC")
+	}
+	f.mu.Unlock()
+	if len(args) > 1 && args[1] == "rate_limit" {
+		reset := now().Add(30 * time.Second).Unix()
+		return []byte(fmt.Sprintf(`{"resources":{"core":{"remaining":0,"reset":%d},"search":{"remaining":30,"reset":%d}}}`, reset, reset)), nil
+	}
+	if len(args) > 1 && args[1] == "graphql" {
+		f.mu.Lock()
+		defer f.mu.Unlock()
+		return f.graphql(field(args, "query"))
+	}
 	endpoint := args[3]
 	page := 1
 	fmt.Sscanf(field(args, "page"), "%d", &page)
 	switch {
 	case endpoint == "users/dortiz":
 		return []byte(`{"login":"dortiz","name":"Dana Ortiz","avatar_url":"https://avatars.example/u/1"}`), nil
-	case endpoint == "search/issues":
-		q := field(args, "q")
-		f.searches = append(f.searches, q)
-		n := f.reviewed
-		if strings.Contains(q, "author:dortiz created") {
-			n = f.authored
-		}
-		var items []map[string]any
-		for i := (page - 1) * 100; i < min(page*100, n); i++ {
-			items = append(items, map[string]any{"number": i + 1, "repository_url": "https://api.github.com/repos/acme/api",
-				"html_url": fmt.Sprintf("https://github.com/acme/api/pull/%d", i+1)})
-		}
-		b, _ := json.Marshal(map[string]any{"total_count": n, "items": items})
-		return b, nil
 	case strings.HasSuffix(endpoint, "/comments"):
 		var pr int
 		fmt.Sscanf(endpoint, "repos/acme/api/pulls/%d/comments", &pr)
@@ -121,8 +163,22 @@ func TestCollectPagesFiltersAndCaps(t *testing.T) {
 	if f.searches[0] != want {
 		t.Fatalf("search = %q, want %q", f.searches[0], want)
 	}
-	if !strings.Contains(f.searches[len(f.searches)-1], "author:dortiz created:>=2026-06-04") {
-		t.Fatalf("PR search = %q", f.searches[len(f.searches)-1])
+	authored := 0
+	for _, q := range f.searches {
+		if strings.Contains(q, "author:dortiz created:>=2026-06-04") {
+			authored++
+		}
+	}
+	// Two pages of reviewed PRs, and the authored ones only once.
+	if len(f.searches) != 3 || authored != 1 {
+		t.Fatalf("searches = %q", f.searches)
+	}
+	// The reviewed PRs came in two GraphQL pages, together with the
+	// authored search: no REST search at all.
+	for _, call := range f.calls {
+		if strings.Contains(strings.Join(call, " "), "search/issues") {
+			t.Fatal("used the REST search API")
+		}
 	}
 	if got := CappedText(c); got != "the 400 most recent review comments" {
 		t.Fatalf("capped = %q", got)
@@ -326,5 +382,71 @@ func TestSuggestAndClaudeSection(t *testing.T) {
 		"  - Asks for: Names over comments.\n"
 	if md != want {
 		t.Fatalf("section:\n%s\nwant:\n%s", md, want)
+	}
+}
+
+func TestLookupIsOneGraphQLCall(t *testing.T) {
+	f := &fakeGH{reviewed: 3, authored: 1}
+	useGH(t, f)
+	repos := []string{"acme/api", "acme/billing-service", "acme/web", "acme/analytics", "acme/data-eng", "acme/terraform"}
+	got, err := RepoCounts(context.Background(), "dortiz", repos, time.Date(2026, 6, 4, 0, 0, 0, 0, time.UTC))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(f.calls) != 1 || f.calls[0][1] != "graphql" {
+		t.Fatalf("calls = %d (%v), want one GraphQL call", len(f.calls), f.calls)
+	}
+	if len(got) != len(repos) || got["acme/web"] != (RepoActivity{Reviewed: 3, Authored: 1}) {
+		t.Fatalf("counts = %+v", got)
+	}
+}
+
+func TestRateLimitWaitsAndResumes(t *testing.T) {
+	f := &fakeGH{reviewed: 3, authored: 0, perPR: 2, limitOnce: "pulls/2/comments"}
+	useGH(t, f)
+	var slept []time.Duration
+	oldSleep := Sleep
+	Sleep = func(_ context.Context, d time.Duration) error { slept = append(slept, d); return nil }
+	t.Cleanup(func() { Sleep = oldSleep })
+	var mu sync.Mutex
+	var msgs []string
+	c, err := Collect(context.Background(), Options{Login: "dortiz", Repos: []string{"acme/api"},
+		Since: time.Date(2026, 6, 4, 0, 0, 0, 0, time.UTC), Comments: true,
+		Progress: func(b api.TeammateBuild) { mu.Lock(); msgs = append(msgs, b.Message); mu.Unlock() }})
+	if err != nil {
+		t.Fatal(err)
+	}
+	// Nothing was lost: every PR's two comments and its review.
+	if len(c.Comments) != 9 {
+		t.Fatalf("comments = %d, want 9", len(c.Comments))
+	}
+	if len(slept) != 1 || slept[0] < 25*time.Second || slept[0] > 35*time.Second {
+		t.Fatalf("slept %v", slept)
+	}
+	waited := false
+	for _, m := range msgs {
+		if strings.HasPrefix(m, "Waiting for GitHub's rate limit, continuing in ") {
+			waited = true
+		}
+	}
+	if !waited {
+		t.Fatalf("no wait reported in %q", msgs)
+	}
+}
+
+func TestFriendlyErrors(t *testing.T) {
+	cases := map[string]string{
+		"gh: gh: API rate limit exceeded for user ID 1234. request ID AB12:CD34 timestamp 2026-12-04 19:00:00 UTC": "GitHub asked Lasagna to slow down. Try again in a few minutes.",
+		"there is no GitHub user zz":                                     "Couldn't find that GitHub user.",
+		"gh: To get started with GitHub CLI, please run:  gh auth login": "gh isn't signed in: run gh auth login.",
+		"gh: gh: Something broke (HTTP 502) request ID 9F:01":            "Couldn't read from GitHub: Something broke (HTTP 502).",
+	}
+	for raw, want := range cases {
+		if got := Friendly(errors.New(raw)); got != want {
+			t.Errorf("Friendly(%q) = %q, want %q", raw, got, want)
+		}
+	}
+	if got := Friendly(fmt.Errorf("%w: x", ErrRateLimited)); !strings.Contains(got, "slow down") {
+		t.Errorf("rate limited = %q", got)
 	}
 }

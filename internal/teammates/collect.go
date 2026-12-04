@@ -56,13 +56,14 @@ var GH = func(ctx context.Context, args ...string) ([]byte, error) {
 	return out.Bytes(), nil
 }
 
-// get is one GET of GitHub's REST API through gh, with query fields.
+// get is one GET of GitHub's REST API through gh, with query fields. A
+// rate limit is waited out (see call).
 func get(ctx context.Context, endpoint string, fields ...string) ([]byte, error) {
 	args := []string{"api", "-X", "GET", endpoint}
 	for _, f := range fields {
 		args = append(args, "-f", f)
 	}
-	return GH(ctx, args...)
+	return call(ctx, args...)
 }
 
 // User is who a login is on GitHub.
@@ -94,67 +95,14 @@ func LookUp(ctx context.Context, login string) (User, error) {
 	return u, nil
 }
 
-// searchItem is one PR in GitHub's issue search.
+// searchItem is one PR a search found.
 type searchItem struct {
-	Number        int    `json:"number"`
-	HTMLURL       string `json:"html_url"`
-	RepositoryURL string `json:"repository_url"`
-	Title         string `json:"title"`
-	CreatedAt     string `json:"created_at"`
-	UpdatedAt     string `json:"updated_at"`
+	Number  int
+	HTMLURL string
+	Repo    string
 }
 
-func (it searchItem) repo() string {
-	i := strings.Index(it.RepositoryURL, "/repos/")
-	if i < 0 {
-		return ""
-	}
-	return it.RepositoryURL[i+len("/repos/"):]
-}
-
-type searchPage struct {
-	TotalCount int          `json:"total_count"`
-	Items      []searchItem `json:"items"`
-}
-
-// search pages through a PR search until it has max items or runs out.
-func search(ctx context.Context, q, sortBy string, max int) ([]searchItem, int, error) {
-	var out []searchItem
-	total := 0
-	for page := 1; len(out) < max; page++ {
-		b, err := get(ctx, "search/issues", "q="+q, "sort="+sortBy, "order=desc",
-			"per_page="+strconv.Itoa(perPage), "page="+strconv.Itoa(page))
-		if err != nil {
-			return nil, 0, err
-		}
-		var p searchPage
-		if err := json.Unmarshal(b, &p); err != nil {
-			return nil, 0, fmt.Errorf("reading gh's search: %w", err)
-		}
-		total = p.TotalCount
-		out = append(out, p.Items...)
-		if len(p.Items) < perPage {
-			break
-		}
-	}
-	if len(out) > max {
-		out = out[:max]
-	}
-	return out, total, nil
-}
-
-// count asks a search how many PRs match.
-func count(ctx context.Context, q string) (int, error) {
-	b, err := get(ctx, "search/issues", "q="+q, "per_page=1")
-	if err != nil {
-		return 0, err
-	}
-	var p searchPage
-	if err := json.Unmarshal(b, &p); err != nil {
-		return 0, fmt.Errorf("reading gh's search: %w", err)
-	}
-	return p.TotalCount, nil
-}
+func (it searchItem) repo() string { return it.Repo }
 
 func repoQualifiers(repos []string) string {
 	q := make([]string, 0, len(repos))
@@ -172,14 +120,138 @@ func authoredQuery(login string, repos []string, since time.Time) string {
 	return fmt.Sprintf("%s is:pr author:%s created:>=%s", repoQualifiers(repos), login, since.Format("2006-01-02"))
 }
 
-// RepoCounts is how active someone was in one repo lately: PRs they
-// reviewed (not theirs) and PRs they opened.
-func RepoCounts(ctx context.Context, login, repo string, since time.Time) (reviewed, authored int, err error) {
-	if reviewed, err = count(ctx, reviewedQuery(login, []string{repo}, since)); err != nil {
-		return 0, 0, err
+// gqlSearch is one aliased search in a GraphQL request: its query, how
+// many nodes to fetch (0 counts only) and where to start.
+type gqlSearch struct {
+	Alias string
+	Query string
+	First int
+	After string
+}
+
+type gqlResult struct {
+	IssueCount int `json:"issueCount"`
+	PageInfo   struct {
+		HasNextPage bool   `json:"hasNextPage"`
+		EndCursor   string `json:"endCursor"`
+	} `json:"pageInfo"`
+	Nodes []struct {
+		Number     int    `json:"number"`
+		URL        string `json:"url"`
+		Repository struct {
+			NameWithOwner string `json:"nameWithOwner"`
+		} `json:"repository"`
+	} `json:"nodes"`
+}
+
+// graphQL runs several searches in ONE GraphQL request, with aliases.
+// GraphQL has its own budget, apart from the 30-a-minute search API.
+func graphQL(ctx context.Context, searches []gqlSearch) (map[string]gqlResult, error) {
+	var b strings.Builder
+	b.WriteString("query {")
+	for _, q := range searches {
+		after := ""
+		if q.After != "" {
+			after = ", after: " + strconv.Quote(q.After)
+		}
+		fmt.Fprintf(&b, " %s: search(type: ISSUE, query: %s, first: %d%s) { issueCount", q.Alias, strconv.Quote(q.Query), q.First, after)
+		if q.First > 0 {
+			b.WriteString(" pageInfo { hasNextPage endCursor } nodes { ... on PullRequest { number url repository { nameWithOwner } } }")
+		}
+		b.WriteString(" }")
 	}
-	authored, err = count(ctx, authoredQuery(login, []string{repo}, since))
-	return reviewed, authored, err
+	b.WriteString(" rateLimit { remaining resetAt } }")
+	out, err := call(ctx, "api", "graphql", "-f", "query="+b.String())
+	if err != nil {
+		return nil, err
+	}
+	var r struct {
+		Data   map[string]json.RawMessage `json:"data"`
+		Errors []struct {
+			Type    string `json:"type"`
+			Message string `json:"message"`
+		} `json:"errors"`
+	}
+	if err := json.Unmarshal(out, &r); err != nil {
+		return nil, fmt.Errorf("reading gh's answer: %w", err)
+	}
+	if len(r.Errors) > 0 && len(r.Data) == 0 {
+		return nil, fmt.Errorf("gh: %s %s", r.Errors[0].Type, r.Errors[0].Message)
+	}
+	res := map[string]gqlResult{}
+	for _, q := range searches {
+		var g gqlResult
+		if raw, ok := r.Data[q.Alias]; ok {
+			_ = json.Unmarshal(raw, &g)
+		}
+		res[q.Alias] = g
+	}
+	return res, nil
+}
+
+// RepoActivity is how active someone was in one repo lately: PRs they
+// reviewed (not theirs) and PRs they opened.
+type RepoActivity struct{ Reviewed, Authored int }
+
+// RepoCounts counts, for every repo at once, the PRs someone reviewed and
+// opened since a time: one GraphQL request, whatever the number of repos.
+func RepoCounts(ctx context.Context, login string, repos []string, since time.Time) (map[string]RepoActivity, error) {
+	var qs []gqlSearch
+	for i, r := range repos {
+		qs = append(qs, gqlSearch{Alias: fmt.Sprintf("r%dr", i), Query: reviewedQuery(login, []string{r}, since)},
+			gqlSearch{Alias: fmt.Sprintf("r%da", i), Query: authoredQuery(login, []string{r}, since)})
+	}
+	out := map[string]RepoActivity{}
+	if len(qs) == 0 {
+		return out, nil
+	}
+	res, err := graphQL(ctx, qs)
+	if err != nil {
+		return nil, err
+	}
+	for i, r := range repos {
+		out[r] = RepoActivity{Reviewed: res[fmt.Sprintf("r%dr", i)].IssueCount, Authored: res[fmt.Sprintf("r%da", i)].IssueCount}
+	}
+	return out, nil
+}
+
+// findPRs runs the reviewed and authored searches across all the repos
+// together, a page of each per GraphQL request, only as far as the caps
+// need. total is what each search found in all.
+func findPRs(ctx context.Context, queries map[string]string, caps map[string]int) (map[string][]searchItem, map[string]int, error) {
+	items := map[string][]searchItem{}
+	total := map[string]int{}
+	after := map[string]string{}
+	open := map[string]bool{}
+	for a := range queries {
+		open[a] = true
+	}
+	for len(open) > 0 {
+		var qs []gqlSearch
+		for _, a := range []string{"reviewed", "authored"} {
+			if open[a] {
+				qs = append(qs, gqlSearch{Alias: a, Query: queries[a], First: min(perPage, caps[a]-len(items[a])), After: after[a]})
+			}
+		}
+		res, err := graphQL(ctx, qs)
+		if err != nil {
+			return nil, nil, err
+		}
+		for _, q := range qs {
+			g := res[q.Alias]
+			total[q.Alias] = g.IssueCount
+			for _, n := range g.Nodes {
+				if n.Number > 0 {
+					items[q.Alias] = append(items[q.Alias], searchItem{Number: n.Number, HTMLURL: n.URL, Repo: n.Repository.NameWithOwner})
+				}
+			}
+			after[q.Alias] = g.PageInfo.EndCursor
+			if !g.PageInfo.HasNextPage || len(items[q.Alias]) >= caps[q.Alias] || len(g.Nodes) == 0 {
+				delete(open, q.Alias)
+			}
+		}
+	}
+	return items, total, nil
 }
 
 // Comment is one thing they wrote reviewing someone else's PR: a comment
@@ -270,27 +342,48 @@ func Collect(ctx context.Context, o Options) (Collected, error) {
 	if !o.Comments && !o.PRs {
 		return c, errors.New("learn from their review comments, their own PRs, or both")
 	}
+	// A wait for GitHub's rate limit shows where the build is.
+	var mu sync.Mutex
+	last := api.TeammateBuild{Stage: api.BuildLooking}
+	report := o.Progress
+	o.Progress = func(b api.TeammateBuild) {
+		mu.Lock()
+		last = b
+		mu.Unlock()
+		if report != nil {
+			report(b)
+		}
+	}
+	ctx = withWait(ctx, func(msg string) {
+		mu.Lock()
+		b := last
+		mu.Unlock()
+		b.Message = msg
+		if report != nil {
+			report(b)
+		}
+	})
+	o.progress(api.TeammateBuild{Stage: api.BuildLooking, Message: "finding their PRs and reviews"})
+	queries, caps := map[string]string{}, map[string]int{}
 	if o.Comments {
-		o.progress(api.TeammateBuild{Stage: api.BuildLooking, Message: "finding the PRs they reviewed"})
-		items, total, err := search(ctx, reviewedQuery(o.Login, o.Repos, o.Since), "updated", MaxReviewedPRs)
-		if err != nil {
-			return c, err
-		}
-		if total > len(items) {
-			c.CappedComments = true
-		}
-		if err := readComments(ctx, o, items, &c); err != nil {
+		queries["reviewed"], caps["reviewed"] = reviewedQuery(o.Login, o.Repos, o.Since), MaxReviewedPRs
+	}
+	if o.PRs {
+		queries["authored"], caps["authored"] = authoredQuery(o.Login, o.Repos, o.Since), MaxPRs
+	}
+	found, total, err := findPRs(ctx, queries, caps)
+	if err != nil {
+		return c, err
+	}
+	if o.Comments {
+		c.CappedComments = total["reviewed"] > len(found["reviewed"])
+		if err := readComments(ctx, o, found["reviewed"], &c); err != nil {
 			return c, err
 		}
 	}
 	if o.PRs {
-		o.progress(api.TeammateBuild{Stage: api.BuildLooking, Message: "finding their PRs"})
-		items, total, err := search(ctx, authoredQuery(o.Login, o.Repos, o.Since), "created", MaxPRs)
-		if err != nil {
-			return c, err
-		}
-		c.CappedPRs = total > len(items)
-		if err := readPRs(ctx, o, items, &c); err != nil {
+		c.CappedPRs = total["authored"] > len(found["authored"])
+		if err := readPRs(ctx, o, found["authored"], &c); err != nil {
 			return c, err
 		}
 	}

@@ -41,3 +41,11 @@ final class TeammateTests: XCTestCase {
         XCTAssertEqual(s.likely(for: "w-324c").map(\.login), ["pshah", "dortiz"])
     }
 }
+
+final class TeammateRepoTests: XCTestCase {
+    /// Only the five most active repos start ticked.
+    func testPreselectTopFive() {
+        let repos = (1...8).map { TeammateRepoHit(name: "r\($0)", repo: "acme/r\($0)", reviewed: $0 == 8 ? 0 : $0, authored: 0) }
+        XCTAssertEqual(AddTeammateSheet.preselect(repos), ["r7", "r6", "r5", "r4", "r3"])
+    }
+}
