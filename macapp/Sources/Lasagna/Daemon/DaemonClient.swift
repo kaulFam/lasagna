@@ -303,8 +303,9 @@ final class DaemonClient: @unchecked Sendable {
         req.timeoutInterval = 120
         return try JSON.decoder.decode(WorkflowDraft.self, from: try await send(req))
     }
-    func checkWorkflow(_ w: Workflow) async throws -> [String] {
-        (try await call("POST", "/workflows/check", w.forSaving) as WorkflowProblems).problems
+    /// What keeps a rule from being saved, and notes on one that can be.
+    func checkWorkflow(_ w: Workflow) async throws -> WorkflowProblems {
+        try await call("POST", "/workflows/check", w.forSaving)
     }
     /// Saves a new rule (no id) or changes one. A rule the daemon won't
     /// save throws its problems.

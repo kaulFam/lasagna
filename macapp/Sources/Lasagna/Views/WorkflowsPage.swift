@@ -8,6 +8,10 @@ enum DraftStatus: Equatable {
     case problem(String, closest: [String])
 
     var isReady: Bool { self == .ready }
+    var isProblem: Bool {
+        if case .problem = self { return true }
+        return false
+    }
 }
 
 /// A rule being made: from a sentence (with how each part of it mapped) or
@@ -20,6 +24,8 @@ struct NewRuleDraft: Equatable {
     var original: Workflow
     /// What the daemon said keeps `checked` from being saved.
     var problems: [String] = []
+    /// What the daemon said to know about it, when it can be saved.
+    var notes: [String] = []
     /// The rule the daemon last checked; problems are about it.
     var checked: Workflow?
     var saving = false
@@ -27,11 +33,12 @@ struct NewRuleDraft: Equatable {
     /// What the daemon's parse says about a part already shown per part.
     static let partProblem = "part of it isn't something Lasagna can do"
 
-    init(workflow: Workflow, parts: [WorkflowPart] = [], problems: [String] = [], checked: Bool = true) {
+    init(workflow: Workflow, parts: [WorkflowPart] = [], problems: [String] = [], notes: [String] = [], checked: Bool = true) {
         self.workflow = workflow
         self.parts = parts
         self.original = workflow
         self.problems = problems.filter { $0 != Self.partProblem }
+        self.notes = notes
         self.checked = checked ? workflow.forSaving : nil
     }
 
@@ -242,7 +249,7 @@ struct WorkflowsPage: View {
             defer { parsing = false }
             do {
                 let d = try await store.parseWorkflow(s)
-                draft = NewRuleDraft(workflow: d.workflow, parts: d.parts ?? [], problems: d.problems ?? [])
+                draft = NewRuleDraft(workflow: d.workflow, parts: d.parts ?? [], problems: d.problems ?? [], notes: d.notes ?? [])
             } catch {
                 parseError = "Couldn't check that: " + error.localizedDescription
             }
@@ -318,10 +325,14 @@ struct DraftCard: View {
                 }
             }
             RuleSentence(rule: $draft.workflow, catalog: catalog)
-            statusRow
+            VStack(alignment: .leading, spacing: 6) {
+                statusRow
+                if !draft.status.isProblem && draft.checked == draft.workflow.forSaving {
+                    RuleNotes(notes: draft.notes)
+                }
+            }
             HStack(spacing: Theme.large) {
-                Toggle("Ask me first", isOn: Binding(get: { draft.workflow.asksFirst }, set: { draft.workflow.asksFirst = $0 }))
-                Toggle("Once per PR", isOn: $draft.workflow.oncePerPr)
+                RuleOptions(rule: $draft.workflow)
                 Spacer()
                 Button("Cancel", action: cancel).buttonStyle(LasagnaButton(kind: .quiet))
                 Button(draft.saving ? "Saving…" : "Save", action: save)
@@ -367,14 +378,15 @@ struct DraftCard: View {
         guard draft.checked != w, RuleText.problems(draft.workflow).isEmpty else { return }
         try? await Task.sleep(for: .milliseconds(400))
         guard !Task.isCancelled else { return }
-        let problems: [String]
+        let answer: WorkflowProblems
         do {
-            problems = try await store.checkWorkflow(w)
+            answer = try await store.checkWorkflow(w)
         } catch {
-            problems = ["Couldn't check it: " + error.localizedDescription]
+            answer = WorkflowProblems(problems: ["Couldn't check it: " + error.localizedDescription])
         }
         guard !Task.isCancelled, draft.workflow.forSaving == w else { return }
-        draft.problems = problems
+        draft.problems = answer.problems
+        draft.notes = answer.notes ?? []
         draft.checked = w
     }
 
@@ -390,6 +402,35 @@ struct DraftCard: View {
             w.scope = WorkflowScope(kind: s.id)
         }
         draft.workflow = w
+    }
+}
+
+/// Ask me first and Once per PR. Neither applies to a Before rule: it holds
+/// the agent until its takes are back, so it can't wait for the user, and
+/// it runs on each try rather than once per PR.
+struct RuleOptions: View {
+    @Binding var rule: Workflow
+
+    var body: some View {
+        if !WorkflowTriggerKind.isBefore(rule.trigger.kind) {
+            Toggle("Ask me first", isOn: Binding(get: { rule.asksFirst }, set: { rule.asksFirst = $0 }))
+            Toggle("Once per PR", isOn: $rule.oncePerPr)
+        }
+    }
+}
+
+/// What the daemon says to know about a rule that can be saved, like where
+/// a Before rule runs: quiet lines, not problems.
+struct RuleNotes: View {
+    let notes: [String]
+
+    var body: some View {
+        ForEach(notes, id: \.self) { n in
+            Label(n, systemImage: "info.circle")
+                .font(.ui(size: 12))
+                .foregroundStyle(Palette.muted)
+                .fixedSize(horizontal: false, vertical: true)
+        }
     }
 }
 
@@ -421,6 +462,7 @@ struct RuleCard: View {
     @State private var editing: Bool
     @State private var saving = false
     @State private var problem: String?
+    @State private var notes: [String] = []
     @State private var confirmDelete = false
 
     init(rule: Workflow, catalog: WorkflowCatalog, reveal: Bool = false, editing: Bool = false) {
@@ -472,9 +514,11 @@ struct RuleCard: View {
             }
             if editing {
                 RuleSentence(rule: $edit, catalog: catalog)
+                if problem == nil && RuleText.problems(edit).isEmpty {
+                    RuleNotes(notes: notes)
+                }
                 HStack(spacing: Theme.large) {
-                    Toggle("Ask me first", isOn: Binding(get: { edit.asksFirst }, set: { edit.asksFirst = $0 }))
-                    Toggle("Once per PR", isOn: $edit.oncePerPr)
+                    RuleOptions(rule: $edit)
                     Spacer()
                     if let p = problem ?? RuleText.problems(edit).first {
                         Label(p, systemImage: "exclamationmark.circle.fill").foregroundStyle(Palette.danger)
@@ -515,12 +559,27 @@ struct RuleCard: View {
         .onAppear {
             if reveal { store.revealRule = nil }
         }
+        .task(id: editing ? edit.forSaving : nil) { await checkNotes() }
         .confirmationDialog("Delete “\(rule.name)”?", isPresented: $confirmDelete) {
             Button("Delete", role: .destructive) { store.deleteWorkflow(rule) }
             Button("Cancel", role: .cancel) {}
         } message: {
             Text("It stops running. Works it already ran on keep what it did.")
         }
+    }
+
+    /// While editing, asks the daemon what to know about the rule (where a
+    /// Before rule runs, say). Its problems still show when saving.
+    private func checkNotes() async {
+        guard editing, RuleText.problems(edit).isEmpty else {
+            notes = []
+            return
+        }
+        let w = edit.forSaving
+        try? await Task.sleep(for: .milliseconds(400))
+        guard !Task.isCancelled, let answer = try? await store.checkWorkflow(w), !Task.isCancelled,
+              edit.forSaving == w else { return }
+        notes = answer.problems.isEmpty ? (answer.notes ?? []) : []
     }
 
     private func save() {
@@ -554,6 +613,11 @@ struct LastRunView: View {
                         if let on = RuleText.on(r) { Text("· " + on).foregroundStyle(Palette.muted) }
                     }
                     Text("Because " + r.why).foregroundStyle(Palette.text2)
+                    if let b = r.before {
+                        Text(BeforeText.headline(b) + " " + b.takes.map { BeforeText.entry($0, phase: b.phase) }.joined(separator: ", "))
+                            .foregroundStyle(Palette.text2)
+                        Text(BeforeText.status(b)).foregroundStyle(Palette.muted)
+                    }
                     let lines = r.state == RunState.done || r.state == RunState.failed ? (r.did ?? []) : (r.plan ?? [])
                     ForEach(Array(lines.enumerated()), id: \.offset) { _, l in
                         Text((r.state == RunState.skipped || r.isPending ? "Would: " : "✓ ") + l).foregroundStyle(Palette.text2)

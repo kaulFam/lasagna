@@ -166,10 +166,30 @@ A workflow is a rule of your own: "when X happens to a work, do Y". Open **Workf
 
 - **When:** PR opened, ready for review, new review comments, changes requested, approved, merged, closed without merging, checks failed or passed, a ticket's status changed (to any status, or a named one), or a ticket linked. Lasagna sees these between two polls of a work's PRs and tickets, so a work it has only just seen, or the first poll after a restart, fires nothing.
 - **In:** any work, a repo, tickets with a prefix (`BIL-`), or a machine.
-- **Do, in order:** tell the agent (with `{pr}` `{pr_url}` `{repo}` `{branch}` `{ticket}` `{ticket_status}` `{work}` `{ci_failures}`; it waits until the agent is free), have another model review the PR, request a reviewer, notify you, move the ticket, pin or unpin the work, mark it complete (never with unsaved changes), or switch its build box.
+- **Do, in order:** tell the agent (with `{pr}` `{pr_url}` `{repo}` `{branch}` `{ticket}` `{ticket_status}` `{work}` `{ci_failures}`; it waits until the agent is free), have another model review the PR, request a reviewer, notify you, move the ticket, pin or unpin the work, mark it complete (never with unsaved changes), or switch its build box. **Get a teammate's take** names one or more teammates with a built profile ("Get a take from Dana, Priya"); their takes run side by side.
 - **Ask me first** puts a "wants to run" card in the work's chat with **Run now** and **Skip**. **Once per PR** (on by default) fires a rule at most once per PR and trigger, and no rule fires more than five times an hour on one work.
 - Each firing shows in the work's chat as a card saying why it ran and what it did. The web UI has the same page and cards; the terminal UI lists the rules with `W` and shows waiting ones on the work with keys to run or skip.
-- Rules live in `~/.lasagna/workflows.yaml` on your main machine, and joined machines fire them for their own works. From a terminal: `lasagna workflow list|add "<sentence>"|on <name>|off <name>|rm <name>`.
+- Rules live in `~/.lasagna/workflows.yaml` on your main machine, and joined machines fire them for their own works. From a terminal: `lasagna workflow list|triggers|add "<sentence>"|on <name>|off <name>|rm <name>`.
+
+### Before a PR or a commit
+
+<p align="center">
+  <img src="docs/images/workflows-before-rule-light.png" alt="A Before rule: When Before a PR is opened in api, get a take from Dana, Priya, fix, then open" width="100%">
+</p>
+
+The **Before** triggers, **Before a PR is opened** and **Before a commit**, run ahead of the moment instead of after it. Say "before I make a PR in api, have Dana and Priya review it" and Lasagna makes a rule that gets their takes on the diff before the PR goes up.
+
+- **The hold.** Lasagna's guard sees the agent go to open a PR (`gh pr create`, also inside `zsh -lc '…'` and the other wrappers, or Lasagna's own `pr_create`) or commit (`git commit`; rewording the last commit with `--amend` and nothing new isn't a commit). It refuses that call and tells the agent why: "Before this PR opens, Lasagna is getting takes from Dana and Priya. Wait for their findings." The takes run side by side on the work's current diff.
+- **One round.** When they're back, the agent gets one message: what each teammate would flag, then "Fix these, then open the PR again." Its next try goes through. If no one would flag anything, the message says so and the next try goes through just the same. The rule holds again once the PR has opened, or once the diff has grown by 150 lines or more since the round. **Before a commit** works the same way, so a run of small commits gets one round, not one each.
+- **Never stuck.** Takes that fail or run past three minutes let the PR or commit through, and the card says so.
+- **The PR says it.** After a round with findings, the PR description gets a line like "Pre-reviewed against Dana's and Priya's usual asks: added a retry cap, logged the give-up path." The agent is asked to write it; if it doesn't, Lasagna adds "Pre-reviewed against Dana's and Priya's usual asks." to the PR it held as it opens it.
+- **The card.** Each round shows in the work's chat: "Before PR: Dana (2 findings, sent to the agent), Priya (no concerns)", then "Fixed, PR opened". Each take also has its own card with the findings.
+- A take with **report, don't hold** runs without holding anything. A **Tell the agent** step in a Before rule goes into the hold's reason, so "before each commit, tell the agent to run the linter" asks once per round. Before rules can't ask first, and they can't run steps that need a PR (another model's review, requesting a reviewer, marking the work complete).
+- For now, Before rules run for works on this Mac, where the teammates are. Works on a joined machine aren't held.
+
+<p align="center">
+  <img src="docs/images/workflows-before-chat-dark.png" alt="Before PR cards in a work's chat: Dana 2 findings sent to the agent, Priya no concerns, then Fixed, PR opened" width="100%">
+</p>
 
 ## Teammates
 
@@ -194,7 +214,7 @@ Teammates are profiles of how the people you work with review and write code, so
 
 Right-click an agent message to get someone's take on exactly that message. The take is one headless Claude call, or a brigade helper if you pick one, and comes back as a card in the chat: each finding tied to a line of their profile, with a box to check, then **Fix the checked ones** (code) or **Send to the agent** (a plan), or **Dismiss**.
 
-Works on a joined machine get takes too. The take runs on this Mac, where the profiles are: it reads the work's chat and diff from that machine, the card shows in the work's chat here, and **Fix the checked ones** types into the agent there. That machine needs a Lasagna with takes; an older one says to update it. A Workflows take still runs only on works on this Mac. When a take can't run, the menu says why.
+Works on a joined machine get takes too. The take runs on this Mac, where the profiles are: it reads the work's chat and diff from that machine, the card shows in the work's chat here, and **Fix the checked ones** types into the agent there. That machine needs a Lasagna with takes; an older one says to update it. A Workflows take still runs only on works on this Mac, and so do Before rules. When a take can't run, the menu says why.
 
 **Who will review this.** Each work's details panel suggests reviewers whose areas match what the work changes, adds anyone asked to review its PR, and lets you add or remove people. Their top asks, style and blocks go into the work's `CLAUDE.md` under "Who will review this", a few short lines each, so the agent plans with them in mind.
 

@@ -875,8 +875,8 @@ final class AppStore {
         Task { await loadWorkflows() }
     }
 
-    /// What the daemon says keeps a rule from being saved.
-    func checkWorkflow(_ w: Workflow) async throws -> [String] {
+    /// What the daemon says keeps a rule from being saved, and its notes.
+    func checkWorkflow(_ w: Workflow) async throws -> WorkflowProblems {
         try await client.checkWorkflow(w)
     }
 

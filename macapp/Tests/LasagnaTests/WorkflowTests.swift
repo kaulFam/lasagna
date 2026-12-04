@@ -74,4 +74,46 @@ final class WorkflowTests: XCTestCase {
         XCTAssertEqual(d.status, .ready)
         XCTAssertTrue(d.canSave)
     }
+
+    /// A Before rule's takes, its round and the daemon's notes decode; a
+    /// take names several teammates and still tells older daemons the first.
+    func testBeforeRoundAndSeveralTeammates() throws {
+        let rule = """
+        {"id":"wf-6","name":"Pre-review","on":true,"trigger":{"kind":"before_pr"},"scope":{"kind":"any"},
+          "actions":[{"kind":"prereview","teammates":["dortiz","pshah"],"teammate":"dortiz","outcome":"fix"}],"once_per_pr":true,
+          "last_run":{"id":"wr-1","rule":"wf-6","rule_name":"Pre-review","work":"w-1","trigger":"before_pr","why":"x","state":"done",
+            "created":1,"before":{"kind":"pr","repo":"api","phase":"sent","takes":[
+              {"login":"dortiz","name":"Dana Ortiz","state":"done","findings":2,"prereview":"p-1"},
+              {"login":"pshah","state":"done","findings":0}]}}}
+        """
+        let w = try JSON.decoder.decode(Workflow.self, from: Data(rule.utf8))
+        XCTAssertEqual(w.actions[0].takers, ["dortiz", "pshah"])
+        let b = try XCTUnwrap(w.lastRun?.before)
+        XCTAssertEqual(BeforeText.entry(b.takes[0], phase: b.phase), "Dana (2 findings, sent to the agent)")
+        XCTAssertEqual(BeforeText.entry(b.takes[1], phase: b.phase), "pshah (no concerns)")
+
+        let old = try JSON.decoder.decode(WorkflowAction.self, from: Data(#"{"kind":"prereview","teammate":"dortiz"}"#.utf8))
+        XCTAssertEqual(old.takers, ["dortiz"])
+        let out = try JSONSerialization.jsonObject(with: JSON.encoder.encode(old)) as? [String: Any]
+        XCTAssertEqual(out?["teammates"] as? [String], ["dortiz"])
+        XCTAssertEqual(out?["teammate"] as? String, "dortiz")
+
+        let p = try JSON.decoder.decode(WorkflowProblems.self, from: Data(#"{"problems":[],"notes":["Before-PR rules run for works on this Mac."]}"#.utf8))
+        XCTAssertEqual(p.notes, ["Before-PR rules run for works on this Mac."])
+        let d = try JSON.decoder.decode(WorkflowDraft.self, from: Data(#"{"workflow":{},"notes":["n"],"ok":true}"#.utf8))
+        XCTAssertEqual(d.notes, ["n"])
+    }
+
+    /// A take reads by first names, and its outcome by the trigger.
+    func testTakeText() {
+        var cat = WorkflowCatalog.standard
+        cat.teammateNames = ["dortiz": "Dana Ortiz", "pshah": "Priya Shah"]
+        var a = WorkflowAction(kind: "prereview", outcome: "fix")
+        XCTAssertEqual(RuleText.takeFrom(a, cat), "Get a take from…")
+        XCTAssertFalse(RuleText.complete(a))
+        a.takers = ["dortiz", "pshah"]
+        XCTAssertEqual(RuleText.takeFrom(a, cat), "Get a take from Dana, Priya")
+        XCTAssertEqual(RuleText.action(a, cat, trigger: "before_pr"), "Get a take from Dana, Priya → fix, then open")
+        XCTAssertEqual(RuleText.action(a, cat, trigger: "pr_opened"), "Get a take from Dana, Priya → fix findings")
+    }
 }

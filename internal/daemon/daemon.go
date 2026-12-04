@@ -1129,6 +1129,7 @@ func (s *Server) Hook(h api.Hook) error {
 	if h.Event == "PostToolUse" {
 		s.captureLinks(h)
 		s.captureTouches(h)
+		s.captureCommit(h)
 	}
 	status, detail := StatusOf(h)
 	if status == "" {

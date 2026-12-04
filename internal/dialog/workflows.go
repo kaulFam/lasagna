@@ -160,42 +160,7 @@ func (m workflowsModel) typeKey(k tea.KeyMsg) workflowsModel {
 }
 
 // RuleLine is a rule as one line: When … in … → … → ….
-func RuleLine(w api.Workflow) string {
-	trigger := "Choose a trigger"
-	if w.Trigger.Kind != "" {
-		trigger = workflows.TriggerLabel(w.Trigger.Kind)
-		if w.Trigger.Status != "" {
-			trigger += " to " + w.Trigger.Status
-		}
-	}
-	scope := "any work"
-	switch w.Scope.Kind {
-	case api.ScopeRepo:
-		scope = w.Scope.Value
-	case api.ScopeTicketPrefix:
-		scope = "tickets " + w.Scope.Value
-	case api.ScopeMachine:
-		scope = "works on " + w.Scope.Value
-	}
-	parts := []string{"When " + trigger + " in " + scope}
-	for _, a := range w.Actions {
-		label := workflows.ActionLabel(a.Kind)
-		switch {
-		case a.Text != "":
-			label += fmt.Sprintf(": %q", a.Text)
-		case a.Helper != "":
-			label += ": " + a.Helper + " → " + workflows.OutcomeLabel(a.Outcome)
-		case a.Reviewer != "":
-			label += ": " + a.Reviewer
-		case a.Status != "":
-			label += " to " + a.Status
-		case a.Box != "":
-			label += " to " + a.Box
-		}
-		parts = append(parts, label)
-	}
-	return strings.Join(parts, " → ")
-}
+func RuleLine(w api.Workflow) string { return workflows.RuleLine(w) }
 
 func (m workflowsModel) View() string {
 	f := Form{Title: "Workflows", Width: m.width, Err: m.err}
@@ -226,6 +191,11 @@ func (m workflowsModel) View() string {
 					lines = append(lines, errStyle.Render(l))
 				}
 			}
+			for _, n := range d.Notes {
+				for _, l := range wrap("· "+n, inner) {
+					lines = append(lines, dimStyle.Render(l))
+				}
+			}
 			if !d.OK {
 				for _, p := range d.Problems {
 					for _, l := range wrap("✗ "+p, inner) {
@@ -240,8 +210,13 @@ func (m workflowsModel) View() string {
 				lines = append(lines, dimStyle.Render("change the sentence and press enter again · esc cancel"))
 			}
 		} else {
-			lines = append(lines, dimStyle.Render("e.g. when checks fail, tell the agent to fix them"),
-				"", dimStyle.Render("enter check it · esc cancel"))
+			lines = append(lines, dimStyle.Render("e.g. when checks fail, tell the agent to fix them"), "")
+			for _, t := range workflows.TriggerMenu() {
+				for _, l := range wrap(t, inner) {
+					lines = append(lines, dimStyle.Render(l))
+				}
+			}
+			lines = append(lines, "", dimStyle.Render("enter check it · esc cancel"))
 		}
 		if m.note != "" {
 			lines = append(lines, "", m.note)

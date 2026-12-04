@@ -200,6 +200,17 @@ final class SnapshotTests: XCTestCase {
             .frame(width: 760, alignment: .leading)
             .background(Palette.canvas)
             .environment(SampleData.store())), CGSize(width: 760, height: 420)),
+            ("workflows-before-rule", AnyView(WorkflowsPage(previewDraft: SampleData.draftBefore,
+                                                            previewSentence: SampleData.draftBefore.workflow.sentence ?? "")
+                .environment(SampleData.store())), CGSize(width: 1000, height: 900)),
+            ("workflows-before-chat", AnyView(VStack(alignment: .leading, spacing: 18) {
+                ForEach(SampleData.beforeChat) { ChatItemView(item: $0, work: SampleData.works[1]) }
+                Spacer()
+            }
+            .padding(24)
+            .frame(width: 760, alignment: .leading)
+            .background(Palette.canvas)
+            .environment(SampleData.store())), CGSize(width: 760, height: 360)),
             ("new-work-helpers", AnyView(NewWorkSheet(previewHelpers: SampleData.helpers).environment(SampleData.store())),
              CGSize(width: 520, height: 540)),
             ("update-available", AnyView(UpdateWindow().environment(updateStore(.available))), CGSize(width: 640, height: 500)),

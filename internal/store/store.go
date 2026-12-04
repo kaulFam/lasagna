@@ -167,6 +167,17 @@ func Open(path string) (*Store, error) {
 		db.Close()
 		return nil, fmt.Errorf("creating workflow_runs: %w", err)
 	}
+	// A Before rule's round: the takes it held a PR or commit for.
+	if err := addColumn(db, "workflow_runs", "before", "TEXT NOT NULL DEFAULT ''"); err != nil {
+		db.Close()
+		return nil, fmt.Errorf("adding workflow_runs.before: %w", err)
+	}
+	// A round that was holding when the daemon stopped never finishes; the
+	// agent's next try starts a new one.
+	if _, err := db.Exec(`UPDATE workflow_runs SET state = 'failed', error = 'Lasagna stopped while it ran.' WHERE state = 'running' AND before != ''`); err != nil {
+		db.Close()
+		return nil, fmt.Errorf("closing workflow rounds: %w", err)
+	}
 	st := &Store{db: db}
 	if err := st.openTeammates(); err != nil {
 		db.Close()

@@ -24,6 +24,7 @@ const MaxPerHour = 5
 
 // Menu groups.
 const (
+	GroupBefore  = "Before"
 	GroupPR      = "Pull request"
 	GroupChecks  = "Checks"
 	GroupTicket  = "Ticket"
@@ -34,6 +35,8 @@ const (
 
 // Triggers is every trigger, in menu order.
 var Triggers = []api.CatalogItem{
+	{ID: api.TriggerBeforePR, Label: "Before a PR is opened", Group: GroupBefore},
+	{ID: api.TriggerBeforeCommit, Label: "Before a commit", Group: GroupBefore},
 	{ID: api.TriggerPROpened, Label: "PR opened", Group: GroupPR},
 	{ID: api.TriggerReadyForReview, Label: "Ready for review", Group: GroupPR},
 	{ID: api.TriggerReviewComments, Label: "New review comments", Group: GroupPR},
@@ -100,8 +103,14 @@ type Have struct {
 	Repos    []string
 	Machines []string
 	Boxes    []string
-	// Teammates are the logins with a built profile.
-	Teammates []string
+	// Teammates are the logins with a built profile, and TeammateNames
+	// their names by login.
+	Teammates     []string
+	TeammateNames map[string]string
+	// Here is this machine's name, and Joined says it joined a main:
+	// Before rules run only for works on the machine with the teammates.
+	Here   string
+	Joined bool
 }
 
 // Catalog is the full list for the UIs' menus.
@@ -113,7 +122,7 @@ func Catalog(h Have) api.WorkflowCatalog {
 		return l
 	}
 	return api.WorkflowCatalog{Triggers: Triggers, Scopes: Scopes, Actions: Actions,
-		Helpers: nz(h.Helpers), Repos: nz(h.Repos), Machines: nz(h.Machines), Boxes: append([]string{api.ThisMac}, h.Boxes...), Outcomes: Outcomes, Teammates: nz(h.Teammates)}
+		Helpers: nz(h.Helpers), Repos: nz(h.Repos), Machines: nz(h.Machines), Boxes: append([]string{api.ThisMac}, h.Boxes...), Outcomes: Outcomes, Teammates: nz(h.Teammates), TeammateNames: h.TeammateNames}
 }
 
 func has(list []string, v string) bool {
@@ -158,6 +167,9 @@ func Validate(w api.Workflow, h Have) []string {
 	if len(w.Actions) == 0 {
 		out = append(out, "add at least one action")
 	}
+	if api.IsBefore(w.Trigger.Kind) {
+		out = append(out, validateBefore(w, h)...)
+	}
 	for i, a := range w.Actions {
 		n := fmt.Sprintf("action %d", i+1)
 		if _, ok := find(Actions, a.Kind); !ok {
@@ -179,8 +191,13 @@ func Validate(w api.Workflow, h Have) []string {
 				out = append(out, fmt.Sprintf("%s: %q isn't an outcome (fix, report or comment)", n, a.Outcome))
 			}
 		case api.ActionPreReview:
-			if !has(h.Teammates, a.Teammate) {
-				out = append(out, fmt.Sprintf("%s: there is no teammate %q (teammates: %s)", n, a.Teammate, orNone(h.Teammates)))
+			if len(TeammatesOf(a)) == 0 {
+				out = append(out, n+": name at least one teammate")
+			}
+			for _, t := range TeammatesOf(a) {
+				if !has(h.Teammates, t) {
+					out = append(out, fmt.Sprintf("%s: there is no teammate %q with a built profile (teammates: %s)", n, t, orNone(h.Teammates)))
+				}
 			}
 			switch a.Outcome {
 			case "", api.OutcomeFix, api.OutcomeReport:
@@ -202,6 +219,55 @@ func Validate(w api.Workflow, h Have) []string {
 		}
 	}
 	return out
+}
+
+// needsPR are the actions a Before rule can't run: it runs before there
+// is a PR to review, request a reviewer on, or a work to complete.
+var needsPR = map[string]bool{api.ActionReviewHelper: true, api.ActionRequestReviewer: true, api.ActionComplete: true}
+
+// validateBefore is what a Before rule can't do: ask first (it holds the
+// agent while it runs), run an action that needs the PR, or watch works
+// on another machine (v1: the guard of a joined machine has no teammates).
+func validateBefore(w api.Workflow, h Have) []string {
+	var out []string
+	if w.AskFirst {
+		out = append(out, "Before rules can't ask first: they hold the agent until their takes are back")
+	}
+	for i, a := range w.Actions {
+		if needsPR[a.Kind] {
+			out = append(out, fmt.Sprintf("action %d: %s needs a PR, and a Before rule runs ahead of it", i+1, ActionLabel(a.Kind)))
+		}
+	}
+	if w.Scope.Kind == api.ScopeMachine && h.Here != "" && !strings.EqualFold(w.Scope.Value, h.Here) {
+		out = append(out, fmt.Sprintf("Before rules run only for works on %s, where the teammates are", h.Here))
+	}
+	if h.Joined {
+		out = append(out, "Before rules run on the main machine, where the teammates are: add this one there")
+	}
+	return out
+}
+
+// Notes are what to know about a rule that can be saved.
+func Notes(w api.Workflow) []string {
+	switch w.Trigger.Kind {
+	case api.TriggerBeforePR:
+		return []string{"Before-PR rules run for works on this Mac."}
+	case api.TriggerBeforeCommit:
+		return []string{"Before-commit rules run for works on this Mac. After a round, the next one waits for a new batch of changes."}
+	}
+	return nil
+}
+
+// TeammatesOf is the logins a prereview action names: Teammates, or the
+// one Teammate of a rule saved before it could name several.
+func TeammatesOf(a api.WorkflowAction) []string {
+	if len(a.Teammates) > 0 {
+		return a.Teammates
+	}
+	if a.Teammate != "" {
+		return []string{a.Teammate}
+	}
+	return nil
 }
 
 func orNone(l []string) string {
@@ -233,20 +299,34 @@ func Clean(w api.Workflow) api.Workflow {
 		a.Text, a.Helper, a.Reviewer = strings.TrimSpace(a.Text), strings.TrimSpace(a.Helper), strings.TrimSpace(a.Reviewer)
 		a.Status, a.Box = strings.TrimSpace(a.Status), strings.TrimSpace(a.Box)
 		a.Reviewer = strings.TrimPrefix(a.Reviewer, "@")
-		a.Teammate = strings.TrimPrefix(strings.TrimSpace(a.Teammate), "@")
+		var logins []string
+		for _, t := range TeammatesOf(a) {
+			t = strings.TrimPrefix(strings.TrimSpace(t), "@")
+			if t != "" && !has(logins, t) {
+				logins = append(logins, t)
+			}
+		}
+		a.Teammates, a.Teammate = logins, ""
+		if len(logins) > 0 {
+			a.Teammate = logins[0]
+		}
 		a.Outcome = strings.ToLower(strings.TrimSpace(a.Outcome))
 		if a.Kind == api.ActionReviewHelper && a.Outcome == "" {
 			a.Outcome = api.OutcomeFix
 		}
 		// A teammate's take reports by default: its card lets you pick.
+		// Before a PR or commit, the point is to fix first.
 		if a.Kind == api.ActionPreReview && a.Outcome == "" {
 			a.Outcome = api.OutcomeReport
+			if api.IsBefore(w.Trigger.Kind) {
+				a.Outcome = api.OutcomeFix
+			}
 		}
 		if a.Kind != api.ActionReviewHelper && a.Kind != api.ActionPreReview {
 			a.Outcome = ""
 		}
 		if a.Kind != api.ActionPreReview {
-			a.Teammate = ""
+			a.Teammate, a.Teammates = "", nil
 		}
 		w.Actions[i] = a
 	}
@@ -361,4 +441,83 @@ func ReviewMessage(helper, target, outcome string) string {
 		return ask + "Then post its findings as one comment on the PR (gh pr comment). Change no code and push nothing."
 	}
 	return ask + "Then fix what it found that holds up, and reply on the PR with what you changed."
+}
+
+// TakeOutcomeLabel names a prereview's outcome: in a Before rule, "fix,
+// then open" (or commit) holds the call for the fixes; "report, don't
+// hold" lets it through and leaves the takes in the chat.
+func TakeOutcomeLabel(trigger, outcome string) string {
+	fix := outcome == api.OutcomeFix
+	switch trigger {
+	case api.TriggerBeforePR:
+		if fix {
+			return "fix, then open"
+		}
+		return "report, don't hold"
+	case api.TriggerBeforeCommit:
+		if fix {
+			return "fix, then commit"
+		}
+		return "report, don't hold"
+	}
+	if fix {
+		return "fix findings"
+	}
+	return "report"
+}
+
+// RuleLine is a rule as one line: When … in … → … → ….
+func RuleLine(w api.Workflow) string {
+	trigger := "(choose a trigger)"
+	if w.Trigger.Kind != "" {
+		trigger = TriggerLabel(w.Trigger.Kind)
+		if w.Trigger.Status != "" {
+			trigger += " to " + w.Trigger.Status
+		}
+	}
+	scope := "any work"
+	switch w.Scope.Kind {
+	case api.ScopeRepo:
+		scope = w.Scope.Value
+	case api.ScopeTicketPrefix:
+		scope = "tickets " + w.Scope.Value
+	case api.ScopeMachine:
+		scope = "works on " + w.Scope.Value
+	}
+	parts := []string{"When " + trigger + " in " + scope}
+	for _, a := range w.Actions {
+		label := ActionLabel(a.Kind)
+		switch {
+		case a.Kind == api.ActionPreReview:
+			label = "Get a take from " + orNone(TeammatesOf(a)) + " → " + TakeOutcomeLabel(w.Trigger.Kind, a.Outcome)
+		case a.Text != "":
+			label += fmt.Sprintf(": %q", a.Text)
+		case a.Helper != "":
+			label += ": " + a.Helper + " → " + OutcomeLabel(a.Outcome)
+		case a.Reviewer != "":
+			label += ": " + a.Reviewer
+		case a.Status != "":
+			label += " to " + a.Status
+		case a.Box != "":
+			label += " to " + a.Box
+		}
+		parts = append(parts, label)
+	}
+	return strings.Join(parts, " → ")
+}
+
+// TriggerMenu is the triggers by group, in menu order: "Before: Before a
+// PR is opened, Before a commit", one group a line.
+func TriggerMenu() []string {
+	var out []string
+	group := ""
+	for _, t := range Triggers {
+		if t.Group != group {
+			group = t.Group
+			out = append(out, group+": "+t.Label)
+			continue
+		}
+		out[len(out)-1] += ", " + t.Label
+	}
+	return out
 }

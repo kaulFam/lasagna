@@ -17,6 +17,7 @@ import (
 	"github.com/vaibhavkaul/lasagna/internal/setup"
 	"github.com/vaibhavkaul/lasagna/internal/tmux"
 	"github.com/vaibhavkaul/lasagna/internal/work"
+	"github.com/vaibhavkaul/lasagna/internal/workflows"
 )
 
 // What a work's lead agent may call through Lasagna without Claude Code
@@ -63,7 +64,7 @@ func Settings(exe string) map[string]any {
 	guard["timeout"] = 60
 	hooks["PreToolUse"] = []map[string]any{
 		{"matcher": "*", "hooks": []map[string]any{command("PreToolUse")}},
-		{"matcher": "Edit|Write|MultiEdit|NotebookEdit|Bash|mcp__.*([Aa]tlassian|[Jj]ira).*", "hooks": []map[string]any{guard}},
+		{"matcher": "Edit|Write|MultiEdit|NotebookEdit|Bash|mcp__lasagna__pr_create|mcp__.*([Aa]tlassian|[Jj]ira).*", "hooks": []map[string]any{guard}},
 	}
 	// Every finished tool call goes to the daemon, which records the
 	// artifacts, wiki pages and docs it published.
@@ -211,31 +212,44 @@ func (s *Server) Guard(g api.Guard) (api.GuardDecision, error) {
 		return api.GuardDecision{Decision: "deny", Reason: fmt.Sprintf(
 			"%s is in the main checkout of %s, which is shared. This work's worktree of %s is ready: edit %s instead.",
 			p, repo.Name, repo.Name, filepath.Join(target, rel))}, nil
+	case workflows.PRCreateTool:
+		// A Before-PR rule holds Lasagna's own pr_create too.
+		if d, held := s.guardBefore(w, g); held {
+			return d, nil
+		}
 	case "Bash":
 		cmd, _ := g.Input["command"].(string)
 		if ghPRCreate.MatchString(cmd) {
+			if d, held := s.guardBefore(w, g); held {
+				return d, nil
+			}
 			return api.GuardDecision{Decision: "deny", Reason: "Opening a PR goes through Lasagna so the user can approve it first: use the lasagna pr_create tool (repo, title, body) instead of gh pr create."}, nil
 		}
-		if !gitWrite.MatchString(cmd) {
-			return s.routeToBox(w, cfg, g, cmd), nil
-		}
-		dir := g.Cwd
-		if m := gitDashC.FindStringSubmatch(cmd); m != nil {
-			dir = abs(unquote(m[1]), g.Cwd)
-		} else if m := leadCd.FindStringSubmatch(cmd); m != nil {
-			dir = abs(unquote(m[1]), g.Cwd)
-		}
-		repo, rel, ok := inCheckout(cfg, dir)
-		if !ok {
+		write := gitWrite.MatchString(cmd)
+		if write {
+			dir := g.Cwd
+			if m := gitDashC.FindStringSubmatch(cmd); m != nil {
+				dir = abs(unquote(m[1]), g.Cwd)
+			} else if m := leadCd.FindStringSubmatch(cmd); m != nil {
+				dir = abs(unquote(m[1]), g.Cwd)
+			}
+			if repo, rel, ok := inCheckout(cfg, dir); ok {
+				target, err := s.worktreeFor(w, repo)
+				if err != nil {
+					return api.GuardDecision{}, err
+				}
+				return api.GuardDecision{Decision: "deny", Reason: fmt.Sprintf(
+					"That git command would change the main checkout of %s, which is shared. Run it in this work's worktree of %s instead: %s",
+					repo.Name, repo.Name, filepath.Join(target, rel))}, nil
+			}
+			// A commit in the work's own worktree: a Before-commit rule
+			// may hold it.
+			if d, held := s.guardBefore(w, g); held {
+				return d, nil
+			}
 			return api.GuardDecision{}, nil
 		}
-		target, err := s.worktreeFor(w, repo)
-		if err != nil {
-			return api.GuardDecision{}, err
-		}
-		return api.GuardDecision{Decision: "deny", Reason: fmt.Sprintf(
-			"That git command would change the main checkout of %s, which is shared. Run it in this work's worktree of %s instead: %s",
-			repo.Name, repo.Name, filepath.Join(target, rel))}, nil
+		return s.routeToBox(w, cfg, g, cmd), nil
 	}
 	return api.GuardDecision{}, nil
 }

@@ -18,7 +18,17 @@ const (
 	TriggerChecksPassed     = "checks_passed"
 	TriggerTicketStatus     = "ticket_status"
 	TriggerTicketLinked     = "ticket_linked"
+	// Before triggers aren't seen in a poll: the guard sees the agent go
+	// to open a PR (gh pr create, or Lasagna's pr_create tool) or commit,
+	// and holds the call while the rule runs.
+	TriggerBeforePR     = "before_pr"
+	TriggerBeforeCommit = "before_commit"
 )
+
+// IsBefore reports whether a trigger is one of the Before ones.
+func IsBefore(trigger string) bool {
+	return trigger == TriggerBeforePR || trigger == TriggerBeforeCommit
+}
 
 // Scopes: which works a rule watches.
 const (
@@ -89,8 +99,11 @@ type WorkflowAction struct {
 	Reviewer string `json:"reviewer,omitempty" yaml:"reviewer,omitempty"`
 	Status   string `json:"status,omitempty" yaml:"status,omitempty"`
 	Box      string `json:"box,omitempty" yaml:"box,omitempty"`
-	// Teammate is the GitHub login prereview reviews as.
-	Teammate string `json:"teammate,omitempty" yaml:"teammate,omitempty"`
+	// Teammates are the GitHub logins prereview reviews as, one take
+	// each, run side by side. Teammate is the first of them, kept for
+	// rules and clients from before a take could name several.
+	Teammates []string `json:"teammates,omitempty" yaml:"teammates,omitempty"`
+	Teammate  string   `json:"teammate,omitempty" yaml:"teammate,omitempty"`
 	// Outcome is what review_helper (and prereview: fix or report) does with the findings: fix (the
 	// default, also when empty), report or comment.
 	Outcome string `json:"outcome,omitempty" yaml:"outcome,omitempty"`
@@ -134,6 +147,48 @@ type WorkflowRun struct {
 	Error   string   `json:"error,omitempty"`
 	Created int64    `json:"created"`
 	Updated int64    `json:"updated,omitempty"`
+	// Before is the round of a Before rule: the takes it held the PR or
+	// commit for, and how that went.
+	Before *BeforeRound `json:"before,omitempty"`
+}
+
+// BeforeRound is one round of a Before rule on a work: the agent went to
+// open a PR (or commit), Lasagna held it, got each named teammate's take
+// on the diff, and sent the agent what they'd flag. The agent's next try
+// goes through.
+type BeforeRound struct {
+	// Kind is pr or commit; Repo the repo the PR was for, when known.
+	Kind  string       `json:"kind"`
+	Repo  string       `json:"repo,omitempty"`
+	Phase string       `json:"phase"`
+	Takes []BeforeTake `json:"takes"`
+}
+
+// Kinds of Before round.
+const (
+	BeforePR     = "pr"
+	BeforeCommit = "commit"
+)
+
+// Phases of a Before round.
+const (
+	BeforeHolding  = "holding"   // the takes are running; the PR or commit waits
+	BeforeSent     = "sent"      // findings went to the agent; its next try goes through
+	BeforeClear    = "clear"     // no concerns; its next try goes through
+	BeforeTimedOut = "timed_out" // the takes failed or ran too long; let through
+	BeforeFixed    = "fixed"     // the PR opened (or the commit was made) after the findings
+	BeforeDone     = "done"      // the PR opened (or the commit was made) with nothing to fix
+)
+
+// BeforeTake is one teammate's take in a round. PreReview is the take's
+// own id, whose card holds the findings.
+type BeforeTake struct {
+	Login     string `json:"login"`
+	Name      string `json:"name,omitempty"`
+	State     string `json:"state"` // running, done or failed (PreReview states)
+	Findings  int    `json:"findings"`
+	PreReview string `json:"prereview,omitempty"`
+	Error     string `json:"error,omitempty"`
 }
 
 // ChatWorkflow is a chat item synthesized from a firing.
@@ -157,8 +212,10 @@ type WorkflowCatalog struct {
 	Boxes    []string      `json:"boxes"`
 	// Outcomes are what a review by another agent can end with.
 	Outcomes []CatalogItem `json:"outcomes"`
-	// Teammates are the logins prereview can review as.
-	Teammates []string `json:"teammates"`
+	// Teammates are the logins prereview can review as, and
+	// TeammateNames their names by login ("dortiz": "Dana Ortiz").
+	Teammates     []string          `json:"teammates"`
+	TeammateNames map[string]string `json:"teammate_names,omitempty"`
 }
 
 // CatalogItem is one trigger, scope or action: its id, how the UI names it,
@@ -183,7 +240,10 @@ type WorkflowDraft struct {
 	Workflow Workflow       `json:"workflow"`
 	Parts    []WorkflowPart `json:"parts"`
 	Problems []string       `json:"problems,omitempty"`
-	OK       bool           `json:"ok"`
+	// Notes are what to know about a rule that can be saved, like where
+	// a Before rule runs.
+	Notes []string `json:"notes,omitempty"`
+	OK    bool     `json:"ok"`
 }
 
 // WorkflowPart is one part of the sentence: whether Lasagna can do it, as
@@ -200,6 +260,7 @@ type WorkflowPart struct {
 // WorkflowProblems is the 400 answer to a rule that can't be saved.
 type WorkflowProblems struct {
 	Problems []string `json:"problems"`
+	Notes    []string `json:"notes,omitempty"`
 }
 
 // SetWorkflowOn is PATCH /workflows/{id}.
