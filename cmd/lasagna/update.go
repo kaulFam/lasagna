@@ -2,6 +2,7 @@ package main
 
 import (
 	"bufio"
+	"encoding/json"
 	"errors"
 	"flag"
 	"fmt"
@@ -15,6 +16,8 @@ import (
 	"github.com/vaibhavkaul/lasagna/internal/config"
 	"github.com/vaibhavkaul/lasagna/internal/macapp"
 	"github.com/vaibhavkaul/lasagna/internal/release"
+	"github.com/vaibhavkaul/lasagna/internal/selfupdate"
+	"github.com/vaibhavkaul/lasagna/internal/setup"
 	"github.com/vaibhavkaul/lasagna/internal/tmux"
 	"github.com/vaibhavkaul/lasagna/internal/uninstall"
 	"github.com/vaibhavkaul/lasagna/internal/update"
@@ -25,11 +28,19 @@ const notesLines = 20
 
 func runUpdate(args []string) error {
 	fs := flag.NewFlagSet("update", flag.ExitOnError)
-	force := fs.Bool("force", false, "install even from a dev build, or with approvals waiting")
-	restartOnly := fs.Bool("restart-only", false, "don't download: restart the daemon and Lasagna's panes on this binary")
+	var o updateOpts
+	fs.BoolVar(&o.force, "force", false, "install even from a dev build, or with approvals waiting")
+	fs.BoolVar(&o.restartOnly, "restart-only", false, "don't download: restart the daemon and Lasagna's panes on this binary")
+	fs.BoolVar(&o.downloadOnly, "download-only", false, "download and check the latest release, ready to install, and stop there")
+	fs.BoolVar(&o.revert, "revert", false, "go back to the version the last update replaced")
+	fs.BoolVar(&o.json, "json", false, "report progress as JSON, one event per line (for the Mac app)")
 	popup := fs.Bool("popup", false, "wait for Enter at the end (the rail's U popup)")
 	_ = fs.Parse(args)
-	err := doUpdate(*force, *restartOnly, os.Stdout)
+	r := &reporter{out: os.Stdout, json: o.json}
+	err := doUpdate(o, r)
+	if err != nil && o.json {
+		r.event(selfupdate.Event{Stage: selfupdate.StageError, Error: err.Error()})
+	}
 	if *popup {
 		if err != nil {
 			fmt.Println("\nlasagna:", err)
@@ -41,10 +52,69 @@ func runUpdate(args []string) error {
 	return err
 }
 
-// doUpdate installs the latest release over this binary and restarts
-// Lasagna's own parts on it: the daemon, and every rail, work pane and
-// welcome pane. Agents keep running.
-func doUpdate(force, restartOnly bool, out io.Writer) error {
+type updateOpts struct {
+	force, restartOnly, downloadOnly, revert, json bool
+}
+
+// reporter is where an update says how it goes: lines of text, or with
+// --json one selfupdate.Event per line.
+type reporter struct {
+	out   io.Writer
+	json  bool
+	stage string
+}
+
+// say is a line of news.
+func (r *reporter) say(format string, a ...any) {
+	msg := fmt.Sprintf(format, a...)
+	if r.json {
+		r.event(selfupdate.Event{Stage: selfupdate.StageInfo, Message: strings.TrimSpace(msg)})
+		return
+	}
+	fmt.Fprintln(r.out, msg)
+}
+
+// event reports a stage: every event as JSON, or a line of text when the
+// stage (or the file downloading) changes.
+func (r *reporter) event(e selfupdate.Event) {
+	if r.json {
+		b, _ := json.Marshal(e)
+		fmt.Fprintln(r.out, string(b))
+		return
+	}
+	// Download progress repeats its stage and file: one line each.
+	key := e.Stage + " " + e.Message
+	if r.stage == key || e.Stage == selfupdate.StageInfo {
+		return
+	}
+	r.stage = key
+	switch e.Stage {
+	case selfupdate.StageDownloading:
+		fmt.Fprintf(r.out, "Downloading %s…\n", e.Message)
+	case selfupdate.StageVerifying:
+		fmt.Fprintf(r.out, "Checking %s against the release's checksums.\n", e.Message)
+	case selfupdate.StageInstalling:
+		if e.Message != "" {
+			fmt.Fprintln(r.out, e.Message+".")
+		}
+	}
+}
+
+// updatePaths is where this machine's update goes: the state directory,
+// this binary, and ~/Applications for the app (unless it's left alone).
+func updatePaths(exe string) selfupdate.Paths {
+	p := selfupdate.Paths{Home: config.Home(), Exe: exe}
+	if !macapp.Skipped() {
+		p.AppDir = macapp.Dir()
+	}
+	return p
+}
+
+// doUpdate installs the latest release on this machine's channel over this
+// binary and restarts Lasagna's own parts on it: the daemon, and every
+// rail, work pane and welcome pane. Agents keep running. The release is
+// downloaded and checked in full before anything is replaced.
+func doUpdate(o updateOpts, r *reporter) error {
 	unlock, err := updateLock(config.Home())
 	if err != nil {
 		return err
@@ -54,61 +124,104 @@ func doUpdate(force, restartOnly bool, out io.Writer) error {
 	if err != nil {
 		return err
 	}
+	paths := updatePaths(exe)
 	tag := version
-	if !restartOnly {
-		r, err := release.Latest()
+	switch {
+	case o.revert:
+		tag = selfupdate.Previous(paths.Home)
+		if tag == "" {
+			return errors.New("there's no previous version to go back to")
+		}
+		r.say("Going back from lasagna %s to %s.", version, tag)
+	case !o.restartOnly:
+		cfg, _ := setup.Load(paths.Home)
+		channel := release.NormalizeChannel(cfg.Updates.Channel)
+		r.event(selfupdate.Event{Stage: selfupdate.StageChecking, Message: channel})
+		rel, err := release.LatestOn(channel)
 		if err != nil {
 			return err
 		}
-		newer, ok := release.Newer(r.Tag, version)
+		newer, ok := release.Newer(rel.Tag, version)
 		switch {
-		case !ok && !force:
-			return fmt.Errorf("this lasagna is a %q build, which can't be compared with %s; run `lasagna update --force` to install %s", version, r.Tag, r.Tag)
-		case ok && !newer && !force:
-			fmt.Fprintf(out, "lasagna %s is the latest release.\n", version)
-			if macapp.Missing() {
-				if msg := macapp.Update(r.Tag); msg != "" {
-					fmt.Fprintln(out, msg)
+		case !ok && !o.force:
+			return fmt.Errorf("this lasagna is a %q build, which can't be compared with %s; run `lasagna update --force` to install %s", version, rel.Tag, rel.Tag)
+		case ok && !newer && !o.force:
+			if r.json {
+				r.event(selfupdate.Event{Stage: selfupdate.StageUpToDate, Version: version})
+			} else {
+				fmt.Fprintf(r.out, "lasagna %s is the latest release.\n", version)
+			}
+			if macapp.Missing() && !o.downloadOnly {
+				if msg := macapp.Update(rel.Tag); msg != "" {
+					r.say("%s", msg)
 				}
 			}
 			return nil
 		}
-		tag = r.Tag
-		fmt.Fprintf(out, "Updating lasagna %s -> %s\n\n", version, r.Tag)
-		if notes := trimLines(r.Body, notesLines); notes != "" {
-			fmt.Fprintln(out, notes)
-		} else if r.URL != "" {
-			fmt.Fprintln(out, "What's new:", r.URL)
+		tag = rel.Tag
+		if o.downloadOnly {
+			_, err := selfupdate.Prepare(paths, tag, r.event)
+			return err
 		}
-		fmt.Fprintln(out)
+		r.say("Updating lasagna %s -> %s\n", version, rel.Tag)
+		if !r.json {
+			if notes := trimLines(rel.Body, notesLines); notes != "" {
+				fmt.Fprintln(r.out, notes)
+			} else if rel.URL != "" {
+				fmt.Fprintln(r.out, "What's new:", rel.URL)
+			}
+			fmt.Fprintln(r.out)
+		}
 	}
 
 	// An agent waiting on the user's yes would lose its request when the
 	// daemon restarts.
 	if c, err := client.Local(); err == nil && c.Health() == nil {
 		if works, err := c.List(); err == nil {
-			if pending := update.Pending(works); len(pending) > 0 && !force {
+			if pending := update.Pending(works); len(pending) > 0 && !o.force {
 				return errors.New("approvals are waiting; answer them first, or run with --force:\n  " + strings.Join(pending, "\n  "))
 			}
 		}
 	}
 
-	if !restartOnly {
-		path, err := release.Download(tag, filepath.Dir(exe))
+	var res selfupdate.Result
+	switch {
+	case o.revert:
+		_, res, err = selfupdate.Revert(paths, version, r.event)
 		if err != nil {
 			return err
 		}
-		if err := os.Rename(path, exe); err != nil {
-			os.Remove(path)
-			return fmt.Errorf("replacing %s: %w", exe, err)
+		// Going back means the version left isn't wanted: don't offer it
+		// again (a newer one still is).
+		if cfg, err := setup.Load(paths.Home); err == nil {
+			cfg.Updates.Skipped, cfg.Updates.Prompted = version, version
+			_ = setup.Save(paths.Home, cfg)
 		}
-		fmt.Fprintf(out, "Installed %s to %s.\n", tag, exe)
-		// The Mac app is optional: a failure is only a warning.
-		if msg := macapp.Update(tag); msg != "" {
-			fmt.Fprintln(out, msg)
+	case !o.restartOnly:
+		// Download and check everything first: a failure here leaves the
+		// installed version as it was.
+		staged, err := selfupdate.Prepare(paths, tag, r.event)
+		if err != nil {
+			return err
+		}
+		res, err = selfupdate.Install(paths, staged, version, r.event)
+		if err != nil {
+			return err
+		}
+	}
+	if !o.restartOnly {
+		r.say("Installed %s to %s.", tag, exe)
+		switch {
+		case res.AppError != nil:
+			r.say("lasagna: warning: the Mac app wasn't updated: %v", res.AppError)
+		case res.AppWaiting:
+			r.say("Lasagna.app %s is ready: quit Lasagna.app to finish updating.", tag)
+		case res.AppInstalled:
+			r.say("Installed Lasagna.app %s to %s.", tag, filepath.Join(macapp.Dir(), macapp.Name))
 		}
 	}
 
+	r.event(selfupdate.Event{Stage: selfupdate.StageRestarting, Version: tag, Message: "Restarting the daemon; agents keep running"})
 	t := tmux.Tmux{Socket: config.Socket()}
 	panes, err := update.Panes(t)
 	if err != nil {
@@ -132,16 +245,22 @@ func doUpdate(force, restartOnly bool, out io.Writer) error {
 		return fmt.Errorf("restarting Lasagna's panes: %w", err)
 	}
 
-	from := version
-	if !restartOnly {
-		fmt.Fprintf(out, "\nlasagna %s -> %s.", from, tag)
-	} else {
-		fmt.Fprintf(out, "\nlasagna %s.", tag)
+	msg := fmt.Sprintf("lasagna %s.", tag)
+	if !o.restartOnly {
+		msg = fmt.Sprintf("lasagna %s -> %s.", version, tag)
 	}
 	if restarted {
-		fmt.Fprint(out, " Daemon restarted.")
+		msg += " Daemon restarted."
 	}
-	fmt.Fprintf(out, " %d Lasagna pane%s refreshed; agents untouched.\n", n, plural(n))
+	msg += fmt.Sprintf(" %d Lasagna pane%s refreshed; agents untouched.", n, plural(n))
+	if r.json {
+		if res.AppWaiting {
+			r.event(selfupdate.Event{Stage: selfupdate.StageRelaunch, Version: tag, Message: "Lasagna.app waits beside the running app"})
+		}
+		r.event(selfupdate.Event{Stage: selfupdate.StageDone, Version: tag, Message: msg})
+	} else {
+		fmt.Fprintln(r.out, "\n"+msg)
+	}
 	return nil
 }
 

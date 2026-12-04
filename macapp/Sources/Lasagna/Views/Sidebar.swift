@@ -67,11 +67,9 @@ struct Sidebar: View {
                 }
             }
 
-            if let v = store.updateAvailable {
-                UpdateBanner(version: v)
-            }
             Rectangle().fill(Palette.border).frame(height: 1)
             VStack(spacing: 1) {
+                UpdateFootRow()
                 FootRow(symbol: "checkmark.circle", title: "Completed", help: "Completed works") {
                     Text("\(store.completedCount)").foregroundStyle(Palette.faint)
                 } action: { store.sheet = .history }

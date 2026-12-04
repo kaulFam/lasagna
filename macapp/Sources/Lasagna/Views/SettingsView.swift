@@ -68,8 +68,10 @@ struct GeneralSettings: View {
                     Toggle(k.title, isOn: Binding(get: { settings.notifies(k) }, set: { settings.notify[k] = $0 }))
                 }
             }
+            UpdateSettingsSection()
         }
         .formStyle(.grouped)
+        .task { await store.updates.refresh() }
     }
 }
 

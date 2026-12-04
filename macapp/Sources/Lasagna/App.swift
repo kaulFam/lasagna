@@ -25,6 +25,22 @@ struct LasagnaApp: App {
                 .environment(store)
         }
 
+        Window("Software Update", id: "update") {
+            UpdateWindow()
+                .environment(store)
+                .onDisappear { store.updates.windowClosed() }
+        }
+        .windowResizability(.contentSize)
+        .windowStyle(.titleBar)
+        .defaultPosition(.center)
+
+        Window("About Lasagna", id: "about") {
+            AboutView()
+                .environment(store)
+        }
+        .windowResizability(.contentSize)
+        .defaultPosition(.center)
+
         MenuBarExtra {
             MenuBarContent()
                 .environment(store)
@@ -63,6 +79,9 @@ struct LasagnaCommands: Commands {
     let store: AppStore
 
     var body: some Commands {
+        CommandGroup(replacing: .appInfo) {
+            AppMenuItems(store: store)
+        }
         CommandGroup(replacing: .newItem) {
             Button("New Work…") { store.sheet = .newWork }
                 .keyboardShortcut("n")
@@ -115,6 +134,7 @@ extension Notification.Name {
 struct RootView: View {
     @Environment(AppStore.self) private var store
     @Environment(\.openWindow) private var openWindow
+    @Environment(\.dismissWindow) private var dismissWindow
     @Environment(\.openSettings) private var openSettings
 
     var body: some View {
@@ -141,6 +161,11 @@ struct RootView: View {
         .onAppear {
             store.openMainWindow = { openWindow(id: "main") }
             store.openSettingsWindow = { openSettings() }
+            store.updates.openWindow = {
+                openWindow(id: "update")
+                NSApp.activate(ignoringOtherApps: true)
+            }
+            store.updates.closeWindow = { dismissWindow(id: "update") }
         }
         .sheet(item: $store.sheet) { kind in
             switch kind {
@@ -191,34 +216,6 @@ struct RootView: View {
             }
             .animation(.easeOut(duration: 0.2), value: store.reconnecting)
         }
-    }
-}
-
-/// "Lasagna vX is out · Update", while a newer release is known: a small
-/// card at the foot of the sidebar.
-struct UpdateBanner: View {
-    @Environment(AppStore.self) private var store
-    let version: String
-
-    var body: some View {
-        HStack(spacing: 8) {
-            Image(systemName: "arrow.down.circle.fill").foregroundStyle(Palette.primary)
-            VStack(alignment: .leading, spacing: 1) {
-                Text("Update available").font(.ui(size: 12, weight: .semibold)).foregroundStyle(Palette.text)
-                Text("Lasagna \(version)").font(.ui(size: 11)).foregroundStyle(Palette.muted)
-            }
-            Spacer()
-            if store.updating {
-                ProgressView().controlSize(.small)
-            } else {
-                Button("Update") { store.installUpdate() }
-                    .buttonStyle(LasagnaButton(kind: .primary))
-            }
-        }
-        .padding(10)
-        .surface(Palette.card, radius: 12)
-        .padding(.horizontal, 8)
-        .padding(.bottom, 8)
     }
 }
 

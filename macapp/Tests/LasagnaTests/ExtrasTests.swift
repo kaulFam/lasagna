@@ -85,15 +85,28 @@ final class ExtrasTests: XCTestCase {
         XCTAssertFalse(UpdateCheck.newer("v0.2.0", than: "dev"), "a dev build is never offered an update")
     }
 
-    func testUpdateFromLatestReleaseFile() throws {
-        let dir = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
-        try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
-        defer { try? FileManager.default.removeItem(at: dir) }
-        XCTAssertNil(UpdateCheck.available(home: dir, appVersion: "0.1.0"))
-        try #"{"tag":"v0.3.0","checked":1764547200}"#.write(to: dir.appendingPathComponent("latest-release.json"),
-                                                            atomically: true, encoding: .utf8)
-        XCTAssertEqual(UpdateCheck.available(home: dir, appVersion: "0.1.0"), "v0.3.0")
-        XCTAssertNil(UpdateCheck.available(home: dir, appVersion: "0.3.0"))
+    /// `lasagna update --json` events move the window through Downloading
+    /// (bytes of bytes), Verifying, Installing and Relaunching.
+    func testUpdateProgressFromEvents() throws {
+        let lines = [
+            #"{"stage":"checking","message":"stable"}"#,
+            #"{"stage":"downloading","version":"v0.5.0","done":4194304,"total":8388608,"message":"lasagna-darwin-arm64"}"#,
+            #"{"stage":"verifying","version":"v0.5.0","message":"lasagna-darwin-arm64"}"#,
+            #"{"stage":"installing","version":"v0.5.0","message":"Installing Lasagna.app"}"#,
+            #"{"stage":"done","version":"v0.5.0"}"#,
+        ]
+        var p = UpdateProgress()
+        var steps: [UpdateStep] = []
+        for line in lines {
+            let ev = try JSON.decoder.decode(UpdateEvent.self, from: Data(line.utf8))
+            p = p.applying(ev)
+            if steps.last != p.step { steps.append(p.step) }
+            if ev.stage == "downloading" { XCTAssertEqual(p.fraction, 0.5) }
+        }
+        XCTAssertEqual(steps, [.downloading, .verifying, .installing, .relaunching])
+        XCTAssertEqual(p.version, "v0.5.0")
+        XCTAssertTrue(UpdateCheck.newer("v0.5.0", than: "v0.5.0-beta.2"))
+        XCTAssertTrue(UpdateCheck.newer("v0.5.0-beta.10", than: "v0.5.0-beta.2"))
     }
 
     func testJiraVia() {

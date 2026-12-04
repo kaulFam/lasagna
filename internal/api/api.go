@@ -1358,3 +1358,51 @@ type CloudBox struct {
 	// Resize is a resize under way, or the last one that failed.
 	Resize *BoxResize `json:"resize,omitempty"`
 }
+
+// UpdateStatus is GET /updates: this machine's version, the newest one on
+// its channel, and what the UIs should do about it.
+type UpdateStatus struct {
+	Current string `json:"current"`
+	// Latest is the newest release on the channel when it is newer than
+	// Current, else "". Notes, URL, Name, Prerelease and Published
+	// describe it.
+	Latest     string `json:"latest,omitempty"`
+	Name       string `json:"name,omitempty"`
+	Notes      string `json:"notes,omitempty"`
+	URL        string `json:"url,omitempty"`
+	Prerelease bool   `json:"prerelease,omitempty"`
+	Published  string `json:"published,omitempty"`
+	// Checked is when the releases were last looked up (Unix seconds),
+	// and CheckError why that lookup failed.
+	Checked    int64  `json:"checked,omitempty"`
+	CheckError string `json:"check_error,omitempty"`
+	// Prompt says the update window should open by itself for Latest:
+	// once per version, not while skipped or snoozed.
+	Prompt bool `json:"prompt,omitempty"`
+	// Notice says the one-line "vX is out" notices show Latest.
+	Notice       bool   `json:"notice,omitempty"`
+	Skipped      string `json:"skipped,omitempty"`
+	SnoozedUntil int64  `json:"snoozed_until,omitempty"`
+	// Staged is Latest when it is downloaded and checked, ready to
+	// install with a restart; Downloading while that is under way.
+	Staged      string `json:"staged,omitempty"`
+	Downloading bool   `json:"downloading,omitempty"`
+	// Previous is the version an update replaced, kept to go back to.
+	Previous string         `json:"previous,omitempty"`
+	Settings UpdateSettings `json:"settings"`
+}
+
+// UpdateSettings is Settings > General > Updates, and PUT /updates (unset
+// fields are left as they are).
+type UpdateSettings struct {
+	AutoCheck   *bool  `json:"auto_check,omitempty"`
+	AutoInstall *bool  `json:"auto_install,omitempty"`
+	Channel     string `json:"channel,omitempty"`
+}
+
+// UpdateAnswer is POST /updates/answer: skip, later or shown, for a
+// version.
+type UpdateAnswer struct {
+	Action  string `json:"action"`
+	Version string `json:"version"`
+}

@@ -43,7 +43,24 @@ type Config struct {
 	BuildBox BuildBox `yaml:"build_box,omitempty"`
 	// Appearance is the look every UI on this machine uses.
 	Appearance Appearance `yaml:"appearance,omitempty"`
+	// Updates is how this machine looks for and installs new versions.
+	Updates Updates `yaml:"updates,omitempty"`
 }
+
+// Updates is the update settings every UI on the machine shares, and the
+// answers given to the versions offered. AutoCheck unset means on;
+// Channel is stable (unset) or beta.
+type Updates struct {
+	AutoCheck    *bool  `yaml:"auto_check,omitempty"`
+	AutoInstall  bool   `yaml:"auto_install,omitempty"`
+	Channel      string `yaml:"channel,omitempty"`
+	Skipped      string `yaml:"skipped,omitempty"`
+	SnoozedUntil int64  `yaml:"snoozed_until,omitempty"`
+	Prompted     string `yaml:"prompted,omitempty"`
+}
+
+// Checks reports whether the daemon looks for new versions by itself.
+func (u Updates) Checks() bool { return u.AutoCheck == nil || *u.AutoCheck }
 
 // Appearance is the machine's look: Mode is system, light or dark (unset
 // means system), and Theme a built-in theme's id (unset means Lasagna).

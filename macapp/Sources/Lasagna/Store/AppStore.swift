@@ -232,15 +232,15 @@ final class AppStore {
     /// Ask-first firings being run or skipped now.
     var decidingRuns: Set<String> = []
 
-    /// A newer release the daemon knows of, offered as an update.
-    var updateAvailable: String?
-    var updating = false
+    /// Updates: what the daemon says, and the update window.
+    let updates: UpdateController
 
     let settings = AppSettings()
     @ObservationIgnored private(set) var client: DaemonClient
 
     init(client: DaemonClient = DaemonClient()) {
         self.client = client
+        self.updates = UpdateController(client: client)
     }
     @ObservationIgnored private var events: EventStream?
     @ObservationIgnored private var notifier: Notifier?
@@ -289,7 +289,6 @@ final class AppStore {
         notifier?.requestPermission()
         hotKey = HotKey { [weak self] in self?.bringForward() }
         registerHotKey()
-        checkForUpdate()
         Task {
             if settings.startDaemon, (try? await client.health()) == nil {
                 try? DaemonLauncher.start(home: client.config.home)
@@ -299,12 +298,6 @@ final class AppStore {
                 }
             }
             connect()
-        }
-        Task {
-            while !Task.isCancelled {
-                try? await Task.sleep(nanoseconds: 3600 * 1_000_000_000)
-                checkForUpdate()
-            }
         }
     }
 
@@ -326,7 +319,10 @@ final class AppStore {
         let stream = EventStream(
             client: { [weak self] in
                 let c = DaemonClient()
-                Task { @MainActor in self?.client = c }
+                Task { @MainActor in
+                    self?.client = c
+                    self?.updates.client = c
+                }
                 return c
             },
             onEvent: { [weak self] ev in self?.receive(ev) },
@@ -389,7 +385,7 @@ final class AppStore {
         if ev.type == "nodes" {
             Task { await refreshSide() }
         }
-        if ev.type == "update" { checkForUpdate() }
+        if ev.type == "update" || ev.type == "snapshot" { Task { await updates.refresh() } }
         if ev.type == "workflows", let l = ev.workflows { applyWorkflows(l) }
         if ev.type == "notify", let n = ev.notice {
             notifier?.post(n, workTitle: n.work.flatMap { work($0)?.summary }, front: front, settings: settings)
@@ -436,6 +432,7 @@ final class AppStore {
     func refreshSide() async {
         let before = nodes
         nodes = (try? await client.nodes()) ?? []
+        updates.offerMachines(nodes)
         if before != nodes {
             notifier?.apply(NoteDiff.between(state, state, oldNodes: before, newNodes: nodes, front: front),
                             settings: settings)
@@ -503,24 +500,6 @@ final class AppStore {
             }
         case .decide(let approval, let approve):
             run { try await self.client.decide(approval, approve: approve) }
-        }
-    }
-
-    func checkForUpdate() {
-        updateAvailable = UpdateCheck.available(home: client.config.home, appVersion: UpdateCheck.appVersion)
-    }
-
-    /// Runs `lasagna update`, then opens the app again on the new version.
-    func installUpdate() {
-        updating = true
-        Task {
-            do {
-                _ = try await UpdateCheck.runUpdate()
-                Updater.relaunch()
-            } catch {
-                self.error = "The update didn't finish: " + error.localizedDescription
-            }
-            updating = false
         }
     }
 

@@ -110,6 +110,9 @@ func (c *Client) do(method, path string, body any, out any) error {
 type Info struct {
 	Version       string `json:"version"`
 	LatestVersion string `json:"latest_version"`
+	// UpdateNotice is the version the notices show: LatestVersion unless
+	// it was skipped.
+	UpdateNotice string `json:"update_notice"`
 }
 
 // Info returns the daemon's version and the newer release it knows of.
