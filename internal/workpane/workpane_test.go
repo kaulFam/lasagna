@@ -401,3 +401,28 @@ func TestWorkflowAsks(t *testing.T) {
 		t.Fatalf("decided %v", got)
 	}
 }
+
+// The pane shows the work's latest teammate take: who, on what, and the
+// findings with where they are.
+func TestTeammateTake(t *testing.T) {
+	w := api.Work{ID: "w-1", Summary: "Retry failed invoices", Status: api.StatusIdle}
+	read := func(id string) agentInfo {
+		return agentInfo{take: latestTake([]api.PreReview{
+			{ID: "pr-1", State: api.PreReviewDismissed, Login: "pshah", Name: "Priya Shah"},
+			{ID: "pr-2", State: api.PreReviewDone, Login: "dortiz", Name: "Dana Ortiz", Stage: api.TakePR, PR: 815,
+				Findings: []api.PreReviewFinding{{ID: "f1", File: "billing/retry.go", Line: 42, Say: "Log the failure before retrying."}}},
+		})}
+	}
+	var m tea.Model = Model{id: "w-1", width: 60, readInfo: read}
+	m, cmd := m.Update(eventMsg(api.Event{Type: "snapshot", Works: []api.Work{w}}))
+	m, _ = m.Update(cmd())
+	view := ansi.Strip(m.View())
+	for _, want := range []string{"Dana's take on PR #815", "billing/retry.go:42  Log the failure before retrying."} {
+		if !strings.Contains(view, want) {
+			t.Fatalf("view lacks %q:\n%s", want, view)
+		}
+	}
+	if strings.Contains(view, "Priya") {
+		t.Fatalf("a dismissed take shows:\n%s", view)
+	}
+}

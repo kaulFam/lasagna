@@ -127,11 +127,16 @@ const HelpersNote = "helpers.md"
 // written.
 const MovedNote = "moved.md"
 
+// ReviewersNote is the file in a work's folder that holds "Who will review
+// this": its likely reviewers' habits, from their teammate profiles.
+// CLAUDE.md carries it whenever it is written.
+const ReviewersNote = "reviewers.md"
+
 // WriteClaudeMD writes CLAUDE.md into the work's folder, with the helpers
-// note when the work has one.
+// and reviewers notes when the work has them.
 func WriteClaudeMD(w api.Work) error {
 	md := ClaudeMD(w)
-	for _, f := range []string{MovedNote, HelpersNote} {
+	for _, f := range []string{MovedNote, HelpersNote, ReviewersNote} {
 		if note, err := os.ReadFile(filepath.Join(w.Folder, f)); err == nil && len(note) > 0 {
 			md += "\n" + string(note)
 		}

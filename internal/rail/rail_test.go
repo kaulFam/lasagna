@@ -162,7 +162,7 @@ func TestClickAndWheel(t *testing.T) {
 			Summary: fmt.Sprintf("Work number %d", i), Status: api.StatusIdle})
 	}
 	var shown []string
-	m := model{width: 34, height: 20, works: works, open: func(w api.Work) error { shown = append(shown, w.ID); return nil }}
+	m := model{width: 34, height: 22, works: works, open: func(w api.Work) error { shown = append(shown, w.ID); return nil }}
 	rows := rowsOf(m, 1)
 	if len(rows) == 0 {
 		t.Fatalf("card 2 isn't on screen:\n%s", m.View())
@@ -472,5 +472,16 @@ func TestWorkflowsKeyAndNotice(t *testing.T) {
 	m = next.(model)
 	if plain := ansi.Strip(m.View()); !strings.Contains(plain, "Codex review: 3 findings") {
 		t.Fatalf("no notice:\n%s", plain)
+	}
+}
+
+// T opens the Teammates popup.
+func TestTeammatesKey(t *testing.T) {
+	var popped [][]string
+	m := model{works: []api.Work{{ID: "w-1", Summary: "Here"}},
+		popup: func(_ int, args ...string) { popped = append(popped, args) }}
+	m.Update(tea.KeyMsg{Type: tea.KeyRunes, Runes: []rune("T")})
+	if len(popped) != 1 || strings.Join(popped[0], " ") != "dialog teammates" {
+		t.Fatalf("popups %v", popped)
 	}
 }

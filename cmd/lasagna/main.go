@@ -60,6 +60,10 @@ const usage = `lasagna
   lasagna node [ls|invite|remove <name>]   the machines joined to this one (the main)
   lasagna workflow [list|add "<sentence>"|on <name>|off <name>|rm <name>]
                                            your workflows: "when X happens to a work, do Y"
+  lasagna teammate [list|show|add <login> [--repo r]...|refresh <login>|rm <login>]
+                                           profiles of how your teammates review and write code
+  lasagna take <work> --as <login>         a teammate's take on a work's plan, changes or PR
+                                           (also: lasagna prereview)
   lasagna join <host[:port]> <code> [--name N] | --leave
                                            join this machine to a main; it keeps a connection open
   lasagna app                              open the Mac app (~/Applications/Lasagna.app)
@@ -169,6 +173,10 @@ func main() {
 		err = runJoin(os.Args[2:])
 	case "workflow", "workflows":
 		err = runWorkflow(os.Args[2:])
+	case "teammate", "teammates":
+		err = runTeammate(os.Args[2:])
+	case "take", "prereview":
+		err = runTake(os.Args[2:])
 	case "mcp":
 		err = mcpserver.Run(context.Background())
 	default:
@@ -244,6 +252,7 @@ func runDaemon(args []string) error {
 	go srv.Watch(context.Background())
 	go srv.CheckUpdates(context.Background())
 	go srv.Poll(context.Background())
+	go srv.KeepTeammates(context.Background())
 	// The web UI for other devices, when it was on before this start.
 	go srv.RestoreWeb(context.Background())
 	// The main this machine joined, if any.

@@ -117,10 +117,13 @@ struct LasagnaCommands: Commands {
                 .keyboardShortcut("f")
             Button("History") { store.sheet = .history }
             Button("Workflows") { store.openWorkflows() }
+            Button("Teammates") { store.openTeammates() }
             Button("Machines") { store.showMachines() }
                 .keyboardShortcut("m", modifiers: [.command, .shift])
         }
         CommandGroup(after: .sidebar) {
+            Button(store.sidebarCollapsed ? "Show Sidebar" : "Hide Sidebar") { store.toggleSidebar() }
+                .keyboardShortcut("s", modifiers: [.command, .control])
             Button(store.showDetails ? "Hide Details" : "Show Details") { store.showDetails.toggle() }
                 .keyboardShortcut("0", modifiers: [.command, .option])
         }
@@ -188,10 +191,21 @@ struct RootView: View {
             HStack(spacing: 0) {
                 Sidebar()
                     .frame(width: store.sidebarWidth)
-                ResizeHandle(width: $store.sidebarWidth, pane: .sidebar, direction: 1)
-                if store.showWorkflows {
+                    .frame(width: store.sidebarCollapsed ? 0 : store.sidebarWidth, alignment: .trailing)
+                    .clipped()
+                    .allowsHitTesting(!store.sidebarCollapsed)
+                    .accessibilityHidden(store.sidebarCollapsed)
+                if !store.sidebarCollapsed {
+                    ResizeHandle(width: $store.sidebarWidth, pane: .sidebar, direction: 1)
+                }
+                if store.showTeammates {
+                    TeammatesPage()
+                        .frame(maxWidth: .infinity, maxHeight: .infinity)
+                        .overlay(alignment: .topLeading) { ShowSidebarButton() }
+                } else if store.showWorkflows {
                     WorkflowsPage()
                         .frame(maxWidth: .infinity, maxHeight: .infinity)
+                        .overlay(alignment: .topLeading) { ShowSidebarButton() }
                 } else if let w = store.selected {
                     WorkView(work: w)
                         .id(w.id)
@@ -207,6 +221,7 @@ struct RootView: View {
                 }
             }
             .background(Palette.canvas)
+            .animation(.easeInOut(duration: 0.22), value: store.sidebarCollapsed)
             .overlay(alignment: .top) {
                 if store.reconnecting {
                     ConnectionBanner()

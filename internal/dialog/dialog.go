@@ -669,6 +669,9 @@ func RunPopup(args []string) error {
 	case "workflows":
 		_, err = tea.NewProgram(NewWorkflowsModel(c)).Run()
 		return err
+	case "teammates":
+		_, err = tea.NewProgram(NewTeammatesModel(c)).Run()
+		return err
 	case "box":
 		if len(args) < 2 {
 			return errors.New("usage: lasagna dialog box <work id>")
@@ -680,7 +683,7 @@ func RunPopup(args []string) error {
 		_, err = tea.NewProgram(NewBoxModel(c, w)).Run()
 		return err
 	default:
-		return errors.New("usage: lasagna dialog new | edit <work id> | attach <work id> | link <work id> | complete <work id> | history | web | theme | machines | workflows | box <work id>")
+		return errors.New("usage: lasagna dialog new | edit <work id> | attach <work id> | link <work id> | complete <work id> | history | web | theme | machines | workflows | teammates | box <work id>")
 	}
 	_, err = tea.NewProgram(p).Run()
 	return err

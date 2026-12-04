@@ -399,6 +399,8 @@ type Event struct {
 	Workflows *WorkflowList `json:"workflows,omitempty"`
 	// Run is a workflow's firing, new or changed, on a "workflow" event.
 	Run *WorkflowRun `json:"run,omitempty"`
+	// Teammates is the teammates' new list, on a "teammates" event.
+	Teammates *TeammateList `json:"teammates,omitempty"`
 }
 
 // Kinds of chat item.
@@ -441,6 +443,8 @@ type ChatItem struct {
 	Truncated bool `json:"truncated,omitempty"`
 	// Workflow is a workflow's firing, on a workflow item.
 	Workflow *WorkflowRun `json:"workflow,omitempty"`
+	// PreReview is a pre-review as a teammate, on a prereview item.
+	PreReview *PreReview `json:"prereview,omitempty"`
 }
 
 // MaxChatItem is the most one chat item takes, in bytes of JSON.

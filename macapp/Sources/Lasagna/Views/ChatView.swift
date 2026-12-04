@@ -53,6 +53,10 @@ struct WorkHeader: View {
 
     var body: some View {
         HStack(spacing: 8) {
+            if store.sidebarCollapsed {
+                Spacer().frame(width: 60)
+                IconButton(symbol: "sidebar.left", help: "Show Sidebar (⌃⌘S)") { store.toggleSidebar() }
+            }
             if let r = work.repoNames.first {
                 RepoBadge(name: r)
                 // The repo line gives way to the summary first. In a
@@ -106,6 +110,9 @@ struct WorkHeader: View {
             if !work.isRemote && (work.buildBox != nil || !store.buildBoxes.isEmpty) {
                 BuildsChip(work: work)
             }
+            if !store.teammates.isEmpty && !work.isRemote {
+                TakeButton(work: work)
+            }
             ShipButton(work: work)
             HStack(spacing: 2) {
                 IconButton(symbol: "bubble.left.and.text.bubble.right", help: "Chat", active: !store.showTerminal) {
@@ -127,6 +134,8 @@ struct WorkHeader: View {
                     .disabled(work.isOffline)
                 Button("Show Diff") { store.sheet = .diff(work.id) }
                     .disabled(work.isOffline)
+                Menu("Get a teammate's take") { TakeMenuItems(work: work) }
+                    .disabled(work.isRemote)
                 Button("Open Folder in Finder") { store.openFolder(work) }
                     .disabled(work.isRemote || (work.folder ?? "").isEmpty)
                 Divider()

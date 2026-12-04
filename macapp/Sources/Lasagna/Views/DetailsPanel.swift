@@ -64,6 +64,9 @@ struct DetailsPanel: View {
                     }
                 }
                 }
+                if !work.isRemote {
+                    ReviewersSection(work: work)
+                }
                 section("Docs") {
                     if (work.links ?? []).isEmpty && (work.attachments ?? []).isEmpty { none }
                     ForEach(work.links ?? [], id: \.n) { l in

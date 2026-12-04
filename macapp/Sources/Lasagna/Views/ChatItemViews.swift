@@ -8,13 +8,18 @@ struct ChatItemView: View {
     var body: some View {
         switch item.kind {
         case ChatKind.user: UserBubble(item: item, work: work)
-        case ChatKind.assistant: AssistantMessage(item: item)
+        case ChatKind.assistant:
+            AssistantMessage(item: item)
+                .overlay(alignment: .topTrailing) { MessageTakeButton(item: item, work: work) }
+                .contextMenu { MessageTakeItems(item: item, work: work) }
         case ChatKind.tools: ToolGroup(item: item)
         case ChatKind.question: QuestionItem(item: item)
         case ChatKind.approval: ApprovalItem(item: item)
         case ChatKind.note: NoteItem(item: item)
         case ChatKind.workflow:
             if let r = item.workflow { WorkflowChatCard(run: r, work: work) }
+        case ChatKind.prereview:
+            if let p = item.prereview { TakeCard(take: p, work: work) }
         default: EmptyView()
         }
     }

@@ -24,6 +24,8 @@ enum WorkflowActionKind {
     static let unpin = "unpin"
     static let complete = "complete"
     static let buildBox = "build_box"
+    /// "Get a teammate's take": the id stays prereview.
+    static let preReview = "prereview"
 }
 
 enum RunState {
@@ -98,6 +100,8 @@ struct WorkflowAction: Codable, Hashable {
     var reviewer: String?
     var status: String?
     var box: String?
+    /// The teammate (GitHub login) whose take prereview gets.
+    var teammate: String?
     /// What a review does with what it found: fix (the default), report or
     /// comment.
     var outcome: String?
@@ -157,6 +161,8 @@ struct WorkflowCatalog: Codable, Hashable {
     var boxes: [String]
     /// What a review can do with its findings; older daemons don't say.
     var outcomes: [CatalogItem]?
+    /// Teammates with a built profile; older daemons don't say.
+    var teammates: [String]?
 
     var reviewOutcomes: [CatalogItem] { (outcomes?.isEmpty == false ? outcomes : nil) ?? ReviewOutcome.standard }
 
@@ -230,6 +236,7 @@ extension WorkflowCatalog {
         actions: [
             CatalogItem(id: "tell_agent", label: "Tell the agent", group: "Agents", value: "text"),
             CatalogItem(id: "review_helper", label: "Review with another agent", group: "Agents", value: "helper"),
+            CatalogItem(id: "prereview", label: "Get a teammate's take", group: "Agents", value: "teammate"),
             CatalogItem(id: "request_reviewer", label: "Request a reviewer", group: "GitHub and tickets", value: "reviewer"),
             CatalogItem(id: "move_ticket", label: "Move the ticket", group: "GitHub and tickets", value: "status"),
             CatalogItem(id: "notify", label: "Notify me", group: "Lasagna", value: "text"),
@@ -276,6 +283,9 @@ enum RuleText {
         case WorkflowActionKind.reviewHelper:
             let outcome = cat.reviewOutcomes.first { $0.id == (a.outcome ?? ReviewOutcome.fix) }?.label ?? "fix findings"
             return v(a.helper).map { "Review with \($0) → \(outcome)" } ?? "Review with…"
+        case WorkflowActionKind.preReview:
+            let then = a.outcome == ReviewOutcome.fix ? "fix findings" : "report"
+            return v(a.teammate).map { "Get \($0)'s take → \(then)" } ?? "Get a teammate's take…"
         case WorkflowActionKind.requestReviewer:
             return v(a.reviewer).map { "Request review from \($0)" } ?? "Request a reviewer…"
         case WorkflowActionKind.moveTicket:
@@ -293,6 +303,7 @@ enum RuleText {
         switch a.kind {
         case WorkflowActionKind.tellAgent, WorkflowActionKind.notify: return has(a.text)
         case WorkflowActionKind.reviewHelper: return has(a.helper)
+        case WorkflowActionKind.preReview: return has(a.teammate)
         case WorkflowActionKind.requestReviewer: return has(a.reviewer)
         case WorkflowActionKind.moveTicket: return has(a.status)
         case WorkflowActionKind.buildBox: return has(a.box)
