@@ -28,6 +28,11 @@ export function Avatar({ t, size = 36 }: { t: any; size?: number }) {
   if (t?.avatar && !broken) {
     return <img class="tm-av" style={st} src={tpath(login) + '/avatar'} alt="" onError={() => setBroken(true)} />;
   }
+  // Someone not saved yet (the lookup when adding them): GitHub's own copy.
+  const url = typeof t?.avatar_url === 'string' && t.avatar_url.startsWith('https://') ? t.avatar_url : '';
+  if (url && !broken) {
+    return <img class="tm-av" style={st} src={url} alt="" referrerpolicy="no-referrer" onError={() => setBroken(true)} />;
+  }
   const c = avHue(login);
   return <span class="tm-av" style={`${st};color:${c};background:${c}29`} aria-hidden="true">{personInitials(t)}</span>;
 }
@@ -192,7 +197,7 @@ function AddTeammate({ onCancel, onDone }: { onCancel: () => void; onDone: () =>
       {lookErr && <div class="small c-danger">{lookErr}</div>}
       {look && !looking && (
         <div class="surface tm-found">
-          <Avatar t={{ login: look.login, name: look.name }} size={32} />
+          <Avatar t={{ login: look.login, name: look.name, avatar_url: look.avatar_url }} size={32} />
           <div style="flex:1;min-width:0">
             <div style="font-weight:600">{look.name || look.login}</div>
             <div class="small muted">Reviewed {look.reviewed} PRs and opened {look.authored} in {SINCE[look.since] || SINCE['6m']}, in repos you share</div>

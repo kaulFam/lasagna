@@ -261,6 +261,8 @@ func (s *Server) AddTeammate(ctx context.Context, req api.AddTeammate) (api.Team
 	if err := teammates.Save(s.tmDir(), teammates.File{Profile: t}); err != nil {
 		return api.Teammate{}, err
 	}
+	// The picture comes first, so the card that shows the build has it.
+	s.saveAvatar(ctx, t.Login, u.AvatarURL)
 	if err := s.startBuild(t.Login); err != nil {
 		return api.Teammate{}, err
 	}
@@ -398,13 +400,7 @@ func (s *Server) build(ctx context.Context, login string, j *tmJob) {
 		log.Printf("teammates: saving %s: %v", login, err)
 		return
 	}
-	if u.AvatarURL != "" {
-		if b, err := teammates.FetchAvatar(ctx, u.AvatarURL); err == nil {
-			_ = os.WriteFile(teammates.AvatarPath(s.tmDir(), login), b, 0o600)
-		} else {
-			log.Printf("teammates: avatar of %s: %v", login, err)
-		}
-	}
+	s.saveAvatar(ctx, login, u.AvatarURL)
 	go s.reviewerNotes()
 }
 
@@ -984,4 +980,18 @@ func (s *Server) teammateRoutes(mux *http.ServeMux, guard func(http.HandlerFunc)
 		p, err := s.DismissPreReview(r.PathValue("id"), r.PathValue("pid"))
 		tmReply(w, http.StatusOK, p, err)
 	}))
+}
+
+// saveAvatar keeps a copy of someone's GitHub avatar; a failure leaves
+// their initials.
+func (s *Server) saveAvatar(ctx context.Context, login, url string) {
+	if url == "" {
+		return
+	}
+	b, err := teammates.FetchAvatar(ctx, url)
+	if err != nil {
+		log.Printf("teammates: avatar of %s: %v", login, err)
+		return
+	}
+	_ = os.WriteFile(teammates.AvatarPath(s.tmDir(), login), b, 0o600)
 }

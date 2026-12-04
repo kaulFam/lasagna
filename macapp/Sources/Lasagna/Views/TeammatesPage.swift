@@ -13,24 +13,39 @@ struct TeammateAvatar: View {
     var name: String?
     var has: Bool = false
     var size: CGFloat = 36
+    /// GitHub's address for the picture, for someone not saved yet (the
+    /// lookup when adding them).
+    var url: String?
 
     var body: some View {
-        let tint = Palette.repo(login)
         Group {
             if let img = store.avatar(login, has: has) {
                 Image(nsImage: img).resizable().interpolation(.high).aspectRatio(contentMode: .fill)
+            } else if let url, url.hasPrefix("https://"), let u = URL(string: url) {
+                AsyncImage(url: u) { phase in
+                    if let img = phase.image {
+                        img.resizable().interpolation(.high).aspectRatio(contentMode: .fill)
+                    } else {
+                        initials
+                    }
+                }
             } else {
-                Text(Teammate.initials(name?.isEmpty == false ? name! : login))
-                    .font(.ui(size: size * 0.36, weight: .bold))
-                    .foregroundStyle(tint)
-                    .frame(maxWidth: .infinity, maxHeight: .infinity)
-                    .background(tint.opacity(0.18))
+                initials
             }
         }
         .frame(width: size, height: size)
         .clipShape(Circle())
         .overlay(Circle().strokeBorder(Palette.border.opacity(0.6), lineWidth: 0.5))
         .accessibilityLabel(name ?? login)
+    }
+
+    private var initials: some View {
+        let tint = Palette.repo(login)
+        return Text(Teammate.initials(name?.isEmpty == false ? name! : login))
+            .font(.ui(size: size * 0.36, weight: .bold))
+            .foregroundStyle(tint)
+            .frame(maxWidth: .infinity, maxHeight: .infinity)
+            .background(tint.opacity(0.18))
     }
 }
 
@@ -105,7 +120,7 @@ struct TeammateCard: View {
         let t = teammate
         VStack(alignment: .leading, spacing: 10) {
             HStack(spacing: 10) {
-                TeammateAvatar(login: t.login, name: t.name, has: t.hasAvatar)
+                TeammateAvatar(login: t.login, name: t.name, has: t.hasAvatar, url: t.avatarUrl)
                 VStack(alignment: .leading, spacing: 1) {
                     Text(t.display).font(.ui(size: 15, weight: .semibold)).foregroundStyle(Palette.text).lineLimit(1)
                     Text("@\(t.login)" + (t.repoNames.isEmpty ? "" : " · " + t.repoNames))
@@ -258,7 +273,7 @@ struct TeammateProfile: View {
 
     private func header(_ t: Teammate) -> some View {
         HStack(alignment: .center, spacing: 14) {
-            TeammateAvatar(login: t.login, name: t.name, has: t.hasAvatar, size: 52)
+            TeammateAvatar(login: t.login, name: t.name, has: t.hasAvatar, size: 52, url: t.avatarUrl)
             VStack(alignment: .leading, spacing: 3) {
                 Text(t.display).font(.ui(size: 22, weight: .semibold)).foregroundStyle(Palette.text)
                 Text(subtitle(t)).font(.ui(size: 12)).foregroundStyle(Palette.muted)
@@ -596,7 +611,7 @@ struct AddTeammateSheet: View {
         } else if let l = lookup {
             let shared = l.repos.filter(\.active).count
             HStack(spacing: 10) {
-                TeammateAvatar(login: l.login, name: l.name, has: false, size: 32)
+                TeammateAvatar(login: l.login, name: l.name, has: false, size: 32, url: l.avatarUrl)
                 VStack(alignment: .leading, spacing: 1) {
                     Text(l.name?.isEmpty == false ? l.name! : l.login).font(.ui(size: 13, weight: .semibold)).foregroundStyle(Palette.text)
                     Text("In \(shared) \(shared == 1 ? "repo" : "repos") you work in · reviewed \(l.reviewed) PRs, opened \(l.authored) in \(Self.range(l.since))")
