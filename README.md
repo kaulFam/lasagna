@@ -194,6 +194,8 @@ Teammates are profiles of how the people you work with review and write code, so
 
 Right-click an agent message to get someone's take on exactly that message. The take is one headless Claude call, or a brigade helper if you pick one, and comes back as a card in the chat: each finding tied to a line of their profile, with a box to check, then **Fix the checked ones** (code) or **Send to the agent** (a plan), or **Dismiss**.
 
+Works on a joined machine get takes too. The take runs on this Mac, where the profiles are: it reads the work's chat and diff from that machine, the card shows in the work's chat here, and **Fix the checked ones** types into the agent there. That machine needs a Lasagna with takes; an older one says to update it. A Workflows take still runs only on works on this Mac. When a take can't run, the menu says why.
+
 **Who will review this.** Each work's details panel suggests reviewers whose areas match what the work changes, adds anyone asked to review its PR, and lets you add or remove people. Their top asks, style and blocks go into the work's `CLAUDE.md` under "Who will review this", a few short lines each, so the agent plans with them in mind.
 
 The web UI has the same page, menus and cards. The terminal UI lists teammates with `T` and shows a work's latest take in its pane. From a terminal: `lasagna teammate list|show <login>|add <login> [--repo r]...|refresh <login>|rm <login>` and `lasagna take <work> --as <login>` (or `lasagna prereview`).

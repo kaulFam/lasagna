@@ -148,7 +148,6 @@ struct WorkMenu: View {
         Button("Open Folder in Finder") { store.openFolder(work) }
             .disabled(work.isRemote || (work.folder ?? "").isEmpty)
         Menu("Get a teammate's take") { TakeMenuItems(work: work) }
-            .disabled(work.isRemote)
         Divider()
         MoveMenuItems(work: work)
         Button("Complete…") { store.sheet = .complete(work.id) }

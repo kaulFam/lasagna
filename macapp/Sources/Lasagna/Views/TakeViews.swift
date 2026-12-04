@@ -57,6 +57,8 @@ struct TakeCard: View {
                         Button(take.primaryLabel) { store.fixTake(take, ids: checked) }
                             .buttonStyle(LasagnaButton(kind: .primary))
                             .disabled(checked.isEmpty || busy || work.isOffline)
+                            .help(work.isOffline ? "\(work.node ?? "That machine") is offline"
+                                  : checked.isEmpty ? "Check at least one finding" : "")
                     }
                     Button("Dismiss") { store.dismissTake(take) }
                         .buttonStyle(LasagnaButton(kind: .secondary))
@@ -146,32 +148,59 @@ struct TakeMenuItems: View {
     var body: some View {
         let people = store.likely(for: work.id)
         let reviewers = Set((store.reviewers[work.id]?.reviewers ?? []).map(\.login))
-        if people.isEmpty {
-            Button("Add a teammate…") { store.openTeammates() }
+        if let why = store.takeBlocker(work) {
+            // Menus don't show help: the reason is the item.
+            Button(why) {}.disabled(true)
+        } else if people.isEmpty {
+            if store.teammates.isEmpty {
+                Button("Add a teammate…") { store.openTeammates() }
+            } else {
+                Button("No teammate's profile is built yet") {}.disabled(true)
+                Button("Open Teammates…") { store.openTeammates() }
+            }
         } else {
             let first = people.filter { reviewers.contains($0.login) }
             let rest = people.filter { !reviewers.contains($0.login) }
             if !first.isEmpty {
                 Section("Likely reviewers") {
-                    ForEach(first) { t in Button(t.display) { store.take(work.id, StartPreReview(login: t.login)) } }
+                    ForEach(first) { t in TakePersonButton(work: work, teammate: t) }
                 }
             }
             if !rest.isEmpty {
                 Section(first.isEmpty ? "Teammates" : "Everyone else") {
-                    ForEach(rest) { t in Button(t.display) { store.take(work.id, StartPreReview(login: t.login)) } }
+                    ForEach(rest) { t in TakePersonButton(work: work, teammate: t) }
                 }
             }
             if !store.takeHelpers.isEmpty {
                 Divider()
                 ForEach(store.takeHelpers, id: \.self) { h in
                     Menu("Run with \(h) instead of the agent") {
-                        ForEach(people) { t in
-                            Button(t.display) { store.take(work.id, StartPreReview(login: t.login, helper: h)) }
-                        }
+                        ForEach(people) { t in TakePersonButton(work: work, teammate: t, helper: h) }
                     }
                 }
             }
         }
+    }
+}
+
+/// One teammate in a take menu. While their take on the work is still
+/// running, the item says so instead of starting another.
+struct TakePersonButton: View {
+    @Environment(AppStore.self) private var store
+    let work: Work
+    let teammate: Teammate
+    var helper: String? = nil
+    var label: String? = nil
+    var request: StartPreReview? = nil
+
+    var body: some View {
+        let why = store.takeBlocker(work, teammate)
+        let title = label ?? teammate.display
+        Button(why == nil ? title : "\(title) (\(why!))") {
+            store.take(work.id, request ?? StartPreReview(login: teammate.login, helper: helper))
+        }
+        .disabled(why != nil)
+        .help(why ?? "")
     }
 }
 
@@ -198,9 +227,8 @@ struct TakeButton: View {
         .modifier(ThemedMenuStyle())
         .menuIndicator(.hidden)
         .fixedSize()
-        .disabled(work.isRemote)
         .accessibilityLabel("Get a teammate's take")
-        .help(work.isRemote ? "Teammates' takes run on works on this Mac for now" : "Get a teammate's take: review the work's plan, changes or PR the way they would")
+        .help(store.takeBlocker(work) ?? "Get a teammate's take: review the work's plan, changes or PR the way they would")
         .task(id: work.id) { await store.loadReviewers(work.id) }
     }
 }
@@ -213,10 +241,15 @@ struct MessageTakeItems: View {
 
     var body: some View {
         let people = store.likely(for: work.id)
-        if !people.isEmpty && !work.isRemote {
+        if !people.isEmpty {
             Divider()
-            ForEach(people.prefix(6)) { t in
-                Button("Get \(t.firstName)'s take on this") { store.take(work.id, StartPreReview.on(item, as: t.login)) }
+            if let why = store.takeBlocker(work) {
+                Button("Get a teammate's take (\(why))") {}.disabled(true)
+            } else {
+                ForEach(people.prefix(6)) { t in
+                    TakePersonButton(work: work, teammate: t, label: "Get \(t.firstName)'s take on this",
+                                     request: StartPreReview.on(item, as: t.login))
+                }
             }
         }
     }
@@ -235,7 +268,9 @@ struct ReviewersSection: View {
         VStack(alignment: .leading, spacing: 7) {
             SectionLabel(text: "Who will review this").padding(.leading, 4)
             VStack(alignment: .leading, spacing: 9) {
-                if list.isEmpty {
+                if let note = store.reviewers[work.id]?.note, !note.isEmpty {
+                    Text(note).font(.ui(size: 12)).foregroundStyle(Palette.faint).fixedSize(horizontal: false, vertical: true)
+                } else if list.isEmpty {
                     Text(store.teammates.isEmpty ? "Add teammates to see who will likely review this." : "No one yet. Lasagna suggests reviewers once the work changes files they look after.")
                         .font(.ui(size: 12)).foregroundStyle(Palette.faint).fixedSize(horizontal: false, vertical: true)
                 }
@@ -253,7 +288,8 @@ struct ReviewersSection: View {
                         .modifier(ThemedMenuStyle())
                         .menuIndicator(.hidden)
                         .fixedSize()
-                        .disabled(others.isEmpty || work.isRemote)
+                        .disabled(others.isEmpty || store.takeBlocker(work) != nil)
+                        .help(store.takeBlocker(work) ?? (others.isEmpty ? "Every teammate with a profile is on it already" : "Add a teammate to this work's reviewers"))
                     }
                     Spacer()
                 }
@@ -298,10 +334,12 @@ struct ReviewerRow: View {
         }
         .onHover { hovering = $0 }
         .contextMenu {
-            Button("Get \(reviewer.name?.split(separator: " ").first.map(String.init) ?? reviewer.login)'s take") {
-                store.take(work.id, StartPreReview(login: reviewer.login))
+            let first = reviewer.name?.split(separator: " ").first.map(String.init) ?? reviewer.login
+            if let t = store.teammate(reviewer.login) {
+                TakePersonButton(work: work, teammate: t, label: "Get \(first)'s take")
+            } else {
+                Button("Get \(first)'s take (no profile yet)") {}.disabled(true)
             }
-            .disabled(work.isRemote)
             Button("Remove", role: .destructive) { store.setReviewer(work.id, reviewer.login, remove: true) }
         }
     }
@@ -317,10 +355,15 @@ struct MessageTakeButton: View {
 
     var body: some View {
         let people = store.likely(for: work.id)
-        if !people.isEmpty && !work.isRemote {
+        if !people.isEmpty {
             Menu {
-                ForEach(people.prefix(6)) { t in
-                    Button("Get \(t.firstName)'s take on this") { store.take(work.id, StartPreReview.on(item, as: t.login)) }
+                if let why = store.takeBlocker(work) {
+                    Button(why) {}.disabled(true)
+                } else {
+                    ForEach(people.prefix(6)) { t in
+                        TakePersonButton(work: work, teammate: t, label: "Get \(t.firstName)'s take on this",
+                                         request: StartPreReview.on(item, as: t.login))
+                    }
                 }
             } label: {
                 Image(systemName: TeammateSymbol.name).font(.ui(size: 11, weight: .medium)).foregroundStyle(Palette.muted)

@@ -160,7 +160,7 @@ func (s *Server) routes(guard func(http.HandlerFunc) http.HandlerFunc) http.Hand
 	mux.HandleFunc("GET /works/{id}/box/progress", guard(s.boxProgressHandler))
 	mux.HandleFunc("POST /works/{id}/box/look", guard(s.boxLookHandler))
 	mux.HandleFunc("GET /works/{id}/approvals", guard(s.remoteOr(answerApprovals, s.approvalsHandler)))
-	mux.HandleFunc("GET /works/{id}/chat", guard(s.remoteOr(answerRaw, s.chatHandler)))
+	mux.HandleFunc("GET /works/{id}/chat", guard(s.remoteOr(answerChat, s.chatHandler)))
 	mux.HandleFunc("GET /works/{id}/prompt", guard(s.remoteOr(answerRaw, s.promptHandler)))
 	mux.HandleFunc("GET /works/{id}/mode", guard(s.remoteOr(answerRaw, s.modeHandler)))
 	mux.HandleFunc("GET /works/{id}/diff", guard(s.remoteOr(answerRaw, s.diffHandler)))

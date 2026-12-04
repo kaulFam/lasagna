@@ -40,6 +40,20 @@ final class TeammateTests: XCTestCase {
         // Marcus has no profile yet, so he isn't offered.
         XCTAssertEqual(s.likely(for: "w-324c").map(\.login), ["pshah", "dortiz"])
     }
+
+    /// A joined machine's work gets takes; when it can't, the menus say why.
+    @MainActor
+    func testTakeBlockerSaysWhy() {
+        let s = SampleData.withTeammates(SampleData.store())
+        var w = Work(id: "mini:w-9", summary: "Fix carts", status: Status.idle)
+        w.node = "mini"
+        s.nodes = [Node(id: "n1", name: "mini", connected: true, features: ["update", "move", "takes"])]
+        XCTAssertNil(s.takeBlocker(w))
+        s.nodes = [Node(id: "n1", name: "mini", connected: true, features: ["update", "move"])]
+        XCTAssertEqual(s.takeBlocker(w), "Update mini to use teammates' takes on its works")
+        w.offline = true
+        XCTAssertEqual(s.takeBlocker(w), "mini is offline")
+    }
 }
 
 final class TeammateRepoTests: XCTestCase {

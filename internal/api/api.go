@@ -976,6 +976,9 @@ const (
 	FeatureUpdate = "update"
 	// FeatureMove: the "work.move.*" requests move a work to or from it.
 	FeatureMove = "move"
+	// FeatureTakes: the main may get teammates' takes on its works, and
+	// write their "Who will review this" (PUT /works/{id}/reviewers-note).
+	FeatureTakes = "takes"
 )
 
 // NodeUpdate is an update of a joined machine started from the main: its

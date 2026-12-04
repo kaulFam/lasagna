@@ -160,6 +160,9 @@ struct WorkReviewer: Codable, Hashable, Identifiable {
 struct WorkReviewers: Codable, Hashable {
     var reviewers: [WorkReviewer]
     var removed: [String]?
+    /// Why there are none to show for now: a joined machine's work that is
+    /// offline, or on a machine to update first.
+    var note: String?
 }
 
 struct SetReviewer: Codable {

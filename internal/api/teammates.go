@@ -154,6 +154,17 @@ type WorkReviewer struct {
 type WorkReviewers struct {
 	Reviewers []WorkReviewer `json:"reviewers"`
 	Removed   []string       `json:"removed,omitempty"`
+	// Note says why there are none to show for now: a joined machine's
+	// work that is offline, or on a machine to update first.
+	Note string `json:"note,omitempty"`
+}
+
+// ReviewersNote is PUT /works/{id}/reviewers-note, from a main to the
+// joined machine a work is on: the work's "Who will review this" for its
+// CLAUDE.md, worked out on the main where the teammates are. Empty
+// removes it.
+type ReviewersNote struct {
+	Markdown string `json:"markdown"`
 }
 
 // SetReviewer is POST /works/{id}/reviewers: add a teammate, or take one

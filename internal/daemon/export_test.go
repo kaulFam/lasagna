@@ -19,3 +19,11 @@ func UseProvider(f func(name, key string) cloud.Provider) (restore func()) {
 func (s *Server) MarkRoutes(work string, items []api.ChatItem) []api.ChatItem {
 	return s.markRoutes(work, items)
 }
+
+// UseNodeFeatures makes the features this daemon tells its main f, as an
+// older node's would be (tests); restore puts them back.
+func UseNodeFeatures(f []string) (restore func()) {
+	old := nodeFeatures
+	nodeFeatures = f
+	return func() { nodeFeatures = old }
+}

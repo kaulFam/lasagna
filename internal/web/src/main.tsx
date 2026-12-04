@@ -11,7 +11,7 @@ import {
 } from './common';
 import { Settings } from './settings';
 import { WorkflowsSheet, WorkflowCard } from './workflows';
-import { TeammatesSheet, TakeCard, TakeMenu, MessageTake, WhoReviews, useTeammates, startTake, firstName } from './teammates';
+import { TeammatesSheet, TakeCard, TakeMenu, MessageTake, WhoReviews, useTeammates, startTake, firstName, takeBlocker } from './teammates';
 const builtTm = (t: any) => (t.asks || []).length + (t.style || []).length + (t.blocks || []).length > 0;
 import * as Look from './theme';
 import { workFromHash, workHash } from './route';
@@ -525,7 +525,7 @@ function Menu({ x, y, items, onClose }: { x: number; y: number; items: any[]; on
   return (
     <div class="menu" style={`left:${left}px;top:${top}px`} role="menu">
       {items.map((it, i) => it === '-' ? <hr key={i} /> : (
-        <button key={i} role="menuitem" class={it.danger ? 'danger' : ''} disabled={it.disabled} onClick={() => { onClose(); it.run(); }}>{it.label}</button>
+        <button key={i} role="menuitem" class={it.danger ? 'danger' : ''} disabled={it.disabled} title={it.title} onClick={() => { onClose(); it.run(); }}>{it.label}</button>
       ))}
     </div>
   );
@@ -2150,8 +2150,8 @@ function Main({ onLogout }: { onLogout: () => void }) {
       { label: 'Add link…', run: () => setSheet({ kind: 'link', w: x }), disabled: !!x.offline },
       { label: 'Show terminal', run: () => { pick(x.id); setTerm(true); }, disabled: !!x.offline },
       { label: 'Show diff', run: () => setSheet({ kind: 'diff', w: x }), disabled: !!x.offline },
-      ...(!x.node && x.status !== 'completed' && (tms || []).some(builtTm) ? ['-', ...(tms || []).filter(builtTm).slice(0, 6).map((t: any) => ({
-        label: `Get ${firstName(t)}'s take`, run: () => startTake(x, t),
+      ...(x.status !== 'completed' && (tms || []).some(builtTm) ? ['-', ...(tms || []).filter(builtTm).slice(0, 6).map((t: any) => ({
+        label: `Get ${firstName(t)}'s take`, run: () => startTake(x, t), disabled: !!takeBlocker(x, nodes), title: takeBlocker(x, nodes) || undefined,
       }))] : []),
       ...(x.status === 'ended' ? [{ label: 'Resume agent', run: () => api(wpath(x.id) + '/resume', { method: 'POST' }).catch(fail), disabled: !!x.offline }] : []),
       ...(x.status !== 'completed' && moveTargets(x).length ? ['-', ...moveTargets(x).map((m) => ({

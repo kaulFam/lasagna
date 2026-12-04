@@ -123,7 +123,7 @@ struct WorkHeader: View {
             if !work.isRemote && (work.buildBox != nil || !store.buildBoxes.isEmpty) {
                 BuildsChip(work: work)
             }
-            if !store.teammates.isEmpty && !work.isRemote {
+            if !store.teammates.isEmpty {
                 TakeButton(work: work)
             }
             ShipButton(work: work)
@@ -155,7 +155,6 @@ struct WorkHeader: View {
                 Button("Show Diff") { store.sheet = .diff(work.id) }
                     .disabled(work.isOffline)
                 Menu("Get a teammate's take") { TakeMenuItems(work: work) }
-                    .disabled(work.isRemote)
                 Button("Open Folder in Finder") { store.openFolder(work) }
                     .disabled(work.isRemote || (work.folder ?? "").isEmpty)
                 Divider()
