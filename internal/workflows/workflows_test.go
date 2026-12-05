@@ -157,3 +157,107 @@ func TestReviewOutcome(t *testing.T) {
 		}
 	}
 }
+
+// The guard knows a PR or a commit however the agent asks for it:
+// wrapped in a shell, behind cd or env, or with Lasagna's own tool.
+func TestDetectPRAndCommit(t *testing.T) {
+	bash := func(cmd string) map[string]any { return map[string]any{"command": cmd} }
+	cases := []struct {
+		tool, cmd, kind string
+		records         bool
+	}{
+		{"Bash", "gh pr create --title x --body y", api.BeforePR, true},
+		{"Bash", `zsh -lc 'eval "$(mise activate zsh)" && gh -R acme/api pr create --fill'`, api.BeforePR, true},
+		{"Bash", "cd api && FOO=1 git commit -m 'Cap the retries'", api.BeforeCommit, true},
+		{"Bash", `bash -c "git add -A && git -C /w/api commit --amend --no-edit"`, api.BeforeCommit, true},
+		{"Bash", "git commit --amend -m 'better words'", api.BeforeCommit, false},
+		{"Bash", "git commit --dry-run", "", false},
+		{"Bash", "gh pr view 815 && git log", "", false},
+		{PRCreateTool, "", api.BeforePR, true},
+	}
+	for _, c := range cases {
+		in := bash(c.cmd)
+		if c.tool == PRCreateTool {
+			in = map[string]any{"repo": "billing-service"}
+		}
+		a := Detect(c.tool, in)
+		if a.Kind != c.kind || a.RecordsChanges(false) != c.records {
+			t.Errorf("%s %q: got %+v", c.tool, c.cmd, a)
+		}
+	}
+	if a := Detect(PRCreateTool, map[string]any{"repo": "billing-service"}); a.Repo != "billing-service" || a.GH {
+		t.Errorf("pr_create: %+v", a)
+	}
+}
+
+// A take can name several teammates; each needs a built profile.
+func TestTakeFromSeveralTeammates(t *testing.T) {
+	h := Have{Teammates: []string{"dortiz", "pshah"}, Repos: []string{"api"}}
+	rule := func(logins ...string) api.Workflow {
+		return Clean(api.Workflow{Name: "Pre-review", Trigger: api.WorkflowTrigger{Kind: api.TriggerBeforePR},
+			Actions: []api.WorkflowAction{{Kind: api.ActionPreReview, Teammates: logins}}})
+	}
+	ok := rule("@dortiz", "pshah", "dortiz")
+	if p := Validate(ok, h); len(p) != 0 {
+		t.Fatalf("refused: %v", p)
+	}
+	if a := ok.Actions[0]; strings.Join(a.Teammates, ",") != "dortiz,pshah" || a.Outcome != api.OutcomeFix {
+		t.Fatalf("cleaned to %+v", a)
+	}
+	if p := Validate(rule("dortiz", "sam"), h); len(p) != 1 || !strings.Contains(p[0], `"sam"`) {
+		t.Fatalf("unknown teammate: %v", p)
+	}
+	if p := Validate(rule(), h); len(p) != 1 {
+		t.Fatalf("no teammate: %v", p)
+	}
+	if got := RuleLine(ok); got != "When Before a PR is opened in any work → Get a take from dortiz, pshah → fix, then open" {
+		t.Fatalf("line = %q", got)
+	}
+}
+
+// "before I make a PR have Dana and Priya review it" maps to a Before-PR
+// rule with a take from both.
+func TestParseBeforePRWithFakeClaude(t *testing.T) {
+	dir := t.TempDir()
+	answer := `{"type":"result","is_error":false,"result":"","structured_output":{
+	  "name":"Pre-review PRs","trigger":{"kind":"before_pr"},"scope":{"kind":"repo","value":"api"},
+	  "actions":[{"kind":"prereview","teammates":["dortiz","pshah"]}],"ask_first":false,"once_per_pr":true,
+	  "parts":[{"text":"before I make a PR","role":"trigger","mapped":true,"as":"before_pr"},
+	   {"text":"have Dana and Priya review it","role":"action","mapped":true,"as":"prereview"}]}}`
+	script := "#!/bin/sh\nprintf '%s\\n' \"$@\" > \"" + filepath.Join(dir, "args") + "\"\ncat <<'EOF'\n" + answer + "\nEOF\n"
+	if err := os.WriteFile(filepath.Join(dir, "claude"), []byte(script), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("PATH", dir+string(os.PathListSeparator)+os.Getenv("PATH"))
+	h := Have{Repos: []string{"api"}, Teammates: []string{"dortiz", "pshah"},
+		TeammateNames: map[string]string{"dortiz": "Dana Ortiz", "pshah": "Priya Shah"}}
+	d, err := Parse(context.Background(), "before I make a PR in api have Dana and Priya review it", h)
+	if err != nil {
+		t.Fatal(err)
+	}
+	w := d.Workflow
+	if !d.OK || w.Trigger.Kind != api.TriggerBeforePR || strings.Join(w.Actions[0].Teammates, ",") != "dortiz,pshah" || w.Actions[0].Outcome != api.OutcomeFix {
+		t.Fatalf("draft = %+v", d)
+	}
+	if d.Parts[0].As != "Before a PR is opened" || len(d.Notes) != 1 || !strings.Contains(d.Notes[0], "this Mac") {
+		t.Fatalf("parts %+v notes %v", d.Parts, d.Notes)
+	}
+	args, _ := os.ReadFile(filepath.Join(dir, "args"))
+	for _, want := range []string{"before_pr", "dortiz (Dana Ortiz)", `"teammates"`} {
+		if !strings.Contains(string(args), want) {
+			t.Errorf("claude wasn't given %q", want)
+		}
+	}
+}
+
+// After a round that sent findings, the PR Lasagna held says so, once.
+func TestPRNote(t *testing.T) {
+	got := WithPRNote("Rate limit the export.\n", []string{"Dana", "Priya"})
+	if got != "Rate limit the export.\n\nPre-reviewed against Dana's and Priya's usual asks." {
+		t.Fatalf("body = %q", got)
+	}
+	mine := "Pre-reviewed against Dana's usual asks: added a retry cap."
+	if WithPRNote(mine, []string{"Dana"}) != mine || WithPRNote("x", nil) != "x" {
+		t.Fatal("added a second note, or one with no findings")
+	}
+}

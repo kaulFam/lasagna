@@ -5,6 +5,7 @@
 import { h, Fragment } from 'preact';
 import { useState, useEffect, useRef } from 'preact/hooks';
 import { api, enc, wpath, fail, showToast, Sheet, Switch, HttpError } from './common';
+import { firstName } from './teammates';
 
 type Rule = any;
 type Catalog = any;
@@ -40,8 +41,83 @@ function Options({ list }: { list: any[] }) {
   );
 }
 
+// Before triggers run as the agent goes to open a PR or commit.
+export const isBefore = (kind?: string) => kind === 'before_pr' || kind === 'before_commit';
+
+// The logins a take action names: teammates, or the one teammate of a rule
+// from an older daemon.
+export function takeLogins(a: any): string[] {
+  if (a?.teammates?.length) return a.teammates;
+  return a?.teammate ? [a.teammate] : [];
+}
+// Sets a take action's logins, keeping teammate (the first) for older daemons.
+function withLogins(a: any, logins: string[]) {
+  return { ...a, teammates: logins, teammate: logins[0] || undefined };
+}
+// A teammate's first name from the catalog, else the login.
+export function tmName(login: string, names?: Record<string, string>) {
+  return firstName({ login, name: names?.[login] || '' });
+}
+const tmNames = (logins: string[], cat: Catalog) => logins.map((l) => tmName(l, cat?.teammate_names)).join(', ');
+
+// What a take ends with, as the trigger names it.
+function takeOutcomeLabel(trigger: string, outcome: string) {
+  const fix = outcome === 'fix';
+  if (trigger === 'before_pr') return fix ? 'fix, then open' : "report, don't hold";
+  if (trigger === 'before_commit') return fix ? 'fix, then commit' : "report, don't hold";
+  return fix ? 'fix findings' : 'report';
+}
+// A take's outcome as the daemon fills it when empty.
+const takeOutcome = (a: any, trigger: string) => a.outcome || (isBefore(trigger) ? 'fix' : 'report');
+
+// A new action of a kind: a review ends with fixes, and so does a take in
+// a Before rule.
+function newAction(kind: string, trigger: string) {
+  if (kind === 'review_helper') return { kind, outcome: 'fix' };
+  if (kind === 'prereview' && isBefore(trigger)) return { kind, outcome: 'fix' };
+  return { kind };
+}
+
+// The teammates a take is from: a pill that opens checkbox toggles.
+function TeammatesPick({ a, cat, onChange }: any) {
+  const [open, setOpen] = useState(false);
+  const wrap = useRef<HTMLSpanElement>(null);
+  const logins = takeLogins(a);
+  const all: string[] = cat.teammates || [];
+  // Logins the rule names that this machine no longer lists stay pickable.
+  const list = [...all, ...logins.filter((l) => !all.includes(l))];
+  useEffect(() => {
+    if (!open) return;
+    const away = (e: any) => { if (wrap.current && !wrap.current.contains(e.target)) setOpen(false); };
+    const esc = (e: any) => { if (e.key === 'Escape') setOpen(false); };
+    document.addEventListener('mousedown', away);
+    document.addEventListener('keydown', esc);
+    return () => { document.removeEventListener('mousedown', away); document.removeEventListener('keydown', esc); };
+  }, [open]);
+  const flip = (l: string) => onChange(withLogins(a, logins.includes(l) ? logins.filter((x) => x !== l) : [...logins, l]));
+  return (
+    <span class="wf-tm-wrap" ref={wrap}>
+      <button type="button" class="wf-tm-btn" aria-haspopup="true" aria-expanded={open} onClick={() => setOpen(!open)}>
+        {logins.length ? 'Get a take from ' + tmNames(logins, cat) : 'Get a take from…'} ▾
+      </button>
+      {open && (
+        <div class="menu wf-tm-menu" role="group" aria-label="Teammates">
+          {list.length === 0 && <div class="small muted wf-tm-none">No teammates yet</div>}
+          {list.map((l) => (
+            <label key={l} class="check-row">
+              <input type="checkbox" checked={logins.includes(l)} onChange={() => flip(l)} />
+              <span>{cat.teammate_names?.[l] || l}</span>
+              {cat.teammate_names?.[l] && <span class="faint small">{l}</span>}
+            </label>
+          ))}
+        </div>
+      )}
+    </span>
+  );
+}
+
 // One action pill: its kind, and its value inline.
-function ActionPill({ a, cat, onChange, onRemove }: any) {
+function ActionPill({ a, cat, trigger, onChange, onRemove }: any) {
   const item = (cat.actions || []).find((x: any) => x.id === a.kind);
   const set = (k: string, v: string) => onChange({ ...a, [k]: v });
   const field = (k: string, ph: string, wide = false) => (
@@ -55,7 +131,8 @@ function ActionPill({ a, cat, onChange, onRemove }: any) {
   );
   return (
     <span class="wf-pill act">
-      <select value={a.kind} onChange={(e: any) => onChange(e.target.value === 'review_helper' ? { kind: e.target.value, outcome: 'fix' } : { kind: e.target.value })} aria-label="Action"><Options list={cat.actions} /></select>
+      <select value={a.kind} onChange={(e: any) => onChange(newAction(e.target.value, trigger))} aria-label="Action"><Options list={cat.actions} /></select>
+      {a.kind === 'prereview' && <TeammatesPick a={a} cat={cat} onChange={onChange} />}
       {item?.value === 'text' && field('text', a.kind === 'notify' ? 'what to tell you' : 'what to tell the agent', true)}
       {item?.value === 'helper' && pick('helper', cat.helpers || [], cat.helpers?.length ? 'helper' : 'no helpers set up')}
       {a.kind === 'review_helper' && (
@@ -64,10 +141,9 @@ function ActionPill({ a, cat, onChange, onRemove }: any) {
             .map((o: any) => <option key={o.id} value={o.id}>{o.label}</option>)}
         </select>
       )}
-      {item?.value === 'teammate' && pick('teammate', cat.teammates || [], cat.teammates?.length ? 'teammate' : 'no teammates yet')}
       {a.kind === 'prereview' && (
-        <select class="wf-in" value={a.outcome || 'report'} onChange={(e: any) => set('outcome', e.target.value)} aria-label="Then">
-          <option value="report">report</option><option value="fix">fix findings</option>
+        <select class="wf-in" value={takeOutcome(a, trigger)} onChange={(e: any) => set('outcome', e.target.value)} aria-label="Then">
+          {(isBefore(trigger) ? ['fix', 'report'] : ['report', 'fix']).map((o) => <option key={o} value={o}>{takeOutcomeLabel(trigger, o)}</option>)}
         </select>
       )}
       {item?.value === 'reviewer' && field('reviewer', 'user or org/team')}
@@ -89,7 +165,8 @@ export function RuleSentence({ r, cat, onChange }: { r: Rule; cat: Catalog; onCh
     <div class="wf-sentence">
       <span class="wf-word">When</span>
       <span class={'wf-pill' + (r.trigger?.kind ? '' : ' missing')}>
-        <select value={r.trigger?.kind || ''} onChange={(e: any) => onChange({ ...r, trigger: { kind: e.target.value } })} aria-label="Trigger">
+        <select value={r.trigger?.kind || ''} aria-label="Trigger"
+          onChange={(e: any) => { const kind = e.target.value; onChange({ ...r, trigger: { kind }, ...(isBefore(kind) ? { ask_first: false } : {}) }); }}>
           <option value="" disabled>Choose a trigger</option>
           <Options list={cat.triggers} />
         </select>
@@ -110,13 +187,13 @@ export function RuleSentence({ r, cat, onChange }: { r: Rule; cat: Catalog; onCh
       {acts.map((a: any, i: number) => (
         <Fragment key={i}>
           <span class="wf-word">→</span>
-          <ActionPill a={a} cat={cat}
+          <ActionPill a={a} cat={cat} trigger={r.trigger?.kind || ''}
             onChange={(na: any) => onChange({ ...r, actions: acts.map((x: any, j: number) => (j === i ? na : x)) })}
             onRemove={() => onChange({ ...r, actions: acts.filter((_: any, j: number) => j !== i) })} />
         </Fragment>
       ))}
       <span class="wf-pill add">
-        <select value="" onChange={(e: any) => { const k = e.target.value; e.target.value = ''; if (k) onChange({ ...r, actions: [...acts, k === 'review_helper' ? { kind: k, outcome: 'fix' } : { kind: k }] }); }} aria-label="Add an action">
+        <select value="" onChange={(e: any) => { const k = e.target.value; e.target.value = ''; if (k) onChange({ ...r, actions: [...acts, newAction(k, r.trigger?.kind || '')] }); }} aria-label="Add an action">
           <option value="">＋ Add step</option>
           <Options list={cat.actions} />
         </select>
@@ -138,7 +215,10 @@ export function summary(r: Rule, cat: Catalog) {
       const o = (cat.outcomes || []).find((x: any) => x.id === (a.outcome || 'fix'));
       return 'Review with ' + (a.helper || 'a helper') + ' → ' + (o?.label || ({ fix: 'fix findings', report: 'report', comment: 'comment on PR' } as any)[a.outcome || 'fix']);
     }
-    if (a.kind === 'prereview') return 'Get ' + (a.teammate || 'a teammate') + "'s take → " + (a.outcome === 'fix' ? 'fix findings' : 'report');
+    if (a.kind === 'prereview') {
+      const logins = takeLogins(a);
+      return (logins.length ? 'Get a take from ' + tmNames(logins, cat) : 'Get a take from…') + ' → ' + takeOutcomeLabel(r.trigger?.kind || '', takeOutcome(a, r.trigger?.kind || ''));
+    }
     if (a.text) l += ': “' + a.text + '”';
     else if (a.helper) l += ': ' + a.helper;
     else if (a.reviewer) l += ': ' + a.reviewer;
@@ -167,6 +247,7 @@ function openParts(draft: any, start: Rule, r: Rule) {
 // and the daemon's problems with it as it stands. Save follows from it.
 function useCheck(r: Rule, draft: any, start: Rule, active: boolean) {
   const [problems, setProblems] = useState<string[] | null>(draft ? (draft.problems || []).filter((p: string) => !p.startsWith('part of it')) : null);
+  const [notes, setNotes] = useState<string[]>(draft?.notes || []);
   const [checking, setChecking] = useState(false);
   const key = JSON.stringify(strip(r));
   useEffect(() => {
@@ -176,22 +257,29 @@ function useCheck(r: Rule, draft: any, start: Rule, active: boolean) {
     setChecking(true);
     const t = setTimeout(() => {
       api('/workflows/check', { method: 'POST', body: strip(r) })
-        .then((res: any) => { if (!gone) setProblems(res.problems || []); })
+        .then((res: any) => { if (!gone) { setProblems(res.problems || []); setNotes(res.notes || []); } })
         .catch(() => { if (!gone) setProblems(null); })
         .finally(() => { if (!gone) setChecking(false); });
     }, 250);
     return () => { gone = true; clearTimeout(t); };
   }, [key, active]);
   const parts = openParts(draft, start, r);
-  const ok = !checking && problems !== null && problems.length === 0 && parts.length === 0;
-  return { parts, problems: problems || [], checking, ok, setProblems };
+  // A take needs someone to take it.
+  const local = (r.actions || []).some((a: any) => a.kind === 'prereview' && takeLogins(a).length === 0)
+    ? ['Choose at least one teammate for the take.'] : [];
+  const all = [...local, ...(problems || []).filter((p) => !local.length || !/teammate/i.test(p))];
+  const ok = !checking && problems !== null && all.length === 0 && parts.length === 0;
+  // A rejected save answers with problems and, maybe, notes.
+  const rejected = (j: any) => { setProblems(j.problems || []); if (j.notes) setNotes(j.notes); };
+  return { parts, problems: all, notes, checking, ok, setProblems: rejected };
 }
 
 // The one result row under a rule being edited: ready, or what's wrong with
 // the closest supported choices as buttons that apply them.
 function ResultRow({ chk, cat, onUse }: any) {
+  const notes = (chk.notes || []).map((n: string, i: number) => <div key={'n' + i} class="muted small wf-note">{n}</div>);
   if (chk.checking) return <div class="wf-result muted small"><span class="spin" /> Checking…</div>;
-  if (chk.ok) return <div class="wf-result c-success">✓ Ready to save</div>;
+  if (chk.ok) return <div class="wf-result"><div class="c-success">✓ Ready to save</div>{notes}</div>;
   return (
     <div class="wf-result">
       {chk.parts.map((p: any, i: number) => (
@@ -203,6 +291,7 @@ function ResultRow({ chk, cat, onUse }: any) {
         </div>
       ))}
       {chk.problems.map((p: string, i: number) => <div key={'q' + i} class="c-danger">✗ {p.charAt(0).toUpperCase() + p.slice(1)}</div>)}
+      {notes}
     </div>
   );
 }
@@ -210,9 +299,9 @@ function ResultRow({ chk, cat, onUse }: any) {
 // Applies a closest option (a trigger or action label) to the rule.
 function useOption(r: Rule, cat: Catalog, label: string): Rule {
   const t = (cat.triggers || []).find((x: any) => x.label === label);
-  if (t) return { ...r, trigger: { kind: t.id } };
+  if (t) return { ...r, trigger: { kind: t.id }, ...(isBefore(t.id) ? { ask_first: false } : {}) };
   const a = (cat.actions || []).find((x: any) => x.label === label);
-  if (a) return { ...r, actions: [...(r.actions || []), a.id === 'review_helper' ? { kind: a.id, outcome: 'fix' } : { kind: a.id }] };
+  if (a) return { ...r, actions: [...(r.actions || []), newAction(a.id, r.trigger?.kind || '')] };
   const s = (cat.scopes || []).find((x: any) => x.label === label);
   if (s) return { ...r, scope: { kind: s.id } };
   return r;
@@ -232,7 +321,7 @@ function DraftCard({ draft, cat, onSaved, onCancel }: any) {
       showToast(`Saved “${saved.name}”. It's on.`);
       onSaved(saved);
     } catch (e: any) {
-      if (e instanceof HttpError && e.json?.problems) chk.setProblems(e.json.problems); else fail(e);
+      if (e instanceof HttpError && e.json?.problems) chk.setProblems(e.json); else fail(e);
     } finally { setBusy(false); }
   };
   return (
@@ -243,8 +332,10 @@ function DraftCard({ draft, cat, onSaved, onCancel }: any) {
       <RuleSentence r={r} cat={cat} onChange={setR} />
       <ResultRow chk={chk} cat={cat} onUse={(_p: any, c: string) => setR(useOption(r, cat, c))} />
       <div class="wf-foot">
-        <label class="check-row"><input type="checkbox" checked={!!r.ask_first} onChange={(e: any) => setR({ ...r, ask_first: e.target.checked })} /> Ask me first</label>
-        <label class="check-row"><input type="checkbox" checked={!!r.once_per_pr} onChange={(e: any) => setR({ ...r, once_per_pr: e.target.checked })} /> Once per PR</label>
+        {!isBefore(r.trigger?.kind) && <Fragment>
+          <label class="check-row"><input type="checkbox" checked={!!r.ask_first} onChange={(e: any) => setR({ ...r, ask_first: e.target.checked })} /> Ask me first</label>
+          <label class="check-row"><input type="checkbox" checked={!!r.once_per_pr} onChange={(e: any) => setR({ ...r, once_per_pr: e.target.checked })} /> Once per PR</label>
+        </Fragment>}
         <span class="grow" />
         <button class="btn quiet" onClick={onCancel}>Cancel</button>
         <button class="btn primary" disabled={busy || !chk.ok} onClick={save}>{busy ? 'Saving…' : 'Save'}</button>
@@ -271,7 +362,7 @@ function RuleCard({ rule, cat, focus }: any) {
       await api('/workflows/' + enc(rule.id), { method: 'PUT', body: strip(r) });
       showToast('Saved'); setEditing(false);
     } catch (e: any) {
-      if (e instanceof HttpError && e.json?.problems) chk.setProblems(e.json.problems); else fail(e);
+      if (e instanceof HttpError && e.json?.problems) chk.setProblems(e.json); else fail(e);
     } finally { setBusy(false); }
   };
   const toggle = (on: boolean) => api('/workflows/' + enc(rule.id), { method: 'PATCH', body: { on } }).catch(fail);
@@ -300,8 +391,10 @@ function RuleCard({ rule, cat, focus }: any) {
           <RuleSentence r={r} cat={cat} onChange={setR} />
           {dirty && <ResultRow chk={chk} cat={cat} onUse={(_p: any, c: string) => setR(useOption(r, cat, c))} />}
           <div class="wf-foot">
-            <label class="check-row"><input type="checkbox" checked={!!r.ask_first} onChange={(e: any) => setR({ ...r, ask_first: e.target.checked })} /> Ask me first</label>
-            <label class="check-row"><input type="checkbox" checked={!!r.once_per_pr} onChange={(e: any) => setR({ ...r, once_per_pr: e.target.checked })} /> Once per PR</label>
+            {!isBefore(r.trigger?.kind) && <Fragment>
+              <label class="check-row"><input type="checkbox" checked={!!r.ask_first} onChange={(e: any) => setR({ ...r, ask_first: e.target.checked })} /> Ask me first</label>
+              <label class="check-row"><input type="checkbox" checked={!!r.once_per_pr} onChange={(e: any) => setR({ ...r, once_per_pr: e.target.checked })} /> Once per PR</label>
+            </Fragment>}
             <span class="grow" />
             <button class="btn quiet" onClick={() => { setR(rule); setEditing(false); }}>Cancel</button>
             <button class="btn primary" disabled={busy || !dirty || !chk.ok} onClick={save}>{busy ? 'Saving…' : 'Save'}</button>
@@ -314,9 +407,10 @@ function RuleCard({ rule, cat, focus }: any) {
           <div class="small">
             {last.why && <div class="muted">Ran because {last.why}</div>}
             {last.work_summary && <div class="muted">Work: {last.work_summary}{last.pr && <Fragment> · <a href={last.pr} target="_blank" rel="noopener">{last.ref || 'PR'}</a></Fragment>}</div>}
+            {last.before && <BeforeRound b={last.before} error={last.error} />}
             {(last.did || []).map((d: string, i: number) => <div key={i}>• {d}</div>)}
             {last.state === 'pending' && (last.plan || []).map((d: string, i: number) => <div key={'p' + i} class="muted">Will {d.charAt(0).toLowerCase() + d.slice(1)}</div>)}
-            {last.error && <div class="c-danger">✗ {last.error}</div>}
+            {last.error && !(last.before?.phase === 'timed_out') && <div class="c-danger">✗ {last.error}</div>}
           </div>
         </details>
       ) : <div class="small faint">Never ran</div>}
@@ -325,6 +419,12 @@ function RuleCard({ rule, cat, focus }: any) {
 }
 
 function runOutcome(run: any) {
+  const b = run.before;
+  if (b) {
+    const what = b.kind === 'commit' ? 'commit' : 'PR';
+    return ({ holding: 'holding the ' + what, sent: 'sent findings to the agent', clear: 'no concerns', timed_out: "the takes didn't finish in time",
+      fixed: b.kind === 'commit' ? 'fixed, committed' : 'fixed, PR opened', done: b.kind === 'commit' ? 'committed' : 'PR opened' } as any)[b.phase] || b.phase;
+  }
   return ({ done: 'ran', failed: 'failed', skipped: 'skipped', pending: 'waiting for you', running: 'running' } as any)[run.state] || run.state;
 }
 
@@ -412,6 +512,46 @@ export function editWorkflow(id: string) {
 
 // ---- in the chat ----------------------------------------------------------
 
+// One take in a Before round: "Dana (2 findings, sent to the agent)".
+function takeText(t: any, sent: boolean) {
+  const who = firstName({ login: t.login, name: t.name || '' });
+  if (t.state === 'running') return who + ' (still looking…)';
+  if (t.state === 'failed') return who + " (couldn't finish)";
+  if (!t.findings) return who + ' (no concerns)';
+  return who + ' (' + t.findings + (t.findings === 1 ? ' finding' : ' findings') + (sent ? ', sent to the agent' : '') + ')';
+}
+
+// Where a Before round stands, by its phase.
+function beforeStatus(b: any, error: string) {
+  const pr = b.kind !== 'commit';
+  switch (b.phase) {
+    case 'holding': return pr ? 'Holding the PR while they look' : 'Holding the commit while they look';
+    case 'sent': return 'Sent to the agent. Its next try goes through.';
+    case 'clear': return 'No concerns. Its next try goes through.';
+    case 'timed_out': return (pr ? "The takes didn't finish in time, so the PR went through." : "The takes didn't finish in time, so the commit went through.") + (error ? ' ' + error : '');
+    case 'fixed': return pr ? 'Fixed, PR opened' : 'Fixed, committed';
+    case 'done': return pr ? 'PR opened' : 'Committed';
+  }
+  return b.phase || '';
+}
+
+// The round of a Before rule: each take and where it stands.
+function BeforeRound({ b, error }: { b: any; error?: string }) {
+  const sent = b.phase === 'sent' || b.phase === 'fixed';
+  const takes = b.takes || [];
+  return (
+    <Fragment>
+      <div class="small wf-before">
+        <span class="muted">{b.kind === 'commit' ? 'Before commit:' : 'Before PR:'}</span>{' '}
+        {takes.map((t: any, i: number) => <Fragment key={t.login}>{i > 0 && ', '}<span class={t.state === 'failed' ? 'c-danger' : ''}>{takeText(t, sent)}</span></Fragment>)}
+      </div>
+      <div class={'small wf-before-state ' + b.phase}>
+        {b.phase === 'holding' && <span class="spin" />} {beforeStatus(b, b.phase === 'timed_out' ? error || '' : '')}
+      </div>
+    </Fragment>
+  );
+}
+
 // A firing in a work's chat: what ran and why, or what wants to run with
 // Run now and Skip.
 export function WorkflowCard({ it, workId, ro }: { it: any; workId: string; ro?: boolean }) {
@@ -436,6 +576,17 @@ export function WorkflowCard({ it, workId, ro }: { it: any; workId: string; ro?:
           {ro && <span class="small muted">Answer it once that machine is back.</span>}
           <span class="grow" />{edit}
         </div>
+      </div>
+    );
+  }
+  if (r.before) {
+    return (
+      <div class="surface wf-ran">
+        <div class="wf-ran-head"><b>{r.rule_name}</b>
+          <span class="grow" /><span class="faint small">{r.created ? agoText(r.created) : ''}</span></div>
+        <BeforeRound b={r.before} error={r.error} />
+        {r.error && r.before.phase !== 'timed_out' && <div class="small c-danger wf-err">✗ {r.error}</div>}
+        <div class="wf-foot"><span class="grow" />{edit}</div>
       </div>
     );
   }

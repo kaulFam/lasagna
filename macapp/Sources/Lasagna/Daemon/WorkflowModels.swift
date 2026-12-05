@@ -5,6 +5,12 @@ import Foundation
 
 enum WorkflowTriggerKind {
     static let ticketStatus = "ticket_status"
+    /// The Before triggers: the daemon's guard holds the agent's PR or
+    /// commit while the rule runs.
+    static let beforePR = "before_pr"
+    static let beforeCommit = "before_commit"
+
+    static func isBefore(_ kind: String) -> Bool { kind == beforePR || kind == beforeCommit }
 }
 
 enum WorkflowScopeKind {
@@ -100,11 +106,48 @@ struct WorkflowAction: Codable, Hashable {
     var reviewer: String?
     var status: String?
     var box: String?
-    /// The teammate (GitHub login) whose take prereview gets.
+    /// The first of `teammates`, kept for daemons from before a take could
+    /// name several.
     var teammate: String?
     /// What a review does with what it found: fix (the default), report or
     /// comment.
     var outcome: String?
+    /// The teammates (GitHub logins) prereview gets a take from, one each.
+    var teammates: [String]?
+
+    enum CodingKeys: String, CodingKey {
+        case kind, text, helper, reviewer, status, box, teammate, outcome, teammates
+    }
+
+    /// Who prereview gets a take from: `teammates`, or an older daemon's
+    /// one `teammate`. Setting it keeps both in step.
+    var takers: [String] {
+        get {
+            if let t = teammates, !t.isEmpty { return t }
+            return (teammate ?? "").isEmpty ? [] : [teammate!]
+        }
+        set {
+            teammates = newValue.isEmpty ? nil : newValue
+            teammate = newValue.first
+        }
+    }
+
+    func encode(to encoder: Encoder) throws {
+        var c = encoder.container(keyedBy: CodingKeys.self)
+        try c.encode(kind, forKey: .kind)
+        try c.encodeIfPresent(text, forKey: .text)
+        try c.encodeIfPresent(helper, forKey: .helper)
+        try c.encodeIfPresent(reviewer, forKey: .reviewer)
+        try c.encodeIfPresent(status, forKey: .status)
+        try c.encodeIfPresent(box, forKey: .box)
+        try c.encodeIfPresent(outcome, forKey: .outcome)
+        // Always both: newer daemons read teammates, older ones teammate.
+        let t = takers
+        if !t.isEmpty {
+            try c.encode(t, forKey: .teammates)
+            try c.encode(t[0], forKey: .teammate)
+        }
+    }
 }
 
 enum ReviewOutcome {
@@ -132,9 +175,49 @@ struct WorkflowRun: Codable, Hashable, Identifiable {
     var error: String?
     var created: Int64
     var updated: Int64?
+    /// The round of a Before rule: the takes it held the PR or commit for.
+    var before: BeforeRound?
 
     var isPending: Bool { state == RunState.pending }
     var date: Date { Date(timeIntervalSince1970: TimeInterval(created)) }
+}
+
+/// One round of a Before rule on a work: the agent went to open a PR (or
+/// commit), Lasagna held it and got each named teammate's take.
+struct BeforeRound: Codable, Hashable {
+    /// pr or commit.
+    var kind: String
+    var repo: String?
+    var phase: String
+    var takes: [BeforeTake]
+
+    var isCommit: Bool { kind == BeforePhase.commit }
+}
+
+/// One teammate's take in a Before round.
+struct BeforeTake: Codable, Hashable {
+    var login: String
+    var name: String?
+    /// running, done or failed.
+    var state: String
+    var findings: Int
+    var prereview: String?
+    var error: String?
+
+    var firstName: String {
+        (name ?? "").split(separator: " ").first.map(String.init) ?? login
+    }
+}
+
+enum BeforePhase {
+    static let pr = "pr"
+    static let commit = "commit"
+    static let holding = "holding"
+    static let sent = "sent"
+    static let clear = "clear"
+    static let timedOut = "timed_out"
+    static let fixed = "fixed"
+    static let done = "done"
 }
 
 struct WorkflowList: Codable, Hashable {
@@ -163,6 +246,19 @@ struct WorkflowCatalog: Codable, Hashable {
     var outcomes: [CatalogItem]?
     /// Teammates with a built profile; older daemons don't say.
     var teammates: [String]?
+    /// Their names by login ("dortiz": "Dana Ortiz").
+    var teammateNames: [String: String]?
+
+    /// A teammate's first name, or their login when the name isn't known.
+    func firstName(_ login: String) -> String {
+        teammateNames?[login]?.split(separator: " ").first.map(String.init) ?? login
+    }
+
+    /// A teammate's full name, or their login.
+    func fullName(_ login: String) -> String {
+        let n = teammateNames?[login] ?? ""
+        return n.isEmpty ? login : n
+    }
 
     var reviewOutcomes: [CatalogItem] { (outcomes?.isEmpty == false ? outcomes : nil) ?? ReviewOutcome.standard }
 
@@ -197,11 +293,14 @@ struct WorkflowDraft: Codable, Hashable {
     var workflow: Workflow
     var parts: [WorkflowPart]?
     var problems: [String]?
+    /// What to know about a rule that can be saved, like where it runs.
+    var notes: [String]?
     var ok: Bool
 }
 
 struct WorkflowProblems: Codable, Hashable {
     var problems: [String]
+    var notes: [String]?
 }
 
 struct Notice: Codable, Hashable {
@@ -215,6 +314,8 @@ extension WorkflowCatalog {
     /// (and for previews): no helpers, repos, machines or boxes.
     static let standard = WorkflowCatalog(
         triggers: [
+            CatalogItem(id: "before_pr", label: "Before a PR is opened", group: "Before"),
+            CatalogItem(id: "before_commit", label: "Before a commit", group: "Before"),
             CatalogItem(id: "pr_opened", label: "PR opened", group: "Pull request"),
             CatalogItem(id: "pr_ready", label: "Ready for review", group: "Pull request"),
             CatalogItem(id: "review_comments", label: "New review comments", group: "Pull request"),
@@ -273,7 +374,39 @@ enum RuleText {
         s.count > n ? String(s.prefix(n - 1)) + "…" : s
     }
 
-    static func action(_ a: WorkflowAction, _ cat: WorkflowCatalog, room: Int = 40) -> String {
+    /// What prereview can do with its findings, as its outcome menu shows
+    /// them; Before rules say what happens to the held PR or commit.
+    static func takeOutcomes(trigger: String) -> [CatalogItem] {
+        switch trigger {
+        case WorkflowTriggerKind.beforePR:
+            return [CatalogItem(id: ReviewOutcome.fix, label: "fix, then open"), CatalogItem(id: "report", label: "report, don't hold")]
+        case WorkflowTriggerKind.beforeCommit:
+            return [CatalogItem(id: ReviewOutcome.fix, label: "fix, then commit"), CatalogItem(id: "report", label: "report, don't hold")]
+        default:
+            return [CatalogItem(id: ReviewOutcome.fix, label: "fix findings"), CatalogItem(id: "report", label: "report")]
+        }
+    }
+
+    /// The outcome prereview starts with: fix in a Before rule, else report.
+    static func defaultTakeOutcome(trigger: String) -> String {
+        WorkflowTriggerKind.isBefore(trigger) ? ReviewOutcome.fix : "report"
+    }
+
+    /// A prereview action's outcome, as words.
+    static func takeOutcome(_ a: WorkflowAction, trigger: String) -> String {
+        let id = a.outcome ?? defaultTakeOutcome(trigger: trigger)
+        let all = takeOutcomes(trigger: trigger)
+        return all.first { $0.id == id }?.label ?? all[1].label
+    }
+
+    /// "Get a take from Dana, Priya", or "Get a take from…" when no one is
+    /// named yet.
+    static func takeFrom(_ a: WorkflowAction, _ cat: WorkflowCatalog) -> String {
+        let t = a.takers
+        return t.isEmpty ? "Get a take from…" : "Get a take from " + t.map(cat.firstName).joined(separator: ", ")
+    }
+
+    static func action(_ a: WorkflowAction, _ cat: WorkflowCatalog, room: Int = 40, trigger: String = "") -> String {
         func v(_ x: String?) -> String? { (x ?? "").trimmingCharacters(in: .whitespaces).isEmpty ? nil : x }
         switch a.kind {
         case WorkflowActionKind.tellAgent:
@@ -284,8 +417,7 @@ enum RuleText {
             let outcome = cat.reviewOutcomes.first { $0.id == (a.outcome ?? ReviewOutcome.fix) }?.label ?? "fix findings"
             return v(a.helper).map { "Review with \($0) → \(outcome)" } ?? "Review with…"
         case WorkflowActionKind.preReview:
-            let then = a.outcome == ReviewOutcome.fix ? "fix findings" : "report"
-            return v(a.teammate).map { "Get \($0)'s take → \(then)" } ?? "Get a teammate's take…"
+            return a.takers.isEmpty ? takeFrom(a, cat) : takeFrom(a, cat) + " → " + takeOutcome(a, trigger: trigger)
         case WorkflowActionKind.requestReviewer:
             return v(a.reviewer).map { "Request review from \($0)" } ?? "Request a reviewer…"
         case WorkflowActionKind.moveTicket:
@@ -303,7 +435,7 @@ enum RuleText {
         switch a.kind {
         case WorkflowActionKind.tellAgent, WorkflowActionKind.notify: return has(a.text)
         case WorkflowActionKind.reviewHelper: return has(a.helper)
-        case WorkflowActionKind.preReview: return has(a.teammate)
+        case WorkflowActionKind.preReview: return !a.takers.isEmpty
         case WorkflowActionKind.requestReviewer: return has(a.reviewer)
         case WorkflowActionKind.moveTicket: return has(a.status)
         case WorkflowActionKind.buildBox: return has(a.box)
@@ -343,7 +475,7 @@ enum RuleText {
     static func summary(_ w: Workflow, _ cat: WorkflowCatalog) -> String {
         var parts = ["When " + (trigger(w.trigger, cat) ?? "(no trigger)") + " in " + scope(w.scope)]
         // Messages get more room here than on a pill: the card wraps to two lines.
-        parts += w.actions.map { action($0, cat, room: 160) }
+        parts += w.actions.map { action($0, cat, room: 160, trigger: w.trigger.kind) }
         return parts.joined(separator: " → ")
     }
 
@@ -368,7 +500,7 @@ enum RuleText {
 
     /// "12 min ago on api #815 · Done".
     static func lastRanShort(_ r: WorkflowRun) -> String {
-        ago(r.date) + (on(r).map { " on " + $0 } ?? "") + " · " + outcome(r.state)
+        ago(r.date) + (on(r).map { " on " + $0 } ?? "") + " · " + (r.before.map { BeforeText.short($0.phase) } ?? outcome(r.state))
     }
 
     /// "last ran 12 min ago on api #815", or "never ran".
@@ -377,5 +509,56 @@ enum RuleText {
         let on = r.ref?.isEmpty == false ? r.ref! : (r.workSummary ?? "")
         let when = r.isPending ? "wanted to run " : "last ran "
         return when + ago(r.date) + (on.isEmpty ? "" : " on " + on)
+    }
+}
+
+/// How a Before round reads: each take, and where the PR or commit stands.
+enum BeforeText {
+    /// "Before PR:" or "Before commit:".
+    static func headline(_ b: BeforeRound) -> String {
+        b.isCommit ? "Before commit:" : "Before PR:"
+    }
+
+    /// "Dana (2 findings, sent to the agent)", "Priya (no concerns)".
+    static func entry(_ t: BeforeTake, phase: String) -> String {
+        let name = t.firstName
+        switch t.state {
+        case RunState.running: return name + " (still looking…)"
+        case RunState.failed: return name + " (couldn't finish)"
+        default: break
+        }
+        if t.findings == 0 { return name + " (no concerns)" }
+        let count = t.findings == 1 ? "1 finding" : "\(t.findings) findings"
+        let sent = phase == BeforePhase.sent || phase == BeforePhase.fixed
+        return name + " (" + count + (sent ? ", sent to the agent" : "") + ")"
+    }
+
+    /// Where the held PR or commit stands.
+    static func status(_ b: BeforeRound) -> String {
+        let c = b.isCommit
+        switch b.phase {
+        case BeforePhase.holding: return c ? "Holding the commit while they look" : "Holding the PR while they look"
+        case BeforePhase.sent: return "Sent to the agent. Its next try goes through."
+        case BeforePhase.clear: return "No concerns. Its next try goes through."
+        case BeforePhase.timedOut:
+            return c ? "The takes didn't finish in time, so the commit went through."
+                : "The takes didn't finish in time, so the PR went through."
+        case BeforePhase.fixed: return c ? "Fixed, committed" : "Fixed, PR opened"
+        case BeforePhase.done: return c ? "Committed" : "PR opened"
+        default: return b.phase
+        }
+    }
+
+    /// A round's phase as a word or two, for "Last run: … · Sent to the agent".
+    static func short(_ phase: String) -> String {
+        switch phase {
+        case BeforePhase.holding: return "Holding"
+        case BeforePhase.sent: return "Sent to the agent"
+        case BeforePhase.clear: return "No concerns"
+        case BeforePhase.timedOut: return "Let through"
+        case BeforePhase.fixed: return "Fixed"
+        case BeforePhase.done: return "Done"
+        default: return phase
+        }
     }
 }

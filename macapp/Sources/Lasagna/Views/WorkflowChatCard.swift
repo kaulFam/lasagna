@@ -9,7 +9,9 @@ struct WorkflowChatCard: View {
     let work: Work
 
     var body: some View {
-        if run.isPending {
+        if let b = run.before {
+            before(b)
+        } else if run.isPending {
             pending
         } else {
             ran
@@ -71,6 +73,75 @@ struct WorkflowChatCard: View {
         case RunState.skipped: return (run.plan ?? []).map { "Would have: " + lowerFirst($0) }
         default: return (run.did ?? []).map { "✓ " + $0 }
         }
+    }
+
+    /// A Before round: who's looking at the held PR or commit, what each
+    /// found, and where the PR or commit stands.
+    private func before(_ b: BeforeRound) -> some View {
+        let tint = beforeTint(b.phase)
+        return HStack(alignment: .top, spacing: 10) {
+            Image(systemName: WorkflowSymbol.name).font(.ui(size: 12)).foregroundStyle(tint).padding(.top, 2)
+            VStack(alignment: .leading, spacing: 4) {
+                HStack(alignment: .firstTextBaseline, spacing: 6) {
+                    Text(run.ruleName).font(.ui(size: 13, weight: .semibold)).foregroundStyle(Palette.text)
+                    Spacer(minLength: 8)
+                    Text(RuleText.ago(run.date)).font(.ui(size: 11)).foregroundStyle(Palette.faint)
+                }
+                Text(BeforeText.headline(b))
+                    .font(.ui(size: 12, weight: .medium)).foregroundStyle(Palette.muted)
+                ForEach(Array(b.takes.enumerated()), id: \.offset) { _, t in
+                    HStack(alignment: .firstTextBaseline, spacing: 6) {
+                        takeMark(t)
+                        Text(BeforeText.entry(t, phase: b.phase)).font(.ui(size: 12)).foregroundStyle(Palette.text2)
+                            .fixedSize(horizontal: false, vertical: true)
+                    }
+                }
+                HStack(spacing: 6) {
+                    if b.phase == BeforePhase.holding { ProgressView().controlSize(.mini) }
+                    Text(BeforeText.status(b)).font(.ui(size: 12, weight: .semibold)).foregroundStyle(tint)
+                        .fixedSize(horizontal: false, vertical: true)
+                }
+                .padding(.horizontal, 8)
+                .padding(.vertical, 3)
+                .background(tint.opacity(0.12), in: RoundedRectangle(cornerRadius: Theme.r(6), style: .continuous))
+                .padding(.top, 2)
+                if let e = run.error, !e.isEmpty {
+                    Text(e).font(.ui(size: 12)).foregroundStyle(Palette.muted).textSelection(.enabled)
+                        .fixedSize(horizontal: false, vertical: true)
+                }
+            }
+        }
+        .padding(.horizontal, Theme.medium)
+        .padding(.vertical, 10)
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .surface(b.phase == BeforePhase.holding ? Palette.warning.opacity(0.06) : Palette.card, radius: 12,
+                 stroke: b.phase == BeforePhase.holding ? Palette.warning.opacity(0.45) : Palette.border)
+    }
+
+    /// Holding and timed out are amber (timing out lets the PR through; it
+    /// isn't a failure), sent and fixed pasta, the rest quiet.
+    private func beforeTint(_ phase: String) -> Color {
+        switch phase {
+        case BeforePhase.holding, BeforePhase.timedOut: return Palette.warning
+        case BeforePhase.sent, BeforePhase.fixed: return Palette.pasta
+        default: return Palette.muted
+        }
+    }
+
+    @ViewBuilder private func takeMark(_ t: BeforeTake) -> some View {
+        Group {
+            switch t.state {
+            case RunState.running: Image(systemName: "ellipsis.circle").foregroundStyle(Palette.muted)
+            case RunState.failed: Image(systemName: "exclamationmark.circle").foregroundStyle(Palette.warning)
+            default:
+                if t.findings > 0 {
+                    Image(systemName: "flag.fill").foregroundStyle(Palette.pasta)
+                } else {
+                    Image(systemName: "checkmark.circle").foregroundStyle(Palette.success)
+                }
+            }
+        }
+        .font(.ui(size: 11))
     }
 
     private var pending: some View {

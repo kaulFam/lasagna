@@ -651,3 +651,13 @@ label.lbl { font-size: 12px; font-weight: 500; color: var(--muted); }
   .app .side { overflow: hidden; min-width: 0; }
   .app.side-hidden .side { visibility: hidden; border-right: 0; transition: visibility 0s .22s; }
 }
+.wf-tm-wrap { position: relative; display: inline-flex; }
+.wf-tm-btn { background: var(--card); border: 1px solid var(--input); border-radius: 6px; padding: 1px 6px; font: inherit; font-size: 12.5px; cursor: pointer; color: inherit; white-space: nowrap; max-width: 260px; overflow: hidden; text-overflow: ellipsis; }
+.menu.wf-tm-menu { position: absolute; left: -10px; top: calc(100% + 6px); z-index: 5; min-width: 220px; max-height: 280px; overflow: auto; }
+.wf-tm-menu .check-row { gap: 8px; }
+.wf-tm-none { padding: 6px 8px; }
+.wf-note { overflow-wrap: anywhere; }
+.wf-before { overflow-wrap: anywhere; }
+.wf-before-state { display: flex; align-items: center; gap: 6px; color: var(--muted); }
+.wf-before-state.sent, .wf-before-state.clear, .wf-before-state.fixed, .wf-before-state.done { color: var(--success); }
+.wf-before-state.timed_out { color: var(--warning); }

@@ -328,6 +328,8 @@ enum SampleData {
         c.repos = ["api", "billing-service", "web"]
         c.machines = ["studio", "mini"]
         c.boxes = ["This Mac", "crispy-rigatoni"]
+        c.teammates = ["dortiz", "pshah"]
+        c.teammateNames = ["dortiz": "Dana Ortiz", "pshah": "Priya Shah"]
         return c
     }()
 
@@ -337,6 +339,39 @@ enum SampleData {
                     trigger: "pr_opened", why: why, ref: ref, state: state, plan: plan, did: did,
                     created: Int64(now - seconds))
     }
+
+    /// A Before-PR round on api: Dana flagged two things, Priya none.
+    static func beforeRun(_ id: String, phase: String, ago seconds: Double) -> WorkflowRun {
+        var r = run(id, rule: "wf-6", name: "Pre-review before PR", why: "the agent went to open a PR", ref: "api",
+                    state: phase == "holding" ? "running" : "done", ago: seconds)
+        r.trigger = "before_pr"
+        r.before = BeforeRound(kind: "pr", repo: "api", phase: phase, takes: [
+            BeforeTake(login: "dortiz", name: "Dana Ortiz", state: "done", findings: 2, prereview: "pr-" + id + "-1"),
+            BeforeTake(login: "pshah", name: "Priya Shah", state: "done", findings: 0, prereview: "pr-" + id + "-2"),
+        ])
+        return r
+    }
+
+    /// The Before-PR round as the chat shows it: findings sent, then the
+    /// fixed PR opened.
+    static let beforeChat: [ChatItem] = [beforeRun("wr-12", phase: "sent", ago: 300), beforeRun("wr-13", phase: "fixed", ago: 60)].map { r in
+        var i = ChatItem(id: "wf-" + r.id, kind: ChatKind.workflow, at: ago(Double(Int64(now) - r.created)))
+        i.workflow = r
+        return i
+    }
+
+    /// A Before-PR rule being made: two teammates' takes, and the daemon's
+    /// note on where it runs.
+    static let draftBefore: NewRuleDraft = {
+        var w = workflows[0]
+        w.id = ""
+        w.lastRun = nil
+        w.sentence = "before a PR opens on api, get Dana and Priya's take and fix what they find"
+        return NewRuleDraft(workflow: w, parts: [
+            WorkflowPart(text: "before a PR opens on api", role: "trigger", mapped: true, as: "Before a PR is opened"),
+            WorkflowPart(text: "get Dana and Priya's take", role: "action", mapped: true, as: "Get a teammate's take"),
+        ], notes: ["Before-PR rules run for works on this Mac."])
+    }()
 
     static let workflows: [Workflow] = {
         func rule(_ id: String, _ name: String, _ trigger: String, status: String? = nil, scope: WorkflowScope = WorkflowScope(),
@@ -353,6 +388,9 @@ enum SampleData {
             return w
         }
         return [
+            rule("wf-6", "Pre-review before PR", "before_pr", scope: WorkflowScope(kind: "repo", value: "api"), [
+                WorkflowAction(kind: "prereview", outcome: "fix", teammates: ["dortiz", "pshah"]),
+            ], last: beforeRun("wr-11", phase: "sent", ago: 140)),
             rule("wf-1", "Codex review", "pr_opened", [
                 WorkflowAction(kind: "review_helper", helper: "codex", outcome: "fix"),
                 WorkflowAction(kind: "tell_agent", text: "Fix what Codex found"),
@@ -378,7 +416,7 @@ enum SampleData {
 
     /// A new rule read from a sentence Lasagna can do.
     static let draftOK: NewRuleDraft = {
-        var w = workflows[0]
+        var w = workflows.first { $0.id == "wf-1" }!
         w.id = ""
         w.lastRun = nil
         w.sentence = "when a PR opens, have codex review it, tell the agent to fix what it found and let me know"

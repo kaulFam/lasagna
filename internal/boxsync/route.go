@@ -297,3 +297,25 @@ func outside(word, cwd string, worktrees []string) bool {
 	}
 	return false
 }
+
+// Commands is each simple command of a shell line, as words, the way the
+// router reads them: `zsh -lc '…'` style wrappers unwrapped (nested ones
+// too), leading VAR=value, env, time and nice dropped, cd parts left out.
+func Commands(line string) [][]string {
+	line = strings.TrimSpace(line)
+	if inner, ok := unwrap(line); ok {
+		return Commands(inner)
+	}
+	var out [][]string
+	for _, part := range separators.Split(line, -1) {
+		part = strings.TrimSpace(part)
+		if inner, ok := unwrap(part); ok {
+			out = append(out, Commands(inner)...)
+			continue
+		}
+		if ws := fields(part); len(ws) > 0 {
+			out = append(out, ws)
+		}
+	}
+	return out
+}

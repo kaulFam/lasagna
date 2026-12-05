@@ -14,6 +14,7 @@ import (
 const workflowUsage = `lasagna workflow                         your workflows: "when X happens to a work, do Y"
 
   lasagna workflow list                    each rule, on or off, and when it last ran
+  lasagna workflow triggers                what a rule can wait for, by group
   lasagna workflow add "<sentence>"        make a rule from a sentence, checked before it's saved
                                            (e.g. "when checks fail on a PR, tell the agent to fix them")
   lasagna workflow on <name>               turn a rule on
@@ -48,6 +49,11 @@ func runWorkflow(args []string) error {
 			fmt.Println(describeRule(w))
 		}
 		return nil
+	case "triggers":
+		for _, l := range workflows.TriggerMenu() {
+			fmt.Println(l)
+		}
+		return nil
 	case "add", "new":
 		sentence := strings.TrimSpace(strings.Join(args[1:], " "))
 		if sentence == "" {
@@ -68,6 +74,9 @@ func runWorkflow(args []string) error {
 				line += " Closest: " + strings.Join(p.Closest, ", ") + "."
 			}
 			fmt.Println(line)
+		}
+		for _, n := range d.Notes {
+			fmt.Println("  · " + n)
 		}
 		if !d.OK {
 			for _, p := range d.Problems {
@@ -152,39 +161,4 @@ func ago(t time.Time) string {
 }
 
 // sentenceOf is a rule as one line: When … in … → … → ….
-func sentenceOf(w api.Workflow) string {
-	trigger := "(choose a trigger)"
-	if w.Trigger.Kind != "" {
-		trigger = workflows.TriggerLabel(w.Trigger.Kind)
-		if w.Trigger.Status != "" {
-			trigger += " to " + w.Trigger.Status
-		}
-	}
-	scope := "any work"
-	switch w.Scope.Kind {
-	case api.ScopeRepo:
-		scope = w.Scope.Value
-	case api.ScopeTicketPrefix:
-		scope = "tickets " + w.Scope.Value
-	case api.ScopeMachine:
-		scope = "works on " + w.Scope.Value
-	}
-	parts := []string{"When " + trigger + " in " + scope}
-	for _, a := range w.Actions {
-		label := workflows.ActionLabel(a.Kind)
-		switch {
-		case a.Text != "":
-			label += fmt.Sprintf(": %q", a.Text)
-		case a.Helper != "":
-			label += ": " + a.Helper + " → " + workflows.OutcomeLabel(a.Outcome)
-		case a.Reviewer != "":
-			label += ": " + a.Reviewer
-		case a.Status != "":
-			label += " to " + a.Status
-		case a.Box != "":
-			label += " to " + a.Box
-		}
-		parts = append(parts, label)
-	}
-	return strings.Join(parts, " → ")
-}
+func sentenceOf(w api.Workflow) string { return workflows.RuleLine(w) }

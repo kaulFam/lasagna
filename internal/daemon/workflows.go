@@ -120,8 +120,15 @@ func (s *Server) have(ctx context.Context) workflows.Have {
 	for _, t := range s.Teammates().Teammates {
 		if len(t.Asks)+len(t.Style)+len(t.Blocks) > 0 {
 			h.Teammates = append(h.Teammates, t.Login)
+			if t.Name != "" {
+				if h.TeammateNames == nil {
+					h.TeammateNames = map[string]string{}
+				}
+				h.TeammateNames[t.Login] = t.Name
+			}
 		}
 	}
+	h.Here, h.Joined = MachineName(), cfg.Remote.Main != ""
 	h.Machines = []string{MachineName()}
 	if nodes, err := s.Nodes(); err == nil {
 		for _, n := range nodes {
@@ -331,6 +338,10 @@ func (s *Server) evalWorkflows(works []api.Work) {
 			continue
 		}
 		for _, ev := range workflows.Diff(prev, cur) {
+			if ev.Trigger == api.TriggerPROpened {
+				// A PR a Before rule held has opened: its round is done.
+				go s.beforeOpened(w.ID, api.BeforePR)
+			}
 			for _, r := range rules {
 				if workflows.Matches(r, ev, w, here) {
 					fire = append(fire, firing{r, ev, w})
@@ -404,7 +415,7 @@ func describe(a api.WorkflowAction, v workflows.Values) string {
 	case api.ActionReviewHelper:
 		return "Have " + a.Helper + " review the PR → " + workflows.OutcomeLabel(a.Outcome)
 	case api.ActionPreReview:
-		return "Get " + a.Teammate + "'s take → " + takeOutcome(a.Outcome)
+		return "Get a take from " + strings.Join(workflows.TeammatesOf(a), ", ") + " → " + takeOutcome(a.Outcome)
 	case api.ActionRequestReviewer:
 		return "Request a review from " + a.Reviewer
 	case api.ActionNotify:
@@ -598,25 +609,17 @@ func (s *Server) act(w api.Work, a api.WorkflowAction, ev workflows.Event, r api
 		msg := workflows.ReviewMessage(a.Helper, target, a.Outcome)
 		return s.tellFor(w, msg, "Asked the agent to have "+a.Helper+" review "+orThe(v.PR, "the PR")+" → "+workflows.OutcomeLabel(a.Outcome)), nil
 	case api.ActionPreReview:
-		p, err := s.TakeNow(w.ID, api.StartPreReview{Login: a.Teammate})
-		if err != nil {
-			return "", err
-		}
-		if p.State == api.PreReviewFailed {
-			return "", errors.New(p.Error)
-		}
-		did := fmt.Sprintf("Got %s's take on the %s: %d findings", a.Teammate, takeStage(p), len(p.Findings))
-		if a.Outcome == api.OutcomeFix && len(p.Findings) > 0 {
-			var ids []string
-			for _, f := range p.Findings {
-				ids = append(ids, f.ID)
+		var dids []string
+		for _, login := range workflows.TeammatesOf(a) {
+			did, err := s.takeAction(w, login, a.Outcome)
+			if did != "" {
+				dids = append(dids, did)
 			}
-			if _, err := s.FixPreReview(w.ID, p.ID, ids); err != nil {
-				return did, err
+			if err != nil {
+				return strings.Join(dids, "; "), err
 			}
-			return did + ", sent to the agent", nil
 		}
-		return did + ", in the chat", nil
+		return strings.Join(dids, "; "), nil
 	case api.ActionRequestReviewer:
 		if v.PRURL == "" {
 			return "", errors.New("the work has no open pull request")
@@ -686,6 +689,31 @@ func (s *Server) act(w api.Work, a api.WorkflowAction, ev workflows.Event, r api
 	return "", fmt.Errorf("%q isn't an action", a.Kind)
 }
 
+// takeAction runs one teammate's take for a rule after the fact (not a
+// Before rule): its card shows in the chat, and with outcome fix its
+// findings go to the agent.
+func (s *Server) takeAction(w api.Work, login, outcome string) (string, error) {
+	p, err := s.TakeNow(w.ID, api.StartPreReview{Login: login})
+	if err != nil {
+		return "", err
+	}
+	if p.State == api.PreReviewFailed {
+		return "", errors.New(p.Error)
+	}
+	did := fmt.Sprintf("Got %s's take on the %s: %d findings", login, takeStage(p), len(p.Findings))
+	if outcome == api.OutcomeFix && len(p.Findings) > 0 {
+		var ids []string
+		for _, f := range p.Findings {
+			ids = append(ids, f.ID)
+		}
+		if _, err := s.FixPreReview(w.ID, p.ID, ids); err != nil {
+			return did, err
+		}
+		return did + ", sent to the agent", nil
+	}
+	return did + ", in the chat", nil
+}
+
 // tellFor tells a work's agent something now or once it is free, and says
 // which.
 func (s *Server) tellFor(w api.Work, text, did string) string {
@@ -725,11 +753,12 @@ func (s *Server) workflowRoutes(mux *http.ServeMux, guard func(http.HandlerFunc)
 			http.Error(w, err.Error(), http.StatusBadRequest)
 			return
 		}
-		p := workflows.Validate(workflows.Clean(wf), s.have(r.Context()))
+		wf = workflows.Clean(wf)
+		p := workflows.Validate(wf, s.have(r.Context()))
 		if p == nil {
 			p = []string{}
 		}
-		writeJSON(w, http.StatusOK, api.WorkflowProblems{Problems: p})
+		writeJSON(w, http.StatusOK, api.WorkflowProblems{Problems: p, Notes: workflows.Notes(wf)})
 	}))
 	mux.HandleFunc("POST /workflows", guard(s.saveWorkflowHandler))
 	mux.HandleFunc("PUT /workflows/{id}", guard(s.saveWorkflowHandler))

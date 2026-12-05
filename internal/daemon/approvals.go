@@ -240,6 +240,11 @@ func (s *Server) OpenPR(id string, req api.NewPR) (api.OpenedPR, error) {
 			commit = ""
 		}
 	}
+	// A Before-PR rule holds the PR here too, for an agent whose guard
+	// doesn't see pr_create (one started before Lasagna watched it).
+	if reason := s.beforeHold(w, api.BeforePR, repo.Name, true); reason != "" {
+		return api.OpenedPR{}, &heldError{reason}
+	}
 	summary := fmt.Sprintf("Open a%s PR in %s from %s: %q", draft, repo.Name, repo.Branch, title)
 	if commit != "" {
 		summary = fmt.Sprintf("Commit %s in %s (%q), push %s and open a%s PR: %q",
@@ -261,7 +266,8 @@ func (s *Server) OpenPR(id string, req api.NewPR) (api.OpenedPR, error) {
 	if out, err := run(repo.Worktree, "git", "push", "-u", "origin", repo.Branch); err != nil {
 		return api.OpenedPR{}, fmt.Errorf("git push: %w: %s", err, out)
 	}
-	args := []string{"pr", "create", "--head", repo.Branch, "--title", title, "--body", req.Body}
+	body := s.beforeNote(w.ID, req.Body)
+	args := []string{"pr", "create", "--head", repo.Branch, "--title", title, "--body", body}
 	if req.Draft {
 		args = append(args, "--draft")
 	}
@@ -269,6 +275,7 @@ func (s *Server) OpenPR(id string, req api.NewPR) (api.OpenedPR, error) {
 	if err != nil {
 		return api.OpenedPR{}, fmt.Errorf("gh pr create: %w: %s", err, out)
 	}
+	s.beforeOpened(w.ID, api.BeforePR)
 	s.Refresh() // the poller finds the PR by its branch
 	lines := strings.Split(strings.TrimSpace(out), "\n")
 	return api.OpenedPR{Repo: repo.Name, URL: strings.TrimSpace(lines[len(lines)-1])}, nil
@@ -284,7 +291,8 @@ func run(dir, name string, args ...string) (string, error) {
 // askReply sends a declined or unanswered request back as 403, so the
 // agent sees the reason rather than a server error.
 func askReply(w http.ResponseWriter, v any, err error) {
-	if errors.Is(err, ErrDeclined) || errors.Is(err, ErrNoAnswer) {
+	var held *heldError
+	if errors.Is(err, ErrDeclined) || errors.Is(err, ErrNoAnswer) || errors.As(err, &held) {
 		http.Error(w, err.Error(), http.StatusForbidden)
 		return
 	}

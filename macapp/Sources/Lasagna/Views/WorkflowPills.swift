@@ -200,29 +200,44 @@ struct RuleSentence: View {
             word("When")
             RulePill(text: RuleText.trigger(rule.trigger, catalog) ?? "Choose a trigger", accent: true,
                      missing: rule.trigger.kind.isEmpty, disabled: disabled) { close in
-                TriggerMenu(trigger: $rule.trigger, catalog: catalog, close: close)
+                TriggerMenu(trigger: Binding(get: { rule.trigger }, set: { t in
+                    rule.trigger = t
+                    // A Before rule can't ask first: it holds the agent until its takes are back.
+                    if WorkflowTriggerKind.isBefore(t.kind) { rule.askFirst = nil }
+                }), catalog: catalog, close: close)
             }
             word("in")
             RulePill(text: RuleText.scope(rule.scope), missing: !RuleText.scopeComplete(rule.scope), disabled: disabled) { close in
                 ScopeMenu(scope: $rule.scope, catalog: catalog, close: close)
             }
             ForEach(rule.actions.indices, id: \.self) { i in
+                let a = rule.actions[i]
+                let take = a.kind == WorkflowActionKind.preReview
                 arrow
-                RulePill(text: RuleText.action(rule.actions[i], catalog), missing: !RuleText.complete(rule.actions[i]),
-                         disabled: disabled) { close in
-                    ActionMenu(action: Binding(get: { i < rule.actions.count ? rule.actions[i] : WorkflowAction(kind: "") },
-                                               set: { if i < rule.actions.count { rule.actions[i] = $0 } }),
-                               catalog: catalog, close: close, remove: {
+                RulePill(text: take ? RuleText.takeFrom(a, catalog) : RuleText.action(a, catalog, trigger: rule.trigger.kind),
+                         missing: !RuleText.complete(a), disabled: disabled) { close in
+                    ActionMenu(action: action(i), catalog: catalog, trigger: rule.trigger.kind, close: close, remove: {
                         if i < rule.actions.count { rule.actions.remove(at: i) }
                         close()
                     })
                 }
+                if take {
+                    // A take's outcome is its own pill: what happens to its findings.
+                    RulePill(text: RuleText.takeOutcome(a, trigger: rule.trigger.kind), disabled: disabled) { close in
+                        TakeOutcomeMenu(action: action(i), trigger: rule.trigger.kind, close: close)
+                    }
+                }
             }
             if !disabled {
                 if !rule.actions.isEmpty { arrow }
-                AddActionPill(catalog: catalog) { rule.actions.append($0) }
+                AddActionPill(catalog: catalog, trigger: rule.trigger.kind) { rule.actions.append($0) }
             }
         }
+    }
+
+    private func action(_ i: Int) -> Binding<WorkflowAction> {
+        Binding(get: { i < rule.actions.count ? rule.actions[i] : WorkflowAction(kind: "") },
+                set: { if i < rule.actions.count { rule.actions[i] = $0 } })
     }
 
     private func word(_ s: String) -> some View {
@@ -306,10 +321,31 @@ struct ScopeMenu: View {
     }
 }
 
+/// A take's outcome menu: fix the findings or report them, worded for the
+/// rule's trigger ("fix, then open" in a Before-PR rule).
+struct TakeOutcomeMenu: View {
+    @Binding var action: WorkflowAction
+    let trigger: String
+    let close: () -> Void
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 1) {
+            MenuHeading(text: "Then", first: true)
+            ForEach(RuleText.takeOutcomes(trigger: trigger)) { o in
+                MenuRow(text: o.label, checked: (action.outcome ?? RuleText.defaultTakeOutcome(trigger: trigger)) == o.id) {
+                    action.outcome = o.id
+                    close()
+                }
+            }
+        }
+    }
+}
+
 /// An action's menu: what to do, grouped, and the value it needs.
 struct ActionMenu: View {
     @Binding var action: WorkflowAction
     let catalog: WorkflowCatalog
+    var trigger = ""
     let close: () -> Void
     var remove: (() -> Void)?
     var addLabel: String?
@@ -325,13 +361,13 @@ struct ActionMenu: View {
                         if action.kind != it.id {
                             action = WorkflowAction(kind: it.id)
                             if it.id == WorkflowActionKind.reviewHelper { action.outcome = ReviewOutcome.fix }
-                            if it.id == WorkflowActionKind.preReview { action.outcome = "report" }
+                            if it.id == WorkflowActionKind.preReview { action.outcome = RuleText.defaultTakeOutcome(trigger: trigger) }
                         }
                         if it.value == nil { (add ?? close)() }
                     }
                 }
             }
-            ActionValue(action: $action, catalog: catalog, done: add ?? close)
+            ActionValue(action: $action, catalog: catalog, trigger: trigger, done: add ?? close)
             if let add, let addLabel, catalog.action(action.kind)?.value != nil {
                 Button(addLabel) { add() }
                     .buttonStyle(LasagnaButton(kind: .primary))
@@ -351,6 +387,7 @@ struct ActionMenu: View {
 struct ActionValue: View {
     @Binding var action: WorkflowAction
     let catalog: WorkflowCatalog
+    var trigger = ""
     let done: () -> Void
 
     var body: some View {
@@ -389,9 +426,9 @@ struct ActionValue: View {
             }
         case WorkflowActionKind.preReview:
             MenuHeading(text: "Then")
-            Picker("Then", selection: Binding(get: { action.outcome ?? "report" }, set: { action.outcome = $0 })) {
-                Text("report").tag("report")
-                Text("fix findings").tag(ReviewOutcome.fix)
+            Picker("Then", selection: Binding(get: { action.outcome ?? RuleText.defaultTakeOutcome(trigger: trigger) },
+                                              set: { action.outcome = $0 })) {
+                ForEach(RuleText.takeOutcomes(trigger: trigger)) { o in Text(o.label).tag(o.id) }
             }
             .pickerStyle(.segmented)
             .labelsHidden()
@@ -403,11 +440,17 @@ struct ActionValue: View {
                 Text("No teammates yet. Add one on the Teammates page.")
                     .font(.ui(size: 12)).foregroundStyle(Palette.muted)
                     .padding(.horizontal, 10).padding(.vertical, 4)
+            } else {
+                Text("One take from each, side by side.")
+                    .font(.ui(size: 11)).foregroundStyle(Palette.faint)
+                    .padding(.horizontal, 10).padding(.bottom, 2)
             }
+            // Several can be picked, so a pick keeps the menu open.
             ForEach(catalog.teammates ?? [], id: \.self) { t in
-                MenuRow(text: t, checked: action.teammate == t) {
-                    action.teammate = t
-                    done()
+                MenuRow(text: catalog.fullName(t), checked: action.takers.contains(t)) {
+                    var picked = action.takers
+                    if let n = picked.firstIndex(of: t) { picked.remove(at: n) } else { picked.append(t) }
+                    action.takers = picked
                 }
             }
         case WorkflowActionKind.buildBox:
@@ -432,6 +475,7 @@ struct ActionValue: View {
 /// needs, and it joins the sentence.
 struct AddActionPill: View {
     let catalog: WorkflowCatalog
+    var trigger = ""
     let add: (WorkflowAction) -> Void
     @State private var open = false
     @State private var hovering = false
@@ -457,7 +501,7 @@ struct AddActionPill: View {
         .onHover { hovering = $0 }
         .help("Add a step")
         .popover(isPresented: $open, arrowEdge: .bottom) {
-            ActionMenu(action: $draft, catalog: catalog, close: { open = false }, addLabel: "Add", add: {
+            ActionMenu(action: $draft, catalog: catalog, trigger: trigger, close: { open = false }, addLabel: "Add", add: {
                 if !draft.kind.isEmpty && RuleText.complete(draft) { add(draft) }
                 open = false
             })
